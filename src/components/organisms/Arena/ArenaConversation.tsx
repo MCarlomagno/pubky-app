@@ -105,7 +105,7 @@ function ArenaConversationContent({
   const replyError = error || ideasError;
   const rankingLoading = !replyError && (loading || loadingMore || readingIdeas || hasMore);
   const { getPostHref } = usePostNavigation();
-  const canReply = !!postDetails && !isPostDeleted(postDetails.content) && !rootIsMuted;
+  const canReply = !!postDetails && !isPostDeleted(postDetails) && !rootIsMuted;
 
   return (
     <div className={styles.dock}>

@@ -1,10 +1,10 @@
-import type { SnapshotSerializer } from 'vitest';
 import { STARTER_PACK_RESERVED_TAGS } from '@/config/nexus';
 import { DEFAULT_DISPLAY_PUBLIC_KEY_LENGTH, TAG_MAX_LENGTH } from '@/config/posts';
 import { parseCompositeId } from '@/models/models.utils';
+import { DELETED } from '@/models/post/details/postDetails.constants';
 import type { PostInputVariant } from '@/organisms/PostInput/PostInput.types';
 import { getSafeExternalUrl } from './safeExternalUrl';
-import { DELETED_USER_NAME, RADIX_ID_REGEX, RADIX_ID_TEST_REGEX, TAG_BANNED_CHARS } from './utils.constants';
+import { DELETED_USER_NAME, TAG_BANNED_CHARS } from './utils.constants';
 import type {
   CopyToClipboardProps,
   ExtractInitialsProps,
@@ -88,26 +88,6 @@ export function resolveUserDisplayName(user: { name?: string | null; deleted?: b
  */
 export function isPubkyIdentifier(value: string): boolean {
   return /^[a-z0-9]{52}$/.test(value);
-}
-
-/**
- * A bare positive integer written as a string — the shape a Lock Server payment amount travels in.
- *
- * @example
- * ```ts
- * isPositiveIntegerString('1000')                 // true
- * isPositiveIntegerString('0')                    // false — not positive
- * isPositiveIntegerString('007')                  // false — leading zeros
- * isPositiveIntegerString('-1')                   // false — signed
- * isPositiveIntegerString('1.5')                  // false — decimal
- * isPositiveIntegerString('1,000')                // false — grouped
- * isPositiveIntegerString('1e3')                  // false — not bare digits
- * isPositiveIntegerString(' 12 ')                 // false — not trimmed
- * isPositiveIntegerString('99999999999999999999') // false — `Number` would round it
- * ```
- */
-export function isPositiveIntegerString(value: string): boolean {
-  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 }
 
 function parseValidPostCompositeId(compositeId: string): { pubky: string; id: string } | null {
@@ -205,6 +185,7 @@ const customCases = [
   { name: 'pubky', color: '#C8FF00' },
   { name: 'blocktank', color: '#FFAE00' },
   { name: 'tether', color: '#26A17B' },
+  { name: 'ai', color: '#00C8FF' },
 ];
 
 /**
@@ -245,7 +226,14 @@ export function generateRandomColor(str: string): string {
   ];
 
   // Select pattern based on the hash
-  const pattern = patterns[positiveHash % patterns.length];
+  const patternIndex = positiveHash % patterns.length;
+  // The blue-heavy patterns span 220–260° when their variable channel is <= 85.
+  // Remap only that range to teal/cyan (165–195°), keeping the hash's variation.
+  if ((patternIndex === 3 || patternIndex === 4) && randomByte <= 85) {
+    const cyanHex = (255 - Math.round(randomByte * 0.75)).toString(16).padStart(2, '0');
+    return patternIndex === 3 ? `#00${cyanHex}FF` : `#00FF${cyanHex}`;
+  }
+  const pattern = patterns[patternIndex];
 
   return `#${pattern}`;
 }
@@ -295,16 +283,6 @@ export function formatInviteCode(code: string) {
     // Take only first 12 characters for longer codes
     const truncated = uppercased.slice(0, 12);
     return `${truncated.slice(0, 4)}-${truncated.slice(4, 8)}-${truncated.slice(8, 12)}`;
-  }
-}
-
-export function clearCookies() {
-  if (typeof document !== 'undefined') {
-    document.cookie.split(';').forEach((cookie) => {
-      const eqPos = cookie.indexOf('=');
-      const name = eqPos > -1 ? cookie.substr(0, eqPos) : cookie;
-      document.cookie = `${name.trim()}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/`;
-    });
   }
 }
 
@@ -477,7 +455,13 @@ export const convertHmsToSeconds = (
   return h * 3600 + m * 60 + s;
 };
 
-export const isPostDeleted = (content: string | undefined) => content === '[DELETED]';
+/**
+ * Whether a post is a Nexus tombstone. Current Nexus sets `deleted: true` and empties the
+ * content; rows cached from older builds still carry the legacy `[DELETED]` content instead.
+ * Takes the details rather than the content string, so a call site cannot silently drop the flag.
+ */
+export const isPostDeleted = (post: { content?: string | null; deleted?: boolean } | null | undefined) =>
+  post?.deleted === true || post?.content === DELETED;
 
 /**
  * Whether a user is a Nexus tombstone. Current Nexus sets `deleted: true` and empties the name;
@@ -488,9 +472,8 @@ export const isUserDeleted = (user: { name?: string | null; deleted?: boolean } 
 
 /**
  * Whether a profile name is reserved for the tombstone label. `[DELETED]` is what the app shows for
- * a deleted user, so a live profile must not be able to take it: it would render as deleted and
- * `commitUpdateStatus` refuses the status updates of a row carrying it. Reserved at input by
- * `UserValidator` and the profile form, both of which gate the name on this.
+ * a deleted user, so a live profile must not be able to take it: it would render as deleted.
+ * Reserved at input by `UserValidator` and the profile form, both of which gate the name on this.
  */
 export const isReservedUserName = (name: string) => name.trim() === DELETED_USER_NAME;
 
@@ -700,14 +683,13 @@ export function isValidTagLabel(value: string): boolean {
  * @param isSubmitting - Whether a submission is currently in progress
  * @param isArticle - Whether the post is an article (optional)
  * @param articleTitle - The title of the article (optional)
- * @param hasBlockingUploads - Whether inline image uploads are still in flight (optional)
  * @returns true if the post can be submitted, false otherwise
  *
  * @remarks
  * - Reposts allow empty content
  * - Posts and replies require either content or attachments
  * - Articles require both content and title
- * - Cannot submit if already submitting or while inline image uploads are in flight
+ * - Cannot submit while a submission is in progress
  *
  * @example
  * canSubmitPost('post', 'Hello world', [], false) // true
@@ -724,9 +706,8 @@ export function canSubmitPost(
   isSubmitting: boolean,
   isArticle?: boolean,
   articleTitle?: string,
-  hasBlockingUploads?: boolean,
 ): boolean {
-  if (isSubmitting || hasBlockingUploads) return false;
+  if (isSubmitting) return false;
 
   // Reposts allow empty content, posts and replies require content or attachments
   if (variant === 'repost') return true;
@@ -914,23 +895,3 @@ export function focusAdjacentGridItem(button: HTMLButtonElement): void {
     }
   }
 }
-
-/**
- * Snapshot serializer to normalize Radix UI generated IDs.
- * This ensures snapshot tests are consistent across test runs by replacing
- * dynamic Radix IDs (e.g., "radix-_r_12345") with a normalized placeholder.
- *
- * @see https://github.com/pubky/pubky-app/issues/1101
- *
- * @example
- * // In test setup (e.g., vitest.setup.ts):
- * import { radixIdSerializer } from '@/libs/utils/utils';
- * expect.addSnapshotSerializer(radixIdSerializer);
- */
-export const radixIdSerializer: SnapshotSerializer = {
-  test: (val): val is string => typeof val === 'string' && RADIX_ID_TEST_REGEX.test(val),
-  serialize: (val, config, indentation, depth, refs, printer) => {
-    const normalized = (val as string).replace(RADIX_ID_REGEX, 'radix-normalized');
-    return printer(normalized, config, indentation, depth, refs);
-  },
-};

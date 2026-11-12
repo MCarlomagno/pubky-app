@@ -9,7 +9,7 @@ import { Button } from '@/atoms/Button/Button';
 import { Container } from '@/atoms/Container/Container';
 import { remarkDisallowMarkdownLinks, remarkPlaintextTables } from '@/libs/post/markdown';
 import { cn } from '@/libs/utils/utils';
-import { ArticleInlineImage } from '@/molecules/ArticleInlineImage/ArticleInlineImage';
+import { ArticleInlineMedia } from '@/molecules/ArticleInlineMedia/ArticleInlineMedia';
 import { PostMentions } from '@/organisms/PostMentions/PostMentions';
 import { PostCodeBlock } from '../PostCodeBlock/PostCodeBlock';
 import { PostHashtags } from '../PostHashtags/PostHashtags';
@@ -34,10 +34,10 @@ import { PostTextLink } from './PostTextLink';
 // prose styling instead (outside markers with padding), which handles loose items.
 const compactListClassName = (listStyle: 'list-decimal' | 'list-disc') =>
   cn('list-inside whitespace-normal [&>li>p:first-child]:inline', listStyle);
-// Image `src` values pass through raw so ArticleInlineImage can resolve the
+// Image `src` values pass through raw so ArticleInlineMedia can resolve the
 // custom schemes (`attachment:{n}`, `pubky://`) itself — the default transform
 // would strip them. Everything else (hrefs, …) keeps the default policy.
-const articleImageUrlTransform: UrlTransform = (url, key, node) =>
+const articleMediaUrlTransform: UrlTransform = (url, key, node) =>
   key === 'src' && node.tagName === 'img' ? url : defaultUrlTransform(url);
 
 /**
@@ -65,7 +65,7 @@ export const PostText = memo(function PostText({
   showFullContent = false,
   isArticle,
   fullArticle,
-  articleImages,
+  articleMedia,
   compactUrls = true,
   onLinkClick,
   className,
@@ -78,17 +78,17 @@ export const PostText = memo(function PostText({
     !showFullContent && !isArticle && !onPostPage && !isExpanded ? truncatePostPreviewText(content) : null;
   const showMoreButton = Boolean(contentTruncated);
 
-  // Inline images render only on surfaces that explicitly pass articleImages
-  // (the article detail page) — never based on the current pathname, which
-  // would also full-render embedded article cards on post pages.
-  const renderArticleImages = Boolean(isArticle && articleImages);
+  // Inline media renders only on surfaces that explicitly pass articleMedia
+  // (the article detail page, unlocked content) — never based on the current
+  // pathname, which would also full-render embedded article cards on post pages.
+  const renderArticleMedia = Boolean(isArticle && articleMedia);
 
   const remarkPlugins = [
     remarkGfm,
     remarkPlaintextTables,
     ...(isArticle
       ? [
-          ...(renderArticleImages ? [] : [remarkStripImages]),
+          ...(renderArticleMedia ? [] : [remarkStripImages]),
           ...(!onPostPage && !fullArticle ? [remarkExtractFirstParagraph] : []),
         ]
       : [remarkDisallowMarkdownLinks]),
@@ -117,9 +117,9 @@ export const PostText = memo(function PostText({
       'hr',
       'button',
       ...(isArticle ? ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] : []),
-      ...(renderArticleImages ? ['img'] : []),
+      ...(renderArticleMedia ? ['img'] : []),
     ],
-    [isArticle, renderArticleImages],
+    [isArticle, renderArticleMedia],
   );
 
   return (
@@ -148,16 +148,18 @@ export const PostText = memo(function PostText({
         allowedElements={allowedElements}
         unwrapDisallowed
         remarkPlugins={remarkPlugins}
-        urlTransform={renderArticleImages ? articleImageUrlTransform : undefined}
+        urlTransform={renderArticleMedia ? articleMediaUrlTransform : undefined}
         components={{
-          ...(renderArticleImages && articleImages
+          ...(renderArticleMedia && articleMedia
             ? {
+                // Every inline media kind arrives as an `img` node; ArticleInlineMedia routes it
                 img(props: { src?: string | Blob; alt?: string }) {
                   return (
-                    <ArticleInlineImage
+                    <ArticleInlineMedia
                       src={typeof props.src === 'string' ? props.src : undefined}
                       alt={props.alt}
-                      {...articleImages}
+                      onLinkClick={onLinkClick}
+                      {...articleMedia}
                     />
                   );
                 },
@@ -234,7 +236,7 @@ export const PostText = memo(function PostText({
             const { children, className, node: _node, ref: _ref, ...rest } = props;
 
             return (
-              <h1 {...rest} className={cn(className, 'text-2xl leading-8 font-bold text-white')}>
+              <h1 {...rest} className={cn(className, 'text-2xl leading-8 font-bold text-foreground')}>
                 {children}
               </h1>
             );
@@ -243,7 +245,7 @@ export const PostText = memo(function PostText({
             const { children, className, node: _node, ref: _ref, ...rest } = props;
 
             return (
-              <h2 {...rest} className={cn(className, 'text-xl leading-7 font-bold text-white')}>
+              <h2 {...rest} className={cn(className, 'text-xl leading-7 font-bold text-foreground')}>
                 {children}
               </h2>
             );
@@ -252,7 +254,7 @@ export const PostText = memo(function PostText({
             const { children, className, node: _node, ref: _ref, ...rest } = props;
 
             return (
-              <h3 {...rest} className={cn(className, 'text-lg leading-7 font-bold text-white')}>
+              <h3 {...rest} className={cn(className, 'text-lg leading-7 font-bold text-foreground')}>
                 {children}
               </h3>
             );
@@ -261,7 +263,7 @@ export const PostText = memo(function PostText({
             const { children, className, node: _node, ref: _ref, ...rest } = props;
 
             return (
-              <h4 {...rest} className={cn(className, 'text-[17px] leading-6 font-bold text-white')}>
+              <h4 {...rest} className={cn(className, 'text-[17px] leading-6 font-bold text-foreground')}>
                 {children}
               </h4>
             );

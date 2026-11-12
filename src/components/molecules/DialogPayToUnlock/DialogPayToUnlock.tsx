@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { CircleCheck, Newspaper } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CircleCheck } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Button, ButtonVariant } from '@/atoms/Button/Button';
 import { Container } from '@/atoms/Container/Container';
@@ -9,13 +9,17 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Spinner } from '@/atoms/Spinner/Spinner';
 import { Typography } from '@/atoms/Typography/Typography';
 import { BITKIT_APP_STORE_URL, BITKIT_PLAY_STORE_URL } from '@/config/externalLinks';
+import { useCopyToClipboard } from '@/hooks/useCopyToClipboard/useCopyToClipboard';
 import { useUserProfile } from '@/hooks/useUserProfile/useUserProfile';
 import { generateBitkitContactDeeplink } from '@/libs/deeplink/deeplink';
-import { DEFAULT_LOCK_TITLE } from '@/libs/post/lockTeaser';
-import { formatSats } from '@/libs/utils/formatSats';
+import { getLockContentDisplay } from '@/libs/post/lockContentKind';
+import { formatLockPrice } from '@/libs/utils/lockPrice';
 import { cn, formatPublicKey, withPubkyPrefix } from '@/libs/utils/utils';
 import { AppDownload } from '@/molecules/AppDownload/AppDownload';
+import { LocksRegionNotice } from '@/molecules/LocksRegionNotice/LocksRegionNotice';
+import { LockTitle } from '@/molecules/LockTitle/LockTitle';
 import { PostHeaderUserInfo } from '@/molecules/PostHeaderUserInfo/PostHeaderUserInfo';
+import { QR_HOVER_OPACITY } from '@/molecules/QrCodeSlot/QrCodeSlot';
 import type { DialogPayToUnlockProps } from './DialogPayToUnlock.types';
 
 const FIELD_LABEL_CLASS = 'text-xs font-medium tracking-widest text-muted-foreground uppercase';
@@ -32,11 +36,37 @@ function CreatorAvatar({ authorId }: { authorId: string }) {
   );
 }
 
+function WaitingMessage({
+  connectionState,
+  walletSetupNeeded,
+  isConnectionPending,
+}: Pick<DialogPayToUnlockProps, 'connectionState' | 'walletSetupNeeded' | 'isConnectionPending'>) {
+  if (connectionState === 'blocked') {
+    return 'This creator cannot receive payments from you right now. Please contact support.';
+  }
+  if (walletSetupNeeded) {
+    return 'Finish setting up Bitkit, then keep it open.';
+  }
+  if (connectionState === 'recovery_required') {
+    return 'Your connection to this creator needs to be restored. Keep Bitkit open.';
+  }
+  if (isConnectionPending && connectionState === null) {
+    return 'Checking your Bitkit connection…';
+  }
+  if (connectionState === 'handshake') {
+    return 'Connecting to this creator. Keep Bitkit open.';
+  }
+  if (connectionState === 'none') {
+    return 'Your Bitkit connection to this creator is not ready yet. Keep Bitkit open.';
+  }
+  return 'Check Bitkit for a payment request. Review and confirm it there when it appears.';
+}
+
 /**
  * Pay to Unlock modal. Purely presentational — `usePayToUnlock` owns the state machine.
  *
  * Opening the modal starts the purchase automatically once the reader has a wallet. Closing during a
- * submission or `waiting` is allowed — the stored bundle id safely resumes it on reopen — but it asks
+ * submission, `waiting` or `finishing` is allowed — the stored bundle id safely resumes it on reopen — but it asks
  * first, because a spinner vanishing on its own reads as a lost payment. The install screen is the
  * exception: nothing has been submitted there, so that close goes through without asking.
  */
@@ -44,26 +74,43 @@ export function DialogPayToUnlock({
   open,
   onOpenChange,
   lockTitle,
+  contentKind,
   authorId,
-  priceSats,
+  price,
   stage,
   isStalled,
   handshakePubky,
-  connectionIssue,
+  connectionState,
+  isConnectionPending,
+  walletSetupNeeded,
   isSubmitting,
   onRetry,
   onRecheck,
   onViewContent,
 }: DialogPayToUnlockProps) {
+  const { title: defaultTitle, Icon: KindIcon } = getLockContentDisplay(contentKind);
   // The install screen comes before any submission, so it never has a Noise link state to show.
   const isInstall = stage === 'install';
-  const showQr = Boolean(handshakePubky) && stage === 'waiting';
-  const showSpinner = stage === 'checking' || (stage === 'waiting' && !showQr && !isStalled && !connectionIssue);
-  const showPrimary = stage === 'retry' || isInstall;
-  const primaryLabel = isInstall ? 'I completed the steps' : 'Try again';
-  // `unopened` reached this screen by a completed payment too, so it must not show a cost to pay.
-  const isPaid = stage === 'paid' || stage === 'unopened';
+  const handshakeValue = handshakePubky ? withPubkyPrefix(handshakePubky) : null;
+  const showQr = Boolean(handshakeValue) && stage === 'waiting';
+  const hasNotice = connectionState === 'blocked' || connectionState === 'recovery_required' || walletSetupNeeded;
+  const showSpinner =
+    stage === 'checking' ||
+    (stage === 'finishing' && !isStalled) ||
+    (stage === 'waiting' && !showQr && !isStalled && !hasNotice);
+  const showHandshakeSpinner = showQr && connectionState === 'handshake' && !isStalled && !hasNotice;
+  const isNotPayable = stage === 'reader-not-payable';
+  const showPrimary = stage === 'retry' || stage === 'expired' || isNotPayable || isInstall;
+  const primaryLabel = isInstall ? 'I completed the steps' : isNotPayable ? 'Check again' : 'Try again';
+  // Downloading or retrying paid content must not look like another payment is required.
+  const isPaid = stage === 'finishing' || stage === 'paid' || stage === 'unopened';
   const [isConfirmingClose, setIsConfirmingClose] = useState(false);
+  // The parent can close the modal itself (an expired session), past this prompt's buttons, so the
+  // prompt would otherwise still be up on the next open.
+  useEffect(() => {
+    if (!open) setIsConfirmingClose(false);
+  }, [open]);
+  const { copyToClipboard } = useCopyToClipboard();
 
   const handleOpenChange = (next: boolean) => {
     // Paid content is already in memory. Closing should reveal that copy instead of enabling the
@@ -74,7 +121,7 @@ export function DialogPayToUnlock({
     }
     // `isSubmitting` covers the gap before `waiting`, while the submission is in flight.
     // On the install screen it is only the wallet check, and nothing is running yet.
-    if (!next && (stage === 'waiting' || (isSubmitting && !isInstall))) {
+    if (!next && (stage === 'waiting' || stage === 'finishing' || (isSubmitting && !isInstall))) {
       setIsConfirmingClose(true);
       return;
     }
@@ -100,13 +147,15 @@ export function DialogPayToUnlock({
         onClick={(e) => e.stopPropagation()}
       >
         <DialogHeader>
-          <DialogTitle>{stage === 'paid' ? 'Unlocked' : 'Pay to Unlock'}</DialogTitle>
+          {/* The header tells the same story as the body (#2516): "Unlocked" only once the content is ready.
+              While it opens, or after it failed to, the payment is received but nothing is unlocked yet. */}
+          <DialogTitle>{stage === 'paid' ? 'Unlocked' : isPaid ? 'Payment received' : 'Pay to Unlock'}</DialogTitle>
         </DialogHeader>
 
         <Container overrideDefaults className="flex min-w-0 items-center gap-2 rounded-md bg-muted p-6">
-          <Newspaper className="size-6 shrink-0 text-muted-foreground" aria-hidden />
+          <KindIcon className="size-6 shrink-0 text-muted-foreground" aria-hidden />
           <Typography className="min-w-0 flex-1 text-xl font-bold wrap-anywhere text-foreground">
-            {lockTitle || DEFAULT_LOCK_TITLE}
+            <LockTitle title={lockTitle || defaultTitle} mentionClassName="text-xl" interactive={false} />
           </Typography>
           <CreatorAvatar authorId={authorId} />
         </Container>
@@ -120,28 +169,10 @@ export function DialogPayToUnlock({
               <Typography className={cn(FIELD_LABEL_CLASS, isPaid && 'text-brand')}>
                 {isPaid ? 'PAYMENT RECEIVED' : 'COST TO UNLOCK'}
               </Typography>
-              <Typography className="text-2xl font-bold text-foreground">
-                {formatSats(priceSats, { space: true })}
+              <Typography className="text-2xl font-bold text-foreground" data-cy="pay-to-unlock-price">
+                {formatLockPrice(price, { space: true })}
               </Typography>
             </Container>
-
-            {showQr && handshakePubky && (
-              <>
-                <Typography className="text-base text-secondary-foreground">
-                  {'Scan with Bitkit and pay to unlock.'}
-                </Typography>
-                {/* A phone cannot scan its own screen, so mobile hands the same pubky over by deeplink. */}
-                <Button
-                  asChild
-                  variant={ButtonVariant.DEFAULT}
-                  size="lg"
-                  className="w-full lg:hidden"
-                  data-cy="pay-to-unlock-bitkit-link"
-                >
-                  <a href={generateBitkitContactDeeplink(withPubkyPrefix(handshakePubky))}>{'Pay with Bitkit'}</a>
-                </Button>
-              </>
-            )}
 
             {isInstall && (
               <Container overrideDefaults className="flex flex-wrap gap-x-3 gap-y-1">
@@ -154,28 +185,49 @@ export function DialogPayToUnlock({
               </Container>
             )}
 
-            {/* A parked wait shows only its Check again copy; the link notices still apply there. */}
-            {stage === 'waiting' && !showQr && (connectionIssue || !isStalled) && (
-              <Typography className="text-base text-secondary-foreground">
-                {connectionIssue === 'blocked' ? (
-                  'This creator cannot receive payments from you right now. Please contact support.'
-                ) : connectionIssue === 'recovery_required' ? (
-                  'Your Bitkit connection to this creator is being restored. Keep Bitkit open while we reconnect.'
-                ) : (
-                  <>
-                    <span className="hidden lg:inline">{'Awaiting payment. '}</span>
-                    {'Please confirm in Bitkit.'}
-                  </>
-                )}
-              </Typography>
+            {/* A parked wait shows only its Check again copy; the notices still apply there. */}
+            {stage === 'waiting' && (hasNotice || !isStalled) && (
+              <Container overrideDefaults className="flex items-start gap-2">
+                {showHandshakeSpinner && <Spinner size="sm" className="mt-1 shrink-0" />}
+                <Typography className="text-base text-secondary-foreground">
+                  <WaitingMessage
+                    connectionState={connectionState}
+                    walletSetupNeeded={walletSetupNeeded}
+                    isConnectionPending={isConnectionPending}
+                  />
+                </Typography>
+              </Container>
+            )}
+
+            {showQr && handshakeValue && (
+              <>
+                <Typography className="text-base text-secondary-foreground">
+                  <span className="hidden lg:inline">
+                    {'If this creator is not in your Bitkit contacts, scan this code to add them.'}
+                  </span>
+                  <span className="lg:hidden">{'If this creator is not in your Bitkit contacts, add them.'}</span>
+                </Typography>
+                {/* A phone cannot scan its own screen, so mobile hands the same pubky over by deeplink. */}
+                <Button
+                  asChild
+                  variant={ButtonVariant.DEFAULT}
+                  size="lg"
+                  className="w-full lg:hidden"
+                  data-cy="pay-to-unlock-bitkit-link"
+                >
+                  <a href={generateBitkitContactDeeplink(handshakeValue)}>{'Open in Bitkit'}</a>
+                </Button>
+              </>
             )}
 
             {/* Parked, not failed: the purchase is alive, so the reader gets a way back to it rather
               than a spinner that never resolves. */}
-            {stage === 'waiting' && isStalled && (
+            {(stage === 'waiting' || stage === 'finishing') && isStalled && (
               <Container overrideDefaults className="flex flex-col items-start gap-3">
                 <Typography className="text-base text-secondary-foreground">
-                  {'Still waiting for the payment. Pay in Bitkit, then check again.'}
+                  {stage === 'finishing'
+                    ? 'Your payment is complete. Check again to open the content.'
+                    : 'This purchase is still pending. Check Bitkit, then check again here.'}
                 </Typography>
                 <Button variant={ButtonVariant.OUTLINE} size="lg" onClick={onRecheck} data-cy="pay-to-unlock-recheck">
                   {'Check again'}
@@ -183,9 +235,27 @@ export function DialogPayToUnlock({
               </Container>
             )}
 
+            {stage === 'finishing' && !isStalled && (
+              <Typography className="text-base text-secondary-foreground">{'Opening your content…'}</Typography>
+            )}
+
             {stage === 'retry' && (
               <Typography className="text-base text-secondary-foreground">
                 {'The payment could not continue. Try again when Bitkit is ready.'}
+              </Typography>
+            )}
+
+            {stage === 'expired' && (
+              <Typography className="text-base text-secondary-foreground">
+                {'The payment was not completed. You can try again.'}
+              </Typography>
+            )}
+
+            {isNotPayable && (
+              <Typography className="text-base text-secondary-foreground">
+                {
+                  "Your wallet can't receive payment requests on this profile. Connect Bitkit to this profile, then check again."
+                }
               </Typography>
             )}
 
@@ -216,6 +286,9 @@ export function DialogPayToUnlock({
               </Container>
             )}
 
+            {/* Not retryable and nothing to do with Bitkit: no Try again, no store badges, just the why. */}
+            {stage === 'region-blocked' && <LocksRegionNotice />}
+
             {stage === 'blocked' && (
               <Typography className="text-base text-secondary-foreground">
                 {'This purchase could not be checked. Close the dialog and try again.'}
@@ -223,16 +296,18 @@ export function DialogPayToUnlock({
             )}
           </Container>
 
-          {showQr && handshakePubky && (
-            <Container
+          {showQr && handshakeValue && (
+            // Same affordance as the session-upgrade QR: a wallet on a device without a camera needs the value itself.
+            <Button
               overrideDefaults
-              role="img"
-              aria-label="Creator Pubky QR code"
+              type="button"
+              onClick={() => copyToClipboard(handshakeValue)}
+              aria-label="Copy creator pubky"
               data-cy="pay-to-unlock-handshake-qr"
-              className="hidden shrink-0 self-center rounded-md bg-foreground p-2 lg:block"
+              className="group hidden shrink-0 cursor-pointer self-center rounded-md bg-white p-2 lg:block"
             >
-              <QRCodeSVG value={withPubkyPrefix(handshakePubky)} size={112} />
-            </Container>
+              <QRCodeSVG value={handshakeValue} size={112} className={QR_HOVER_OPACITY} />
+            </Button>
           )}
 
           {showSpinner && (
@@ -241,9 +316,6 @@ export function DialogPayToUnlock({
               className="flex shrink-0 flex-col items-center gap-3 self-center lg:size-24 lg:justify-center"
             >
               <Spinner size="md" />
-              {stage === 'waiting' && (
-                <Typography className={cn(FIELD_LABEL_CLASS, 'lg:hidden')}>{'AWAITING PAYMENT'}</Typography>
-              )}
             </Container>
           )}
 
@@ -278,7 +350,7 @@ export function DialogPayToUnlock({
               data-cy="pay-to-unlock-cancel"
             >
               {/* Past submission there is nothing to cancel — the purchase continues server-side. */}
-              {stage === 'waiting' || stage === 'unopened' ? 'Close' : 'Cancel'}
+              {stage === 'waiting' || stage === 'region-blocked' || isPaid ? 'Close' : 'Cancel'}
             </Button>
           )}
           {showPrimary && (
@@ -299,12 +371,12 @@ export function DialogPayToUnlock({
         <Dialog open={isConfirmingClose} onOpenChange={setIsConfirmingClose}>
           <DialogContent className="w-full max-w-md rounded-xl bg-card sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>{'The payment is still running'}</DialogTitle>
+              <DialogTitle>{isPaid ? 'Payment received' : 'The payment is still running'}</DialogTitle>
             </DialogHeader>
             <Typography className="text-base text-secondary-foreground">
-              {
-                'Your payment to unlock this post has not finished yet. It keeps running if you close this, and you can open it again to come back to it.'
-              }
+              {isPaid
+                ? 'Your payment is complete. You can open this post again to access your content.'
+                : 'Your payment to unlock this post has not finished yet. It keeps running if you close this, and you can open it again to come back to it.'}
             </Typography>
             <DialogFooter>
               <Button

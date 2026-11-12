@@ -21,6 +21,20 @@ describe('StreamUserController', () => {
     });
   });
 
+  it.each([true, false])('fetches requested user views with the viewer guard (signed in: %s)', async (signedIn) => {
+    vi.mocked(useAuthStore.getState).mockReturnValue({
+      ...useAuthStore.getState(),
+      currentUserPubky: signedIn ? viewerId : null,
+    });
+    const fetch = vi.spyOn(UserStreamApplication, 'fetchMissingUsersFromNexus').mockResolvedValue();
+    await StreamUserController.fetchUsers({ userIds: [targetUserId] });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith({
+      cacheMissUserIds: [targetUserId],
+      viewerId: signedIn ? viewerId : undefined,
+      isCurrent: expect.any(Function),
+    });
+  });
+
   describe('getOrFetchStreamSlice', () => {
     it('should return users when no cache misses', async () => {
       const streamId = buildUserCompositeId({ userId: targetUserId, reach: 'followers' });

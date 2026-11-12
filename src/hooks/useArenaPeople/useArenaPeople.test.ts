@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   muted: vi.fn<(id: string) => boolean>(),
 }));
 vi.mock('@/hooks/useUserStream/useUserStream', () => ({ useUserStream: mocks.stream }));
+vi.mock('@/config/moderation', () => ({ getModerationId: () => 'moderation-bot' }));
 vi.mock('@/hooks/useMutedUsers/useMutedUsers', () => ({ useMutedUsers: () => ({ isMuted: mocks.muted }) }));
 vi.mock('@/controllers/search/search', () => ({ SearchController: { fetchUsersByTags: mocks.search } }));
 const person = (id: string, followers = 1): UserStreamUser => ({
@@ -46,6 +47,32 @@ beforeEach(() => {
 });
 
 describe('useArenaPeople', () => {
+  it.each([REACH.ALL, REACH.NETWORK])(
+    'excludes the configured moderation bot from follower rankings for %s',
+    (reach) => {
+      stream.users = [person('moderation-bot', 100), person('runner-up', 90), person('third', 80)];
+      const { result } = renderHook(() => useArenaPeople({ ...defaults, metric: 'popular', reach }));
+      expect(result.current.users.map(({ id }) => id)).toEqual(['runner-up', 'third']);
+    },
+  );
+  it('fills the most-followed list after excluding the bot', async () => {
+    stream.users = [person('moderation-bot', 100), ...Array.from({ length: 9 }, (_, i) => person(`user${i}`, 20 - i))];
+    stream.hasMore = true;
+    const { result, rerender } = renderHook(() => useArenaPeople({ ...defaults, metric: 'popular' }));
+    await waitFor(() => expect(stream.loadMore).toHaveBeenCalledOnce());
+    stream = { ...stream, users: [...stream.users, person('next-person', 10)], hasMore: false };
+    rerender();
+    expect(result.current.users).toHaveLength(10);
+    expect(result.current.users[0].id).toBe('user0');
+    expect(result.current.users[9].id).toBe('next-person');
+    expect(result.current.loading).toBe(false);
+  });
+  it('includes current follow relationships when a caller displays follow controls', () => {
+    stream.users[0].isFollowing = true;
+    const { result } = renderHook(() => useArenaPeople({ ...defaults, includeRelationships: true }));
+    expect(mocks.stream).toHaveBeenCalledWith(expect.objectContaining({ includeRelationships: true }));
+    expect(result.current.users[0].isFollowing).toBe(true);
+  });
   it('reuses the active stream and excludes muted people without profile search for All', () => {
     mocks.muted.mockImplementation((id) => id === 'first');
     const { result } = renderHook(() => useArenaPeople({ ...defaults, reach: REACH.NETWORK }));

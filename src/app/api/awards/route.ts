@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pubkySchema } from '@/libs/awards/awards';
 import { getAwardLedger } from '@/server/awards/get-ledger';
 import { readCommand, verifyAutomatic, verifyRecognition } from '@/server/awards/verification';
+import { readResponseBody } from '@/services/nextjs/nextjs.utils';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,9 +39,22 @@ export async function POST(request: Request) {
   try {
     if (Number(request.headers.get('content-length')) > 1024)
       return NextResponse.json({ error: 'Request too large.' }, { status: 413 });
-    const body = await request.text();
-    if (body.length > 1024) return NextResponse.json({ error: 'Request too large.' }, { status: 413 });
-    const { user, id } = requestSchema.parse(JSON.parse(body));
+    const body = await readResponseBody(request, { maxBytes: 1024, timeoutMs: 10000 });
+    if (!body.ok) {
+      return NextResponse.json(
+        { error: 'Could not read the award request.' },
+        {
+          status: body.reason === 'body_too_large' ? 413 : 408,
+        },
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body.body);
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 });
+    }
+    const { user, id } = requestSchema.parse(parsed);
     const ledger = await getAwardLedger();
     if (await ledger.completed(user, id)) return NextResponse.json(await ledger.snapshot(user));
     if (inflight.has(user) || inflight.size >= 16)

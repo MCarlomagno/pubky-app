@@ -1,13 +1,13 @@
 import { ChatwootService } from '@/services/chatwoot/chatwoot';
 import { CHATWOOT_INBOX_IDS } from '@/services/chatwoot/chatwoot.constants';
-import { extractSourceId } from '@/services/chatwoot/chatwoot.utils';
+import { buildAnonymousChatwootIdentity, extractSourceId } from '@/services/chatwoot/chatwoot.utils';
 import type { TCopyrightSubmitInput } from './copyright.types';
 
 /**
  * Copyright application service.
  *
  * Orchestrates copyright/DMCA takedown request submission workflow:
- * 1. Uses email from form data (not built from pubky)
+ * 1. Uses a fresh anonymous contact; the unverified claimant details stay in the message
  * 2. Determines inbox ID for copyright submissions (28)
  * 3. Formats message with source label and form data as JSON
  * 4. Calls Chatwoot service to create contact and conversation
@@ -34,7 +34,7 @@ export class CopyrightApplication {
    * Format the full message content with source label prefix
    */
   private static formatMessageContent(formDataJson: string): string {
-    return `${this.COPYRIGHT_SOURCE_LABEL}\n\n${formDataJson}`;
+    return `Anonymous submission. Claimant details have not been verified.\n\n${this.COPYRIGHT_SOURCE_LABEL}\n\n${formDataJson}`;
   }
 
   /**
@@ -44,9 +44,8 @@ export class CopyrightApplication {
    * @throws AppError if submission fails
    */
   static async submit(params: TCopyrightSubmitInput): Promise<void> {
-    const email = params.email;
+    const { email, name } = buildAnonymousChatwootIdentity();
     const inboxId = CHATWOOT_INBOX_IDS.COPYRIGHT;
-    const name = `${params.firstName} ${params.lastName}`.trim();
 
     const formDataJson = this.formatFormData(params);
     const content = this.formatMessageContent(formDataJson);

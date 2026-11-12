@@ -29,7 +29,15 @@ const ARENA_POST_PLACEMENTS = ARENA_PLACEMENTS.map((placement) => ({
   y: 50 + (placement.y - 50) * 0.96,
 }));
 
-export function ArenaFloorSkeleton({ isList = false, renderLimit }: { isList?: boolean; renderLimit?: number }) {
+export function ArenaFloorSkeleton({
+  isList = false,
+  renderLimit,
+  showMedia = false,
+}: {
+  isList?: boolean;
+  renderLimit?: number;
+  showMedia?: boolean;
+}) {
   const count = renderLimit ?? (isList ? ARENA_GRID_IDEAS : ARENA_POST_PLACEMENTS.length);
   const stats = arenaPostStats({ tags: 0, replies: 0, reposts: 0 }, 'popular');
   return (
@@ -60,7 +68,11 @@ export function ArenaFloorSkeleton({ isList = false, renderLimit }: { isList?: b
                   '--arena-post-rotation': `${placement.rotation}deg`,
                 } as CSSProperties
               }
-              className={cn('min-w-0 gap-0 rounded-md py-0 shadow-2xl shadow-black/60', styles.ideaCard)}
+              className={cn(
+                'min-w-0 gap-0 rounded-md py-0 shadow-2xl shadow-black/60',
+                styles.ideaCard,
+                isList && styles.cardsPost,
+              )}
             >
               <div className={cn(styles.idea, styles.skeletonCard)}>
                 <div className={cn(styles.ideaHeader, GAP_CLASS_BY_HEADER_SIZE.normal)}>
@@ -77,10 +89,14 @@ export function ArenaFloorSkeleton({ isList = false, renderLimit }: { isList?: b
                     </span>
                   </div>
                 </div>
-                <div className="space-y-1 py-0.5">
-                  <Skeleton className="h-4 w-full" />
-                  <Skeleton className={cn('h-4', index % 3 === 0 ? 'w-3/5' : index % 3 === 1 ? 'w-4/5' : 'w-2/3')} />
-                </div>
+                {showMedia ? (
+                  <Skeleton className={styles.previewMedia} />
+                ) : (
+                  <div className="space-y-1 py-0.5">
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className={cn('h-4', index % 3 === 0 ? 'w-3/5' : index % 3 === 1 ? 'w-4/5' : 'w-2/3')} />
+                  </div>
+                )}
               </div>
             </Card>
           </li>
@@ -189,6 +205,7 @@ export function ArenaFloor({
             }}
           >
             <ArenaPostCard
+              presentation={isList ? 'cards' : 'floor'}
               idea={idea}
               metric={metric}
               user={user}

@@ -12,6 +12,7 @@ export interface TCreatePostInput extends TLocalSavePostParams {
   fileAttachments?: TFileAttachmentResult[];
   tags?: TCreateTagInput[];
   isCurrent?: () => boolean;
+  onPostSynced?: () => void;
 }
 
 export interface TEditPostInput {
@@ -40,3 +41,7 @@ export interface TPostSnapshot {
   counts: PostCountsModelSchema | null;
   relationships: PostRelationshipsModelSchema | null;
 }
+export type TGetRelationshipsByIdsParams = {
+  /** Composite post IDs in format "authorId:postId". */
+  compositeIds: string[];
+};

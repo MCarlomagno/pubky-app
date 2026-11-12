@@ -1,18 +1,21 @@
+import { toContentSearchKey } from '@/libs/search/contentSearch';
 import type { Pubky } from '@/models/models.types';
 import { StreamSorting } from '@/services/nexus/nexus.types';
+import { isNexusSearchReach, type NexusSearchReach } from '@/services/nexus/search/search.types';
 import { StreamKind, StreamSource } from '@/services/nexus/stream/posts/postStream.types';
 
 // Post Stream ID Pattern: sorting:source:kind
 // - SORTING: timeline (recent), total_engagement (popularity)
 // - SOURCE: all, following, friends, me, bookmarks, post_replies, author, author_replies
-// - KIND: all, short (posts), long (articles), image, video, link, file, collection
+// - KIND: all, short (posts), long (articles), image, video, link, file, collection, locked (posts with a lock, any kind)
 //
 // Dynamic Post Reply Stream ID Pattern: postReplies:compositePostId
 // - compositePostId format: author:postId (e.g., "did:key:abc123:post456")
 // - Example: "postReplies:did:key:abc123:post456"
 //
-// Full-text Content Search Stream ID Pattern: content_search:q~<encodedQuery>:kind
-// - Example: "content_search:q~bitcoin%20wallets:all" (see buildContentSearchStreamId)
+// Full-text Content Search Stream ID Pattern: content_search:q~<encodedQuery>:kind[:<authorPubky>|:reach:<reach>]
+// - The query is lowercased: "Bitcoin Wallets" and "bitcoin wallets" share one stream
+// - Example: "content_search:q~bitcoin%20wallets:all:reach:wot" (see buildContentSearchStreamId)
 
 // Note: In some cases that we reference PostStreamTypes enum, we need to cast to PostStreamId to avoid type errors.
 // TypeScript's generic inference narrows PostStreamTypes enum to the enum type instead of widening to PostStreamId union.
@@ -28,6 +31,7 @@ export enum PostStreamTypes {
   TIMELINE_ALL_LINK = 'timeline:all:link',
   TIMELINE_ALL_FILE = 'timeline:all:file',
   TIMELINE_ALL_COLLECTION = 'timeline:all:collection',
+  TIMELINE_ALL_LOCKED = 'timeline:all:locked',
 
   // ============================================
   // TIMELINE (Recent) - FOLLOWING Source
@@ -40,6 +44,7 @@ export enum PostStreamTypes {
   TIMELINE_FOLLOWING_LINK = 'timeline:following:link',
   TIMELINE_FOLLOWING_FILE = 'timeline:following:file',
   TIMELINE_FOLLOWING_COLLECTION = 'timeline:following:collection',
+  TIMELINE_FOLLOWING_LOCKED = 'timeline:following:locked',
 
   // ============================================
   // TIMELINE (Recent) - FRIENDS Source
@@ -52,6 +57,7 @@ export enum PostStreamTypes {
   TIMELINE_FRIENDS_LINK = 'timeline:friends:link',
   TIMELINE_FRIENDS_FILE = 'timeline:friends:file',
   TIMELINE_FRIENDS_COLLECTION = 'timeline:friends:collection',
+  TIMELINE_FRIENDS_LOCKED = 'timeline:friends:locked',
 
   // ============================================
   // TIMELINE (Recent) - BOOKMARKS Source
@@ -74,6 +80,7 @@ export enum PostStreamTypes {
   POPULARITY_ALL_LINK = 'total_engagement:all:link',
   POPULARITY_ALL_FILE = 'total_engagement:all:file',
   POPULARITY_ALL_COLLECTION = 'total_engagement:all:collection',
+  POPULARITY_ALL_LOCKED = 'total_engagement:all:locked',
 
   // ============================================
   // POPULARITY (Total Engagement) - FOLLOWING Source
@@ -86,6 +93,7 @@ export enum PostStreamTypes {
   POPULARITY_FOLLOWING_LINK = 'total_engagement:following:link',
   POPULARITY_FOLLOWING_FILE = 'total_engagement:following:file',
   POPULARITY_FOLLOWING_COLLECTION = 'total_engagement:following:collection',
+  POPULARITY_FOLLOWING_LOCKED = 'total_engagement:following:locked',
 
   // ============================================
   // POPULARITY (Total Engagement) - FRIENDS Source
@@ -98,12 +106,13 @@ export enum PostStreamTypes {
   POPULARITY_FRIENDS_LINK = 'total_engagement:friends:link',
   POPULARITY_FRIENDS_FILE = 'total_engagement:friends:file',
   POPULARITY_FRIENDS_COLLECTION = 'total_engagement:friends:collection',
+  POPULARITY_FRIENDS_LOCKED = 'total_engagement:friends:locked',
 }
 
 export type ReplyStreamCompositeId = `${StreamSource.REPLIES}:${string}`;
 export type AuthorStreamCompositeId = `${StreamSource.AUTHOR}:${string}`;
 export type AuthorRepliesStreamCompositeId = `${StreamSource.AUTHOR_REPLIES}:${string}`;
-export type PostStreamKindSegment = 'all' | StreamKind;
+export type PostStreamKindSegment = 'all' | 'locked' | StreamKind;
 export type WotDomainDepth = 0 | 1 | 2;
 export type StreamDependencyScope = 'follow_graph' | 'friends' | 'profile_tag';
 export type WotStreamId =
@@ -130,19 +139,28 @@ export type SortedAuthorStreamCompositeId =
 //     `total_engagement:all:collection`
 // - Single-collection items (posts inside one collection):
 //     `collection:<authorPubky>:<postId>` (source-first composite, mirrors REPLIES).
+// - Collections containing one post (the save picker's "Also in collections" list):
+//     `post_collections:<authorPubky>:<postId>` (source-first composite, skip-paginated,
+//     served from Nexus's COLLECTED edges — pubky-nexus#1067).
 export type AuthorCollectionsStreamId = `${string}:${StreamSource.AUTHOR}:${StreamKind.COLLECTION}`;
 export type FollowedCollectionsStreamId =
   `${StreamSorting.TIMELINE}:${StreamSource.BOOKMARKS}:${StreamKind.COLLECTION}`;
 export type DiscoverCollectionsStreamId = `${StreamSorting.ENGAGEMENT}:${StreamSource.ALL}:${StreamKind.COLLECTION}`;
 export type CollectionItemsStreamCompositeId = `${StreamSource.COLLECTION}:${string}:${string}`;
+export type PostCollectionsStreamCompositeId = `${StreamSource.POST_COLLECTIONS}:${string}:${string}`;
 export const CONTENT_SEARCH_STREAM_PREFIX = 'content_search' as const;
 // The marker plus encodeURIComponent (which escapes ':') guarantees the query segment can never
 // satisfy any legacy segment-based classifier (reserved words like 'bookmarks'/'author'/'wot').
 const CONTENT_SEARCH_QUERY_MARKER = 'q~' as const;
-// Optional trailing author segment scopes the search to one profile's posts (profile "Filter
-// posts"): `content_search:q~<encodedQuery>:<kind>[:<authorPubky>]`. Pubkys contain no ':'.
+const CONTENT_SEARCH_REACH_MARKER = 'reach' as const;
+/** Nexus text search has no lock filter (#3046), so a content-search stream never carries `locked`. */
+export type ContentSearchKindSegment = Exclude<PostStreamKindSegment, 'locked'>;
+// Optional scope suffix: `:<authorPubky>` for profile "Filter posts", or
+// `:reach:<following|friends|wot>` for Search. Pubkys contain no ':'.
 export type ContentSearchStreamId =
-  `${typeof CONTENT_SEARCH_STREAM_PREFIX}:${typeof CONTENT_SEARCH_QUERY_MARKER}${string}:${PostStreamKindSegment}${'' | `:${string}`}`;
+  `${typeof CONTENT_SEARCH_STREAM_PREFIX}:${typeof CONTENT_SEARCH_QUERY_MARKER}${string}:${ContentSearchKindSegment}${'' | `:${string}`}`;
+
+type ContentSearchScope = { type: 'author'; author: Pubky } | { type: 'reach'; reach: NexusSearchReach };
 
 export function buildPostReplyStreamId(compositePostId: string): ReplyStreamCompositeId {
   return `${StreamSource.REPLIES}:${compositePostId}`;
@@ -208,28 +226,35 @@ export function buildCollectionItemsStreamId(authorPubky: Pubky, postId: string)
   return `${StreamSource.COLLECTION}:${authorPubky}:${postId}`;
 }
 
+export function buildPostCollectionsStreamId(authorPubky: Pubky, postId: string): PostCollectionsStreamCompositeId {
+  return `${StreamSource.POST_COLLECTIONS}:${authorPubky}:${postId}`;
+}
+
 export function buildContentSearchStreamId(
   query: string,
-  kind: PostStreamKindSegment = 'all',
-  author?: Pubky,
+  kind: ContentSearchKindSegment = 'all',
+  scope?: ContentSearchScope,
 ): ContentSearchStreamId {
+  // Keyed case-insensitively so casing never splits one search into separate stream caches.
   const base =
-    `${CONTENT_SEARCH_STREAM_PREFIX}:${CONTENT_SEARCH_QUERY_MARKER}${encodeURIComponent(query)}:${kind}` as const;
-  return author ? `${base}:${author}` : base;
+    `${CONTENT_SEARCH_STREAM_PREFIX}:${CONTENT_SEARCH_QUERY_MARKER}${encodeURIComponent(toContentSearchKey(query))}:${kind}` as const;
+  if (scope?.type === 'author') return `${base}:${scope.author}`;
+  if (scope?.type === 'reach') return `${base}:${CONTENT_SEARCH_REACH_MARKER}:${scope.reach}`;
+  return base;
 }
 
 export function parseContentSearchStreamId(
   streamId: string,
-): { query: string; kind: PostStreamKindSegment; author?: Pubky } | null {
-  const [prefix, markedQuery, kind, author, ...extra] = streamId.split(':');
+): { query: string; kind: ContentSearchKindSegment; author?: Pubky; reach?: NexusSearchReach } | null {
+  const [prefix, markedQuery, kind, ...scope] = streamId.split(':');
   const parsedKind = toPostStreamKindSegment(kind);
   if (
     prefix !== CONTENT_SEARCH_STREAM_PREFIX ||
     !markedQuery?.startsWith(CONTENT_SEARCH_QUERY_MARKER) ||
     !parsedKind ||
-    extra.length > 0 ||
-    // A trailing ':' (empty author segment) is malformed, not an unscoped search.
-    author === ''
+    parsedKind === 'locked' ||
+    scope.length > 2 ||
+    scope.some((segment) => !segment)
   ) {
     return null;
   }
@@ -239,7 +264,14 @@ export function parseContentSearchStreamId(
     if (!query) {
       return null;
     }
-    return author ? { query, kind: parsedKind, author } : { query, kind: parsedKind };
+    const result = { query, kind: parsedKind };
+    if (scope.length === 0) return result;
+    const [scopeKey, scopeValue] = scope;
+    if (scope.length === 1 && scopeKey !== CONTENT_SEARCH_REACH_MARKER) return { ...result, author: scopeKey };
+    if (scopeKey === CONTENT_SEARCH_REACH_MARKER && isNexusSearchReach(scopeValue)) {
+      return { ...result, reach: scopeValue };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -267,6 +299,11 @@ export function isCollectionItemsStream(streamId: string): streamId is Collectio
   return streamId.startsWith(`${StreamSource.COLLECTION}:`);
 }
 
+/** Collections-containing-a-post streams (`post_collections:<author>:<postId>`); every post in them is a collection. */
+export function isPostCollectionsStream(streamId: string): streamId is PostCollectionsStreamCompositeId {
+  return streamId.startsWith(`${StreamSource.POST_COLLECTIONS}:`);
+}
+
 export function isWotDomainStream(streamId: string): streamId is WotDomainStreamCompositeId {
   return streamId.split(':')[1] === StreamSource.WOT_DOMAIN;
 }
@@ -286,7 +323,7 @@ export function isViewerExcludedWotStream(streamId: string): boolean {
   return isWotStream(streamId) || isWotDomainStream(streamId);
 }
 
-const POST_STREAM_KIND_SEGMENTS: ReadonlySet<string> = new Set(['all', ...Object.values<string>(StreamKind)]);
+const POST_STREAM_KIND_SEGMENTS: ReadonlySet<string> = new Set(['all', 'locked', ...Object.values<string>(StreamKind)]);
 
 function toPostStreamKindSegment(segment: string | undefined): PostStreamKindSegment | undefined {
   return segment !== undefined && POST_STREAM_KIND_SEGMENTS.has(segment)
@@ -297,10 +334,11 @@ function toPostStreamKindSegment(segment: string | undefined): PostStreamKindSeg
 /**
  * Extracts the post kind segment from any known stream id shape, or `undefined`
  * for shapes that encode no kind (`author:<pubky>`, `author_replies:<pubky>`,
- * `post_replies:<pubky>:<postId>`, `collection:<pubky>:<postId>`).
+ * `post_replies:<pubky>:<postId>`, `collection:<pubky>:<postId>`,
+ * `post_collections:<pubky>:<postId>`).
  *
  * This is the canonical kind parser: consumers gating posts by kind (e.g.
- * `postKindBelongsToStream`) must use it instead of splitting the id themselves.
+ * `postBelongsToStream`) must use it instead of splitting the id themselves.
  */
 export function getPostStreamKind(streamId: string): PostStreamKindSegment | undefined {
   const contentSearch = parseContentSearchStreamId(streamId);
@@ -420,6 +458,7 @@ export type PostStreamId =
   | FollowedCollectionsStreamId
   | DiscoverCollectionsStreamId
   | CollectionItemsStreamCompositeId
+  | PostCollectionsStreamCompositeId
   | ContentSearchStreamId;
 
 /**
@@ -430,11 +469,18 @@ export type PostStreamId =
  * - Engagement streams (`total_engagement:…`) — popularity-ranked, no stable score cursor.
  * - Single-collection item streams (`collection:…`) — returned in the collection's own
  *   item order, paginated by index.
+ * - Post-collections streams (`post_collections:…`) — served from the graph, newest first,
+ *   paginated by `skip`/`limit` (pubky-nexus#1067).
  * - Full-text content search (`content_search:…`) — relevance-ranked and paginated by offset.
  */
 export function isSkipPaginatedStream(streamId: string): boolean {
   const head = streamId.split(':')[0];
-  return head === StreamSorting.ENGAGEMENT || isCollectionItemsStream(streamId) || isContentSearchStream(streamId);
+  return (
+    head === StreamSorting.ENGAGEMENT ||
+    isCollectionItemsStream(streamId) ||
+    isPostCollectionsStream(streamId) ||
+    isContentSearchStream(streamId)
+  );
 }
 
 /**

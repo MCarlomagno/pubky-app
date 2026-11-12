@@ -1,6 +1,17 @@
 import type { Session as LocksSdkSession } from '@synonymdev/locks-sdk';
 import { z } from 'zod';
+import type { TLocksUnlockPollCallSite } from '@/libs/observability/sentry.constants';
 import { POST_KINDS } from '@/models/models.types';
+
+/** A price in the denomination's smallest unit: sats or USD cents. */
+export const lockPriceSchema = z.object({
+  asset: z.enum(['BTC', 'USD']),
+  amount: z
+    .string()
+    .refine((value) => /^[1-9]\d{0,19}$/.test(value) && BigInt(value) <= BigInt('18446744073709551615')),
+});
+export type TLockPrice = z.infer<typeof lockPriceSchema>;
+export type TLockPriceAsset = TLockPrice['asset'];
 
 // ── Creator: auth + publishing ──────────────────────────────────────────────
 
@@ -31,6 +42,16 @@ export type TGetPaykitSetupUrlParams = {
   /** Opaque CSRF value echoed back in the callback for verification. */
   state: string;
 };
+
+/**
+ * Whether the creator's Paykit payout account is set up, as the Lock Server reports it. `unavailable`
+ * means Paykit could not answer, which says nothing about the setup.
+ */
+const paykitSetupStatusSchema = z.enum(['ready', 'setup_required', 'unavailable']);
+export type TPaykitSetupStatus = z.infer<typeof paykitSetupStatusSchema>;
+
+/** Setup-status response (`session.creator.paykitSetupStatus()`, typed `any` by the SDK). */
+export const paykitSetupStatusResponseSchema = z.object({ status: paykitSetupStatusSchema });
 
 /** Params to exchange a one-time callback code for a Locks session. */
 export type TExchangeSessionCodeParams = {
@@ -165,7 +186,7 @@ interface LockAccessPolicy {
 
 /** Optional override of which lock server verifies the criteria. */
 interface LockServer {
-  override: string;
+  override: string | null;
 }
 
 /**
@@ -182,11 +203,26 @@ export interface LockFile {
   /** The entry-point post. Optional per the contract, but at least one resource is always present. */
   primary_resource?: LockPostResource;
   /** Attachments, keyed by full canonical private path. */
-  secondary_resources: Record<string, LockAttachmentResource>;
+  secondary_resources?: Record<string, LockAttachmentResource>;
   criteria: LockCriterion[];
   lock_logic: LockLogic;
   access_policy: LockAccessPolicy;
   lock_server: LockServer;
+}
+
+/**
+ * The locked post's kind, saved in the announcement as `content_kind` so the card and the unlock dialog can
+ * show what is locked before anyone unlocks it (#2433). These are the pubky-app-specs v1.0.0-rc.1 kind names. They are
+ * stored in published posts, so the list is its own and is never derived from the app's internal post kinds:
+ * renaming an internal kind must not change what a lock saves. `toLockContentKind` maps one to the other.
+ */
+// exported for tests
+export const LOCK_CONTENT_KINDS = ['note', 'article', 'image', 'video', 'link', 'file'] as const;
+export type TLockContentKind = (typeof LOCK_CONTENT_KINDS)[number];
+
+/** Narrows a stored `content_kind` to one this build can show. Anything else is carried raw and shown as generic. */
+export function isLockContentKind(kind: string | undefined): kind is TLockContentKind {
+  return (LOCK_CONTENT_KINDS as readonly string[]).includes(kind ?? '');
 }
 
 /**
@@ -195,10 +231,15 @@ export interface LockFile {
  * runtime here (Zod).
  * - `lock_title`: title of the locked content (shown in the lock card).
  * - `teaser_description`: preview/announcement text shown above the lock card.
+ * - `content_kind` (optional): the locked post's kind, for the card's icon and default title.
  */
 export const lockPostContentSchema = z.object({
   lock_title: z.string().catch(''),
   teaser_description: z.string().catch(''),
+  // Any string is kept raw, so an edit writes a kind a newer app added back unchanged; only the display narrows
+  // it (`getLockContentDisplay`). A non-string reads as unset rather than failing: a failed parse would blank
+  // the whole lock post (`LockedPostContent` renders nothing for it).
+  content_kind: z.string().optional().catch(undefined),
 });
 
 export type LockPostContent = z.infer<typeof lockPostContentSchema>;
@@ -247,7 +288,10 @@ export const replicatedPostSchema = z.object({
 
 export type ReplicatedPost = z.infer<typeof replicatedPostSchema>;
 
-/** Reader's `/priv/social/purchases/<lockId>.json`: the bundle id a payment was started with. */
+/**
+ * Body of a reader's purchase file: the bundle id a payment was started with. Parsed only from the
+ * legacy `/priv/social/purchases/<lockId>.json`; a `<lockId>/<bundleId>.json` file is read by its name.
+ */
 export const purchaseFileSchema = z.object({ bundle_id: z.string().min(1) });
 
 export interface TUnlockedListItem {
@@ -283,7 +327,7 @@ export interface TFetchLockFileParams {
 /** A fetched lock file and its validated payment price. */
 export interface TFetchLockFileResult {
   lockFile: LockFile | null;
-  priceSats: string | null;
+  price: TLockPrice | null;
 }
 
 /** One payment proof for a lock criterion. Its verifier payload is currently empty. */
@@ -304,7 +348,7 @@ export interface TSubmittedProofBundle {
   proofs: TProof[];
 }
 
-export const verificationStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'failed', 'expired']);
+const verificationStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'failed', 'expired']);
 export type TVerificationStatus = z.infer<typeof verificationStatusSchema>;
 
 /**
@@ -318,14 +362,62 @@ export type TPaykitConnectionState = z.infer<typeof paykitConnectionStateSchema>
 /** Connection-state lookup response. Bound to an existing task, so it says nothing about payment. */
 export const paykitConnectionStateResponseSchema = z.object({ state: paykitConnectionStateSchema });
 
+/** Task lookup response fields the app reads. The notice and deadline are absent on a Lock Server older than 0.1.0-rc9. */
+export const verificationTaskResponseSchema = z.object({
+  status: verificationStatusSchema,
+  status_message: z.string().nullable().default(null),
+  failure_message: z.string().nullable().default(null),
+  admission_deadline_at: z.string().nullable().default(null),
+  completed_at: z.string().nullable().default(null),
+});
+
 /** Verification lifecycle fields consumed by the app from a task lookup. */
-export type TVerificationTask = { status: TVerificationStatus };
+export type TVerificationTask = {
+  status: TVerificationStatus;
+  /** The server cannot create the invoice until the reader finishes setting up their wallet. */
+  walletSetupNeeded: boolean;
+  /** The task failed because the reader's wallet cannot receive payment requests. */
+  readerNotPayable: boolean;
+  /** RFC 3339 time until which the server keeps trying to create the invoice; null once it exists. */
+  admissionDeadlineAt: string | null;
+  /** RFC 3339 time the task ended; null while it is running. */
+  completedAt: string | null;
+};
 
 /** Proof-submission response fields used by the app. Connection state has its own lookup. */
 export const submitProofResultSchema = z.object({
   status: verificationStatusSchema,
+  failure_message: z.string().nullable().default(null),
 });
-export type TSubmitProofResult = z.infer<typeof submitProofResultSchema>;
+export type TSubmitProofResult = Pick<TVerificationTask, 'status' | 'readerNotPayable'>;
+
+/**
+ * What a proof submission came back with: the task's status, or `regionBlocked` when the Lock Server
+ * refused with HTTP 451 because paid unlocks are not available in the reader's region. The refusal is
+ * a result, not an error, so it is neither logged nor reported.
+ */
+export type TSubmitProofOutcome = (TSubmitProofResult & { regionBlocked?: false }) | { regionBlocked: true };
+
+/**
+ * What a task lookup came back with: the task, null when the server has none for the bundle id, or
+ * `regionBlocked` when the Lock Server refused the lookup with HTTP 451. A server that refuses a region
+ * does so for its viewer calls alike, so the lookup of a saved bundle id is refused as well.
+ */
+export type TVerificationLookup = TVerificationTask | null | { regionBlocked: true };
+
+/**
+ * Passed by a polling loop as the context of the AppErrors one Lock Server read builds, unchanged:
+ * `callSite` names the loop, `reportSuppressed` marks a repeat failure of a streak, which the
+ * `locks-unlock-poll-repeat-reports` drop rule keeps out of Sentry (#2641). One-shot reads pass
+ * nothing and stay untagged.
+ */
+export type TLocksPollReport = {
+  callSite: TLocksUnlockPollCallSite;
+  reportSuppressed?: true;
+};
+
+export const isRegionBlockedLookup = (lookup: TVerificationLookup): lookup is { regionBlocked: true } =>
+  lookup !== null && 'regionBlocked' in lookup;
 
 /** Bearer credential issued after a completed verification; shown once. */
 export interface TAccessCredential {

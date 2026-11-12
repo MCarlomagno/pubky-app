@@ -4,11 +4,13 @@ Seven transparent PNG designs are integrated into the actual Arena application.
 
 **MVP decision (2026-09-17):** keep the Neon-authoritative ledger and homeserver copies for the trial. These are not double-entry accounting or independently signed credentials. User-written receipt files alone cannot create valid Arena awards. Artwork is bundled with Arena, not stored on users’ homeservers. Revisit this architecture after approval for product inclusion; see the [technical Nexus migration and graduation proposal](arena-awards-nexus-plan.md).
 
-- Arena toolbar → **Awards**: discover the seven badges, inspect criteria, open the collection, check activity.
+- Arena **Awards** tab: discover the seven badges, inspect criteria, open the collection, check activity.
 - Another author's post menu → **Recognize**: select one of four user badges, write a reason (10–500 characters), and optionally provide an HTTP(S) artifact URL for Built on This.
 - Profile notifications: Wear on profile / Unwear / Hide. Awards are received automatically. New indicators and unread counts clear after an award card is actually viewed, independently of wearing or hiding. Viewed notifications remain available; hidden awards do not appear there.
 - Profile identity row: up to three distinct chosen designs aligned right of the status emoji. Hover for the name; tap for details. Nothing is added to author cards or People nodes.
 - Details show source, issuer, explanation, source contribution, artifact link, date, criteria and recipient status. Visitors see visible awards in the collection. Hidden records remain publicly readable at the storage/API level; hiding controls presentation, not storage privacy.
+
+Award galleries, receipt details, recognition forms and hide confirmations render inline in the page. Award links use `/arena?tab=awards` with the recipient, receipt or contribution in the URL. Browser Back restores the preceding view; invalid or unavailable receipt links show an explicit state. The shared content also serves the profile Awards view.
 
 `ARENA AWARDED` is deliberately used instead of `PUBKY AWARDED`: this service is not an official Pubky issuer.
 
@@ -31,6 +33,10 @@ Automatic verification runs when an authenticated user visits Arena and is eligi
 ## Storage and authorization
 
 Client flow: UI → hook → AwardController → AwardApplication → AwardService / AwardModel. A dedicated `arena-awards-v1` Dexie database stores the last snapshot and one pending command per account; it does not reset the app's existing cache database.
+
+Award observation is shared by `AwardCoordinator` (ADR-0008): one 60-second polling schedule per observed account in each tab, regardless of trophy/profile/page count. The last subscriber releases polling and event listeners; idle entries retain cooldowns and failure counts for 15 minutes before eviction. Public reads remain available without signing in; automatic checks and queued retries require the current owner's ready grant and a visible tab. Successful actions update subscribers directly. Recognition invalidates observed recipients only, after any older recipient request finishes.
+
+Award writes use a per-account Web Lock across tabs, with a same-tab queue fallback when Web Locks are unavailable. Pending-command transitions and removal are atomic and conditional on the command ID, so a delayed retry cannot overwrite or delete a newer action. Cached snapshots carry an optional local generation field; reads capture it before network IO and cannot replace a newer save, including read-state changes that do not increment the ledger's choice revision. Lower choice revisions are also rejected. This adds no index, schema version, database reset or server field. Subscriber generations separately reject reads started before or during a successful action. Browsers without Web Locks retain queue/cache protections but cannot serialize homeserver mirrors across tabs.
 
 User-owned homeserver namespace: `/pub/pubky.app/awards/arena/v1/`.
 
@@ -81,7 +87,7 @@ Other pilot limits: pull notifications (60-second polling), up to 1,000 received
 
 - Ledger tests: weekly boundaries, idempotency, duplicates, automatic issuance, recipient ownership, stale revisions, dismissal, worn selection, artifact URLs, topic matching.
 - Verification tests: owner-bound homeserver proof, expiry/version/ID checks, source author validation, no self-awards, activity evidence and tag direction.
-- Application tests: local persistence before IO, interrupted publication, mirror recovery, duplicate request protection.
+- Application tests: local persistence before IO, interrupted publication, mirror recovery, duplicate request protection, cross-tab write serialization, conditional queue completion, and delayed GET protection. Hook tests cover shared polling, teardown, recipient invalidation, and stale subscriber responses.
 - UI tests: seven designs, source labels, notifications/actions, worn badges, visitor permissions.
 - Browser visual tests: desktop and mobile gallery, recognition form, and actual ProfilePageHeader with three badges; aligned right of status, no horizontal overflow.
 - Live signed-in homeserver publishing still requires an end-to-end run with a dedicated test identity. Automated tests use mocked external IO and local SQLite/IndexedDB; they do not give awards to real people.

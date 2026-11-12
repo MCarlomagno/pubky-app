@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, CircleHelp, Maximize, Minimize, SquareUserRound, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronDown, Maximize, Minimize, SquareUserRound, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { getUserProfileUrl } from '@/app/routes';
 import { Button } from '@/atoms/Button/Button';
 import { Link } from '@/atoms/Link/Link';
@@ -118,8 +118,10 @@ function ArenaGraphStandings({ children, showTagRanks }: { children: ReactNode; 
 }
 
 type SharedProps = {
+  embedded?: boolean;
+  loadingFallback?: ReactNode;
   renderLimit?: number;
-  graphInfo?: { details: ReactNode };
+  graphControlsTarget?: HTMLDivElement | null;
   contentLabel?: string;
   topTags?: NexusHotTag[];
   positions?: Map<string, GraphPosition>;
@@ -166,7 +168,7 @@ export function ArenaPostGraph({
       },
     ]),
   );
-  if (metadata.loading) return <ArenaGraphLoading />;
+  if (metadata.loading) return <ArenaGraphLoading embedded={props.embedded} />;
   return (
     <ArenaGraph
       {...props}
@@ -197,7 +199,7 @@ export function ArenaPeopleGraph({
   const annotations = new Map(
     visible.map((user, index) => [`user:${user.id}`, arenaPersonAnnotation(user, index, metric)]),
   );
-  if (metadata.loading) return <ArenaGraphLoading />;
+  if (metadata.loading) return props.loadingFallback ?? <ArenaGraphLoading embedded={props.embedded} />;
   return (
     <ArenaGraph
       {...props}
@@ -245,6 +247,24 @@ export function ArenaTagsGraph({ topics, ...props }: SharedProps & { topics: Nex
       })),
     ),
   };
+  // Keep a small preview readable: topics surround their taggers. The full
+  // graph retains its force layout, and preview nodes can still be dragged.
+  const [previewPositions] = useState(() => {
+    if (!props.embedded) return undefined;
+    return new Map<string, GraphPosition>(
+      graph.nodes.map((node) => {
+        const isTag = node.kind === 'tag';
+        const index = isTag
+          ? visible.findIndex((tag) => `tag:${tag.label}` === node.id)
+          : ids.indexOf(node.id.slice(5));
+        const count = isTag ? visible.length : ids.length;
+        const angle = (index * Math.PI * 2) / Math.max(1, count) - Math.PI / 2;
+        const x = Math.cos(angle) * (isTag ? 240 : 100);
+        const y = Math.sin(angle) * (isTag ? 190 : 80);
+        return [node.id, { x, y, fx: x, fy: y }];
+      }),
+    );
+  });
   const annotations = new Map<string, GraphNodeAnnotation>(
     visible.map((tag, index) => [
       `tag:${tag.label}`,
@@ -259,6 +279,7 @@ export function ArenaTagsGraph({ topics, ...props }: SharedProps & { topics: Nex
   return (
     <ArenaGraph
       {...props}
+      positions={props.positions ?? previewPositions}
       topTags={topics}
       showTagRanks
       contentLabel="Tags"
@@ -274,7 +295,9 @@ export function ArenaTagsGraph({ topics, ...props }: SharedProps & { topics: Nex
 }
 
 function ArenaGraph({
-  graphInfo,
+  embedded = false,
+  loadingFallback,
+  graphControlsTarget,
   renderLimit = CONTENDERS_MENU_LIMIT,
   contentLabel = 'Content',
   topTags,
@@ -286,6 +309,7 @@ function ArenaGraph({
   topic,
   selectedNodeId,
   onSelect,
+  onTopic,
   ideas,
   users,
   lead,
@@ -314,7 +338,7 @@ function ArenaGraph({
   const [canvasBoundary, setCanvasBoundary] = useState<HTMLElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const contenderTrigger = useRef<HTMLButtonElement>(null);
-  const [openPanel, setOpenPanel] = useState<'contenders' | 'info' | 'connection' | null>(null);
+  const [openPanel, setOpenPanel] = useState<'contenders' | 'connection' | null>(null);
   const [popupId, setPopupId] = useState<string | null>(null);
   const [userSelection, setUserSelection] = useState<{ scope: string; node: NexusGraphUserNode } | null>(null);
   const viewer = useAuthStore((state) => (state.session ? state.currentUserPubky : null));
@@ -328,7 +352,7 @@ function ArenaGraph({
   const [viewedPost, setViewedPost] = useState<RankedArenaIdea | null>(null);
   const [postDialogOpen, setPostDialogOpen] = useState(false);
   const { isFullscreen, toggleFullscreen } = useFullscreenToggle(() => renderer.current?.fit());
-  const height = useArenaGraphHeight(container, isFullscreen);
+  const height = useArenaGraphHeight(container, isFullscreen || embedded);
   const [readyLayout, setReadyLayout] = useState<string | null>(null);
   const layoutKey = JSON.stringify([displayedGraph.nodes.map((item) => item.id), displayedGraph.edges]);
   const layoutReady = readyLayout === layoutKey && !connection.loading;
@@ -384,15 +408,212 @@ function ArenaGraph({
   function selectNode(id: string, trigger?: HTMLElement) {
     returnFocus.current = trigger ?? null;
     const selected = displayedGraph.nodes.find((item) => item.id === id);
+    if (embedded && !isFullscreen && selected?.kind === 'tag') {
+      onTopic(selected.label);
+      return;
+    }
     setUserSelection(selected?.kind === 'user' ? { scope: selectionScope, node: selected } : null);
     setOpenPanel(null);
     setPopupId(id);
     if (primary.has(id) && !(showTagRanks && id.startsWith('tag:'))) onSelect(id.slice(id.indexOf(':') + 1));
   }
-  function togglePanel(panel: 'contenders' | 'info' | 'connection', open: boolean) {
+  function togglePanel(panel: 'contenders' | 'connection', open: boolean) {
     if (open) setPopupId(null);
     setOpenPanel(open ? panel : null);
   }
+  const controlsTarget = !isFullscreen && !isPhone ? graphControlsTarget : null;
+  const graphControls = (
+    <div
+      className={cn(
+        'flex flex-wrap items-center justify-between gap-3',
+        !controlsTarget && 'px-4 py-3',
+        styles.graphHover,
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-1">
+        {viewer && selectedUser && canConnect && (
+          <ArenaGraphConnection
+            viewer={viewer}
+            target={selectedUser}
+            connection={connection}
+            open={connectionOpen}
+            onOpenChange={(open) => togglePanel('connection', open)}
+          />
+        )}
+        {connectionStatus?.error && (
+          <div role="status" className="flex items-center gap-1 text-xs text-muted-foreground">
+            Some connections unavailable.
+            <Button variant="ghost" size="sm" onClick={connectionStatus.retry}>
+              Retry connections
+            </Button>
+          </div>
+        )}
+      </div>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-1" role="group" aria-label="Graph controls">
+        <Popover open={openPanel === 'contenders'} onOpenChange={(open) => togglePanel('contenders', open)}>
+          <PopoverTrigger asChild>
+            <Button
+              ref={contenderTrigger}
+              variant="ghost"
+              size="sm"
+              className="text-xs"
+              aria-description={contentLabel}
+              data-arena-no-grow
+            >
+              {contendersLabel}
+              <ChevronDown aria-hidden="true" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            side="bottom"
+            sideOffset={8}
+            collisionBoundary={controlsTarget ? undefined : canvasBoundary}
+            collisionPadding={16}
+            aria-label={contendersLabel}
+            style={
+              {
+                '--arena-topic-color': topic === null ? 'var(--brand)' : generateRandomColor(topic),
+              } as CSSProperties
+            }
+            className={cn(
+              '@container/grid mx-0 max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-16px)] overflow-hidden rounded-xl p-3 text-xs font-medium lg:p-4',
+              styles.graphSurface,
+              styles.graphPopup,
+            )}
+            onCloseAutoFocus={(event) => {
+              if (popupId) event.preventDefault();
+            }}
+            onEscapeKeyDown={(event) => {
+              event.preventDefault();
+              setOpenPanel(null);
+            }}
+          >
+            <ArenaGraphStandings showTagRanks={showTagRanks}>
+              {contenders.slice(0, renderLimit).map(([id, annotation]) => {
+                const tag = showTagRanks ? topTags?.find((tag) => `tag:${tag.label}` === id) : undefined;
+                if (tag) {
+                  return (
+                    <li key={id} className="py-1" aria-label={`Rank ${annotation.rank}: ${tag.label}`}>
+                      <ArenaRankedTag
+                        label={tag.label}
+                        count={tag.tagged_count}
+                        rank={annotation.rank}
+                        selected={id === selectedNodeId}
+                        onClick={() => {
+                          setOpenPanel(null);
+                          selectNode(id, contenderTrigger.current ?? undefined);
+                        }}
+                      />
+                    </li>
+                  );
+                }
+                const user = users.find((user) => `user:${user.id}` === id);
+                const name = user ? user.name || formatPublicKey({ key: user.id }) : annotation.title;
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      data-arena-no-grow
+                      className={cn(
+                        'flex w-full items-center gap-2 rounded-md bg-card text-left hover:bg-secondary focus-visible:outline-2 focus-visible:outline-brand',
+                        styles.graphCard,
+                      )}
+                      aria-label={`Rank ${annotation.rank}, ${getArenaPreviewLabel(annotation.title)}, ${annotation.metric}`}
+                      aria-pressed={id === selectedNodeId}
+                      onClick={() => {
+                        setOpenPanel(null);
+                        const idea = ideas.find((idea) => `post:${idea.id}` === id);
+                        if (isPhone && idea) {
+                          setPopupId(null);
+                          setUserSelection(null);
+                          onSelect(idea.id);
+                          setViewedPost(idea);
+                          setPostDialogOpen(true);
+                        } else selectNode(id, contenderTrigger.current ?? undefined);
+                      }}
+                    >
+                      {user && (
+                        <span inert aria-hidden="true" className="shrink-0">
+                          <AvatarWithFallback
+                            avatarUrl={user.avatarUrl ?? undefined}
+                            name={name}
+                            fallbackSeed={user.id}
+                            size="md"
+                          />
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <Typography
+                          as="span"
+                          overrideDefaults
+                          className={cn(
+                            'block text-sm leading-5 font-bold text-foreground',
+                            user ? 'truncate' : 'line-clamp-2 wrap-anywhere',
+                          )}
+                        >
+                          {name}
+                        </Typography>
+                        <ArenaGraphStats annotation={annotation} className="mt-0.5" />
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ArenaGraphStandings>
+          </PopoverContent>
+        </Popover>
+        <Tooltip disableHoverableContent>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label="Zoom out"
+              onClick={() => renderer.current?.zoomOut()}
+            >
+              <ZoomOut />
+            </Button>
+          </TooltipTrigger>
+          <TooltipPortal>
+            <TooltipContent variant="accent">Zoom out</TooltipContent>
+          </TooltipPortal>
+        </Tooltip>
+        <Tooltip disableHoverableContent>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label="Zoom in"
+              onClick={() => renderer.current?.zoomIn()}
+            >
+              <ZoomIn />
+            </Button>
+          </TooltipTrigger>
+          <TooltipPortal>
+            <TooltipContent variant="accent">Zoom in</TooltipContent>
+          </TooltipPortal>
+        </Tooltip>
+        <Tooltip disableHoverableContent>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+              onClick={toggleFullscreen}
+            >
+              {isFullscreen ? <Minimize /> : <Maximize />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipPortal>
+            <TooltipContent variant="accent">{isFullscreen ? 'Exit full screen' : 'Full screen'}</TooltipContent>
+          </TooltipPortal>
+        </Tooltip>
+      </div>
+    </div>
+  );
   const canvas = (
     <section
       ref={(element) => {
@@ -404,203 +625,27 @@ function ArenaGraph({
       aria-busy={!layoutReady}
       data-arena-graph
       className={cn(
-        'flex h-[650px] flex-col overflow-hidden rounded-xl border border-border bg-background font-medium',
-        !isFullscreen && 'lg:rounded-br-[2.5rem]',
+        'flex flex-col overflow-hidden font-medium',
+        embedded ? 'h-full' : 'h-[650px] rounded-xl bg-background',
+        !isFullscreen && !embedded && 'lg:rounded-br-[2.5rem]',
         isFullscreen && 'fixed inset-3 z-50 m-0 flex h-auto flex-col shadow-2xl',
       )}
     >
-      <div className={cn('flex flex-wrap items-center justify-between gap-3 px-4 py-3', styles.graphHover)}>
-        <div className="flex flex-wrap items-center gap-1">
-          <Popover open={openPanel === 'contenders'} onOpenChange={(open) => togglePanel('contenders', open)}>
-            <PopoverTrigger asChild>
-              <Button
-                ref={contenderTrigger}
-                variant="ghost"
-                size="sm"
-                className="text-xs"
-                aria-description={contentLabel}
-                data-arena-no-grow
-              >
-                {contendersLabel}
-                <ChevronDown aria-hidden="true" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="start"
-              side="bottom"
-              sideOffset={8}
-              collisionBoundary={canvasBoundary}
-              collisionPadding={16}
-              aria-label={contendersLabel}
-              style={
-                { '--arena-topic-color': topic === null ? 'var(--brand)' : generateRandomColor(topic) } as CSSProperties
-              }
-              className={cn(
-                '@container/grid mx-0 max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-16px)] overflow-hidden rounded-xl p-3 text-xs font-medium lg:p-4',
-                styles.graphSurface,
-                styles.graphPopup,
-              )}
-              onCloseAutoFocus={(event) => {
-                if (popupId) event.preventDefault();
-              }}
-              onEscapeKeyDown={(event) => {
-                event.preventDefault();
-                setOpenPanel(null);
-              }}
-            >
-              <ArenaGraphStandings showTagRanks={showTagRanks}>
-                {contenders.slice(0, renderLimit).map(([id, annotation]) => {
-                  const tag = showTagRanks ? topTags?.find((tag) => `tag:${tag.label}` === id) : undefined;
-                  if (tag) {
-                    return (
-                      <li key={id} className="py-1" aria-label={`Rank ${annotation.rank}: ${tag.label}`}>
-                        <ArenaRankedTag
-                          label={tag.label}
-                          count={tag.tagged_count}
-                          rank={annotation.rank}
-                          selected={id === selectedNodeId}
-                          onClick={() => {
-                            setOpenPanel(null);
-                            selectNode(id, contenderTrigger.current ?? undefined);
-                          }}
-                        />
-                      </li>
-                    );
-                  }
-                  const user = users.find((user) => `user:${user.id}` === id);
-                  const name = user ? user.name || formatPublicKey({ key: user.id }) : annotation.title;
-                  return (
-                    <li key={id}>
-                      <button
-                        type="button"
-                        data-arena-no-grow
-                        className={cn(
-                          'flex w-full items-center gap-2 rounded-md bg-card text-left hover:bg-secondary focus-visible:outline-2 focus-visible:outline-brand',
-                          styles.graphCard,
-                        )}
-                        aria-label={`Rank ${annotation.rank}, ${getArenaPreviewLabel(annotation.title)}, ${annotation.metric}`}
-                        aria-pressed={id === selectedNodeId}
-                        onClick={() => {
-                          setOpenPanel(null);
-                          const idea = ideas.find((idea) => `post:${idea.id}` === id);
-                          if (isPhone && idea) {
-                            setPopupId(null);
-                            setUserSelection(null);
-                            onSelect(idea.id);
-                            setViewedPost(idea);
-                            setPostDialogOpen(true);
-                          } else selectNode(id, contenderTrigger.current ?? undefined);
-                        }}
-                      >
-                        {user && (
-                          <span inert aria-hidden="true" className="shrink-0">
-                            <AvatarWithFallback
-                              avatarUrl={user.avatarUrl ?? undefined}
-                              name={name}
-                              fallbackSeed={user.id}
-                              size="md"
-                            />
-                          </span>
-                        )}
-                        <span className="min-w-0 flex-1">
-                          <Typography
-                            as="span"
-                            overrideDefaults
-                            className={cn(
-                              'block text-sm leading-5 font-bold text-foreground',
-                              user ? 'truncate' : 'line-clamp-2 wrap-anywhere',
-                            )}
-                          >
-                            {name}
-                          </Typography>
-                          <ArenaGraphStats annotation={annotation} className="mt-0.5" />
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ArenaGraphStandings>
-            </PopoverContent>
-          </Popover>
-          {viewer && selectedUser && canConnect && (
-            <ArenaGraphConnection
-              viewer={viewer}
-              target={selectedUser}
-              connection={connection}
-              open={connectionOpen}
-              onOpenChange={(open) => togglePanel('connection', open)}
-            />
-          )}
-          {(isFullscreen || !graphInfo) && (
-            <Popover open={openPanel === 'info'} onOpenChange={(open) => togglePanel('info', open)}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-8 text-muted-foreground"
-                      aria-label="Ranking summary"
-                    >
-                      <CircleHelp aria-hidden="true" />
-                    </Button>
-                  </PopoverTrigger>
-                </TooltipTrigger>
-                <TooltipPortal>
-                  <TooltipContent variant="accent">Ranking summary</TooltipContent>
-                </TooltipPortal>
-              </Tooltip>
-              <PopoverContent
-                align="start"
-                sideOffset={8}
-                aria-label="Ranking summary"
-                className={cn(
-                  'mx-0 max-h-96 w-80 space-y-2 overflow-y-auto text-xs font-medium text-muted-foreground',
-                  styles.graphSurface,
-                )}
-                onEscapeKeyDown={(event) => {
-                  event.preventDefault();
-                  setOpenPanel(null);
-                }}
-              >
-                {graphInfo?.details ?? (
-                  <>
-                    <h3 className="text-sm font-semibold text-foreground">Ranking summary</h3>
-                    <p>Ranks follow the selected sorting option.</p>
-                  </>
-                )}
-              </PopoverContent>
-            </Popover>
-          )}
-          {connectionStatus?.error && (
-            <div role="status" className="flex items-center gap-1 text-xs text-muted-foreground">
-              Some connections unavailable.
-              <Button variant="ghost" size="sm" onClick={connectionStatus.retry}>
-                Retry connections
-              </Button>
-            </div>
-          )}
-        </div>
-        <div className="flex gap-1" role="group" aria-label="Graph controls">
-          <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => renderer.current?.zoomOut()}>
-            <ZoomOut />
-          </Button>
-          <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => renderer.current?.zoomIn()}>
-            <ZoomIn />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
-            onClick={toggleFullscreen}
-          >
-            {isFullscreen ? <Minimize /> : <Maximize />}
+      {!embedded && (controlsTarget ? createPortal(graphControls, controlsTarget) : graphControls)}
+      {embedded && connectionStatus?.error && (
+        <div role="status" className="flex items-center gap-1 px-6 text-xs text-muted-foreground">
+          Some connections unavailable.
+          <Button variant="ghost" size="sm" onClick={connectionStatus.retry}>
+            Retry connections
           </Button>
         </div>
-      </div>
+      )}
       <div className="relative min-h-0 flex-1">
         <SocialGraph
+          nodeDepth
+          packComponents={topic === null && ideas.length > 0 && !connection.graph}
           className={layoutReady ? undefined : 'pointer-events-none opacity-0'}
+          fitPadding={embedded ? 12 : undefined}
           tagRanks={tagRanks}
           positions={positions}
           ref={renderer}
@@ -624,7 +669,7 @@ function ArenaGraph({
         />
         {!layoutReady && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-background">
-            <Spinner aria-label={connection.loading ? 'Finding connection' : 'Updating graph'} />
+            {loadingFallback ?? <Spinner aria-label={connection.loading ? 'Finding connection' : 'Updating graph'} />}
           </div>
         )}
         {layoutReady && node && position && (

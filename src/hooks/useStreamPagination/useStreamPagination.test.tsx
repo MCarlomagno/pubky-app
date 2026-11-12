@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StreamPostsController } from '@/controllers/stream/posts/posts';
 import type { TReadPostStreamChunkResponse } from '@/controllers/stream/posts/posts.types';
+import { Logger } from '@/libs/logger/logger';
 import { PostDetailsModel } from '@/models/post/details/postDetails';
 import type { PostStreamId } from '@/models/stream/post/postStream.types';
 import { sortPostIdsByTimestamp } from '@/utils/sorting';
@@ -65,6 +66,64 @@ describe('useStreamPagination', () => {
   });
 
   describe('Cursor advances on empty-after-filter pages', () => {
+    it('does not continue scanning filtered pages after the feed unmounts', async () => {
+      const pendingPage = Promise.withResolvers<TReadPostStreamChunkResponse>();
+      vi.mocked(StreamPostsController.getOrFetchStreamSlice).mockReturnValueOnce(pendingPage.promise);
+      const { unmount } = renderHook(() => useStreamPagination({ streamId: mockStreamId }));
+      await waitFor(() => expect(StreamPostsController.getOrFetchStreamSlice).toHaveBeenCalledTimes(1));
+
+      unmount();
+      await act(async () => {
+        pendingPage.resolve({ nextPageIds: [], nextCursor: 20, reachedEnd: false, rawScannedCount: 20 });
+      });
+
+      expect(StreamPostsController.getOrFetchStreamSlice).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not report a late Show more error after the feed unmounts', async () => {
+      const onError = vi.fn();
+      const { result, unmount } = renderHook(() => useStreamPagination({ streamId: mockStreamId, onError }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      const pendingPage = Promise.withResolvers<TReadPostStreamChunkResponse>();
+      vi.mocked(StreamPostsController.getOrFetchStreamSlice).mockReturnValueOnce(pendingPage.promise);
+      let pendingLoad: Promise<void>;
+      act(() => {
+        pendingLoad = result.current.loadMore();
+      });
+
+      unmount();
+      await act(async () => {
+        pendingPage.reject(new Error('Discarded request failed'));
+        await pendingLoad;
+      });
+
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('still logs a raw failure from a discarded request', async () => {
+      const loggerError = vi.spyOn(Logger, 'error').mockImplementation(() => {});
+      const onError = vi.fn();
+      const { result, unmount } = renderHook(() => useStreamPagination({ streamId: mockStreamId, onError }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      const pendingPage = Promise.withResolvers<TReadPostStreamChunkResponse>();
+      vi.mocked(StreamPostsController.getOrFetchStreamSlice).mockReturnValueOnce(pendingPage.promise);
+      let pendingLoad: Promise<void>;
+      act(() => {
+        pendingLoad = result.current.loadMore();
+      });
+
+      unmount();
+      const failure = new TypeError('Discarded request crashed');
+      await act(async () => {
+        pendingPage.reject(failure);
+        await pendingLoad;
+      });
+
+      expect(loggerError).toHaveBeenCalledWith('Failed to fetch stream slice:', failure);
+      expect(onError).not.toHaveBeenCalled();
+      loggerError.mockRestore();
+    });
+
     it('advances streamTail from nextCursor on an empty page so the next loadMore resumes past it', async () => {
       const streamId = 'timeline:all:all' as PostStreamId;
       vi.mocked(StreamPostsController.getCachedLastPostTimestamp).mockResolvedValue(0);
@@ -402,6 +461,50 @@ describe('useStreamPagination', () => {
   });
 
   describe('Initialization', () => {
+    it('starts a new reach with a fresh first page instead of the previous reach cursor', async () => {
+      vi.mocked(StreamPostsController.getOrFetchStreamSlice)
+        .mockResolvedValueOnce({ nextPageIds: ['old-post'], nextCursor: 1000, reachedEnd: false })
+        .mockResolvedValueOnce({ nextPageIds: ['friend-post'], nextCursor: 900, reachedEnd: false });
+      const { result, rerender } = renderHook(
+        ({ streamId }) => useStreamPagination({ streamId, limit: 50, initialLimit: 10 }),
+        { initialProps: { streamId: mockStreamId } },
+      );
+      await waitFor(() => expect(result.current.postIds).toEqual(['old-post']));
+      const friendsStreamId = 'timeline:friends:all' as PostStreamId;
+      rerender({ streamId: friendsStreamId });
+      await waitFor(() => expect(result.current.postIds).toEqual(['friend-post']));
+      expect(StreamPostsController.getOrFetchStreamSlice).toHaveBeenLastCalledWith(
+        expect.objectContaining({ streamId: friendsStreamId, limit: 10, lastPostId: undefined, streamTail: 0 }),
+      );
+    });
+
+    it('uses a smaller first page, resumes with the regular size, and refreshes from the first-page size', async () => {
+      const firstPage = Array.from({ length: 10 }, (_, index) => `first-${index}`);
+      const nextPage = Array.from({ length: 50 }, (_, index) => `next-${index}`);
+      vi.mocked(StreamPostsController.getOrFetchStreamSlice)
+        .mockResolvedValueOnce({ nextPageIds: firstPage, nextCursor: 1000, reachedEnd: false })
+        .mockResolvedValueOnce({ nextPageIds: nextPage, nextCursor: 900, reachedEnd: false })
+        .mockResolvedValueOnce({ nextPageIds: firstPage, nextCursor: 1000, reachedEnd: false });
+      const { result } = renderHook(() => useStreamPagination({ streamId: mockStreamId, limit: 50, initialLimit: 10 }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.postIds).toEqual(firstPage);
+      expect(StreamPostsController.getOrFetchStreamSlice).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ limit: 10 }),
+      );
+      await act(async () => result.current.loadMore());
+      expect(StreamPostsController.getOrFetchStreamSlice).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ limit: 50, lastPostId: 'first-9', streamTail: 1000 }),
+      );
+      expect(result.current.postIds).toEqual([...firstPage, ...nextPage]);
+      await act(async () => result.current.refresh());
+      expect(StreamPostsController.getOrFetchStreamSlice).toHaveBeenLastCalledWith(
+        expect.objectContaining({ limit: 10, lastPostId: undefined }),
+      );
+      expect(result.current.postIds).toEqual(firstPage);
+    });
+
     it('should initialize with loading state', () => {
       const { result } = renderHook(() =>
         useStreamPagination({
@@ -699,6 +802,36 @@ describe('useStreamPagination', () => {
 
       // Should still fetch for new stream
       expect(callCountAfter).toBeGreaterThan(callCountBefore);
+    });
+
+    it('releases loadingMore when the stream changes mid-loadMore with resetOnStreamChange=false', async () => {
+      const firstStreamId = 'timeline:all:all' as PostStreamId;
+      const secondStreamId = 'timeline:following:all' as PostStreamId;
+      const { result, rerender } = renderHook(
+        ({ streamId }) => useStreamPagination({ streamId, resetOnStreamChange: false }),
+        { initialProps: { streamId: firstStreamId } },
+      );
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      const pendingPage = Promise.withResolvers<TReadPostStreamChunkResponse>();
+      vi.mocked(StreamPostsController.getOrFetchStreamSlice).mockReturnValueOnce(pendingPage.promise);
+      let pendingLoad: Promise<void>;
+      act(() => {
+        pendingLoad = result.current.loadMore();
+      });
+      expect(result.current.loadingMore).toBe(true);
+
+      rerender({ streamId: secondStreamId });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      await act(async () => {
+        pendingPage.resolve({ nextPageIds: ['stale-post'], nextCursor: 1 });
+        await pendingLoad;
+      });
+
+      expect(result.current.loadingMore).toBe(false);
+      expect(result.current.postIds).not.toContain('stale-post');
+      const callCount = vi.mocked(StreamPostsController.getOrFetchStreamSlice).mock.calls.length;
+      await act(async () => result.current.loadMore());
+      expect(StreamPostsController.getOrFetchStreamSlice).toHaveBeenCalledTimes(callCount + 1);
     });
   });
 

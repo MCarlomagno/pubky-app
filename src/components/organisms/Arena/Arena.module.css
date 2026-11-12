@@ -10,7 +10,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
-  padding-bottom: 20px;
 }
 .filters {
   display: flex;
@@ -21,6 +20,8 @@
   font-size: 14px;
   line-height: 20px;
   text-align: left;
+  justify-content: flex-end;
+  row-gap: 8px;
 }
 .viewActions {
   display: contents;
@@ -29,7 +30,18 @@
   display: contents;
 }
 .toolbarUtilityGroup {
+  position: static;
   display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.toolbarUtilityControls {
+  position: absolute;
+  top: calc(100% + 16px);
+  right: 0;
+  z-index: 10;
+  display: flex;
+  width: max-content;
   align-items: center;
   gap: 8px;
 }
@@ -38,12 +50,16 @@
   align-items: center;
   align-self: center;
 }
+.toolbarActions:empty {
+  display: none;
+}
 .mobileFilters {
   display: flex;
   min-height: 100%;
   flex-direction: column;
 }
 .mobileFilters .filters {
+  justify-content: flex-start;
   flex-direction: column;
   align-items: stretch;
   gap: 12px;
@@ -52,11 +68,14 @@
   width: 100%;
 }
 .mobileFilters .toolbarUtilityGroup {
-  gap: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .mobileFilters .toolbarUtilityControls {
-  flex: 1;
-  justify-content: space-between;
+  position: static;
+  flex-basis: 100%;
+  justify-content: flex-end;
+  order: 1;
 }
 .mobileFilters .filterClause > button,
 .mobileFilters [data-arena-tag-picker],
@@ -301,6 +320,35 @@
   align-items: stretch;
   border-radius: 6px;
 }
+.rankedTopicControl {
+  position: relative;
+  rotate: none;
+}
+.rankedTopicControl > .topicTagGroup {
+  rotate: var(--arena-tag-rotation, 0deg);
+  transform-origin: left center;
+  transition:
+    rotate 280ms var(--arena-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    scale 280ms var(--arena-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .rankedTopicControl:hover {
+    z-index: 10;
+  }
+  .rankedTopicControl:hover > .topicTagGroup {
+    scale: 1.15;
+    rotate: var(--hover-rotation, 0deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rankedTopicControl:has(:focus-visible) {
+    z-index: 10;
+  }
+  .rankedTopicControl:has(:focus-visible) > .topicTagGroup {
+    scale: 1.15;
+    rotate: var(--hover-rotation, 0deg);
+  }
+}
 .topicLabel {
   position: relative;
   display: flex;
@@ -427,6 +475,26 @@
   top: calc(100% + 12px);
   right: 0;
 }
+.tagsFloor.list .topicTagGroup {
+  transition: box-shadow 180ms ease;
+}
+.tagsFloor.list .gridTagCardInner:has(:focus-visible) .topicTagGroup {
+  box-shadow:
+    0 8px 16px rgb(0 0 0 / 72%),
+    0 24px 48px 8px rgb(0 0 0 / 85%);
+}
+@media (hover: hover) and (pointer: fine) {
+  .tagsFloor.list .gridTagCardInner:hover .topicTagGroup {
+    box-shadow:
+      0 8px 16px rgb(0 0 0 / 72%),
+      0 24px 48px 8px rgb(0 0 0 / 85%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tagsFloor.list .topicTagGroup {
+    transition: none;
+  }
+}
 @media (max-width: 900px) {
   .floor.tagsFloor:not(.list) {
     display: flex;
@@ -484,10 +552,13 @@
   height: auto;
   outline: 1px solid transparent;
   box-shadow: var(--arena-card-shadow);
+}
+.ideaCard:not(.summaryPost):not(.cardsPost) {
   transition:
     outline-color 180ms ease,
     box-shadow 180ms ease,
     scale 180ms var(--arena-ease),
+    rotate 180ms var(--arena-ease),
     translate 180ms var(--arena-ease),
     transform 240ms var(--arena-ease);
 }
@@ -520,8 +591,10 @@
   align-items: flex-end;
   padding-right: calc(var(--arena-expand-size) + var(--arena-expand-gap));
 }
-.fullscreenLayer[data-state='open'] {
-  animation: arena-fullscreen-open 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+@media (min-width: 640px) {
+  .fullscreenLayer[data-state='open'] {
+    animation: arena-fullscreen-open 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
 }
 @keyframes arena-fullscreen-open {
   from {
@@ -545,11 +618,11 @@
   outline: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .topicControl:hover {
+  .topicControl:not(.rankedTopicControl):hover {
     scale: 1.1;
   }
-  .ideaCard:hover,
-  .peopleFloor.list .personCard:hover {
+  .ideaCard:not(.summaryPost):not(.cardsPost):hover,
+  .peopleFloor.list .personCard:hover::before {
     background-color: color-mix(in srgb, var(--arena-topic-color, var(--brand)) 16%, var(--background));
     outline-color: var(--arena-selection-border);
     box-shadow:
@@ -566,8 +639,8 @@
   outline: none;
   box-shadow: inset 0 0 0 1px var(--ring);
 }
-.ideaCard:has(> .idea:focus-visible),
-.peopleFloor.list .personCard:has(:focus-visible) {
+.ideaCard:not(.summaryPost):not(.cardsPost):has(> .idea:focus-visible),
+.peopleFloor.list .personCard:has(:focus-visible)::before {
   background-color: color-mix(in srgb, var(--arena-topic-color, var(--brand)) 16%, var(--background));
   outline-color: var(--arena-selection-border);
   box-shadow:
@@ -630,6 +703,9 @@
 .postAward {
   background: color-mix(in srgb, var(--arena-topic-color, var(--brand)) 10%, var(--background));
 }
+.list .postAward:not(:hover):not(:focus-visible) {
+  border-color: transparent;
+}
 .graphHover :where(button, a[href]):not(:disabled):not([aria-disabled='true']) {
   transition:
     scale 180ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -651,6 +727,10 @@
   font-size: 14px;
   line-height: 20px;
 }
+.fullPostContent {
+  min-width: 0;
+  padding: 0 var(--arena-post-padding) var(--arena-post-padding);
+}
 .previewWithLead {
   min-height: 0;
   flex-shrink: 0;
@@ -664,6 +744,15 @@
   overflow: hidden;
   border-radius: 6px;
   background: var(--muted);
+}
+.cardsPost .previewMedia {
+  width: calc(100% + 2 * var(--arena-post-padding));
+  height: auto;
+  margin-inline: calc(-1 * var(--arena-post-padding));
+  border-radius: 0;
+}
+.cardsPost .skeletonCard .previewMedia {
+  aspect-ratio: 4 / 3;
 }
 .leadMargin {
   display: flex;
@@ -924,11 +1013,6 @@
   .filterClause > [data-slot='skeleton'] {
     margin-inline: 0;
   }
-  .toolbarAwards {
-    margin-left: 0;
-    flex-basis: 100%;
-    width: 100%;
-  }
   .topic {
     font-size: 12px;
     padding: 0;
@@ -1041,6 +1125,72 @@
     -webkit-line-clamp: 2;
     min-height: 0;
   }
+}
+
+/* The three-card mobile composition contained inside a dashboard card. */
+.stage.compactStage:not(.listStage):has(.floor:not(.list)) {
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+.compactStage .floor:not(.list) {
+  display: block;
+  height: 100%;
+  padding: 0;
+}
+.compactStage .floor:not(.list) .contender[data-position] {
+  --arena-responsive-x: var(--arena-mobile-x);
+  --arena-responsive-y: calc(var(--arena-mobile-y) * 0.66 + 12% + 2rem);
+  position: absolute;
+  width: 64%;
+  max-width: 19rem;
+  translate: -50% -50%;
+}
+.compactStage .floor:not(.list) .contender[data-position='0'] {
+  --arena-responsive-y: 2rem;
+  translate: -50% 0;
+}
+.compactStage .floor:not(.list) .contender[data-position='1'] {
+  --arena-responsive-x: max(22%, calc(min(32%, 9.5rem) + 0.75rem));
+}
+.compactStage .floor:not(.list) .contender[data-position='2'] {
+  --arena-responsive-x: min(73%, calc(100% - min(32%, 9.5rem) - 0.75rem));
+}
+.compactStage .floor:not(.list) .contender[data-position] .ideaCard {
+  transform: rotate(var(--arena-post-rotation, 0deg)) scale(var(--arena-post-scale, 1));
+  transform-origin: center;
+}
+.compactStage .floor:not(.list) .contender[data-position='0'] .ideaCard {
+  transform: rotate(5deg) scale(var(--arena-post-scale, 1));
+  transform-origin: top center;
+}
+.stage.compactStage:not(.listStage):has(.floor:not(.list)) > .topics {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 0;
+  pointer-events: none;
+}
+.stage.compactStage:not(.listStage):has(.floor:not(.list)) > .topics .topic {
+  position: absolute;
+  top: 54%;
+  transform: translate(-50%, -50%);
+}
+.compactStage .topicControl {
+  zoom: 1;
+}
+.compactStage .bowl {
+  top: 0;
+  height: 100%;
+  overflow: clip;
+}
+.compactStage .tagConnectors {
+  display: block;
+}
+.compactStage .orbitField {
+  inset: 0;
 }
 
 @keyframes arena-appear {
@@ -1179,6 +1329,7 @@
   .contender[data-arena-spotlight] .ideaCard,
   .connectionLine,
   .topicControl,
+  .rankedTopicControl > .topicTagGroup,
   .topicControl:hover,
   .topicControl:active {
     transition: none;
@@ -1289,6 +1440,9 @@
   border-radius: 999px;
   white-space: nowrap;
 }
+.personActions {
+  display: contents;
+}
 .peopleFloor .person:focus-visible {
   outline: none;
 }
@@ -1328,34 +1482,79 @@
 .peopleFloor.list .personCard {
   display: flex;
   align-items: stretch;
+  isolation: isolate;
   min-height: 0;
   height: auto;
   padding: 24px;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+.peopleFloor.list .personCard::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -10;
+  border-radius: inherit;
   background: var(--card);
   outline: 1px solid transparent;
+  box-shadow: var(--arena-card-shadow);
+  transition:
+    bottom 180ms var(--arena-ease),
+    background-color 180ms ease,
+    outline-color 180ms ease,
+    box-shadow 180ms ease;
 }
 .peopleFloor.list .personCard .person {
   height: auto;
   justify-content: center;
   gap: 10px;
 }
-.peopleFloor.list .personAwardsButton {
-  top: auto;
-  right: 12px;
-  bottom: 12px;
-  left: auto;
+.peopleFloor.list .personAction:not(:hover):not(:focus-visible) {
+  border-color: transparent;
 }
-.peopleFloor.list .personPost {
-  top: 12px;
-  left: 12px;
+.peopleFloor.list .personActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
 }
-.peopleFloor.list .personProfile {
-  top: 12px;
-  right: 12px;
-  left: auto;
+.peopleFloor.list .personAction {
+  position: relative;
+  inset: auto;
 }
 .peopleFloor.list .contender:first-child .personNode {
   --arena-person-size: 80px;
+}
+@media (hover: hover) and (pointer: fine) {
+  /* Expand the inner card, keeping the measured standings item unchanged. */
+  .peopleFloor.list .personActions {
+    position: absolute;
+    top: calc(100% - 20px);
+    inset-inline: 24px;
+    margin-top: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+  }
+  .peopleFloor.list .contender:hover,
+  .peopleFloor.list .contender:has(:focus-visible) {
+    z-index: 30;
+  }
+  .peopleFloor.list .personCard:has(.personActions):hover,
+  .peopleFloor.list .personCard:has(:focus-visible) {
+    transform: scale(1.1);
+  }
+  .peopleFloor.list .personCard:has(.personActions):hover::before,
+  .peopleFloor.list .personCard:has(:focus-visible)::before {
+    bottom: -44px;
+  }
+  .peopleFloor.list .personCard:hover .personActions,
+  .peopleFloor.list .personCard:has(:focus-visible) .personActions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 @media (max-width: 900px) {
   .peopleFloor .personNode {
@@ -1371,7 +1570,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .peopleFloor .personNode {
+  .peopleFloor .personNode,
+  .peopleFloor.list .personCard::before,
+  .peopleFloor.list .personActions {
     transition: none;
   }
 }

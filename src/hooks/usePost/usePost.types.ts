@@ -1,8 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react';
 
 export interface UsePostOptions {
+  active?: boolean;
   /** A captured lock draft needs the article's uploaded images after the composer was emptied. */
-  keepInlineImages?: boolean;
+  keepInlineMedia?: boolean;
 }
 
 /**
@@ -19,7 +20,19 @@ export interface UsePostReplyOptions {
   onSuccess?: (createdPostId: string) => void;
 }
 
+/**
+ * The article title and body as the inputs hold them right now. `articleTitle` and `content` trail
+ * the inputs by the composer's debounce, so a publish that read them could drop an image inserted
+ * in the last half second and then delete its upload as unreferenced.
+ */
+export interface LatestArticle {
+  title: string;
+  body: string;
+}
+
 export interface UsePostPostOptions {
+  /** Article publishes pass the latest editor values; omitted, the debounced state is used. */
+  article?: LatestArticle;
   onSuccess?: (createdPostId: string) => void;
 }
 
@@ -40,6 +53,8 @@ export interface UsePostEditOptions {
   editPostId: string;
   /** Keeps an existing lock announcement in teaser-envelope mode. */
   isLockAnnouncement?: boolean;
+  /** The announcement's stored `content_kind`, written back so an edit keeps the card's icon and title (#2433). */
+  lockContentKind?: string;
   /**
    * The attachment URIs the edit composer was seeded from (the snapshot taken
    * when the dialog opened — NOT the live post row, which can change underneath
@@ -55,6 +70,8 @@ export interface UsePostEditOptions {
    * the user did not see and remove.
    */
   preservedAttachmentUris?: string[];
+  /** Article edits pass the latest editor values; omitted, the debounced state is used. */
+  article?: LatestArticle;
   onSuccess?: (createdPostId: string) => void;
 }
 
@@ -79,6 +96,14 @@ export type ExistingAttachment = {
   resolutionFailed?: boolean;
 };
 
+/** The composer fields a lock captures and, when the lock is abandoned, puts back whole. */
+export interface ComposerDraft {
+  content: string;
+  attachments: File[];
+  isArticle: boolean;
+  articleTitle: string;
+}
+
 export interface UsePostReturn {
   content: string;
   setContent: Dispatch<SetStateAction<string>>;
@@ -94,18 +119,23 @@ export interface UsePostReturn {
   setArticleTitle: Dispatch<SetStateAction<string>>;
   lockTitle: string;
   setLockTitle: Dispatch<SetStateAction<string>>;
+  /** Restores a captured draft as one commit, cover included (an abandoned lock). */
+  restoreComposerDraft: (draft: ComposerDraft) => void;
   reply: (options: UsePostReplyOptions) => Promise<void>;
   post: (options: UsePostPostOptions) => Promise<void>;
   repost: (options: UsePostRepostOptions) => Promise<void>;
   edit: (options: UsePostEditOptions) => Promise<void>;
   isSubmitting: boolean;
-  /** Article inline-image editor surface (upload at insert time + session preview lookup). */
-  inlineImages: {
+  /** Article inline media editor surface (staging at insert time, session preview and type lookup). */
+  inlineMedia: {
+    /** Stages a picked file and resolves with the URI the body references; the upload happens at publish */
     upload: (file: File) => Promise<string>;
     getPreviewUrl: (src: string) => string | null;
+    /** MIME type of a file staged this session; null for any other URI */
+    getMediaType: (uri: string) => string | null;
+    /** File name of a URI staged this session; null for anything else. */
+    getMediaName: (uri: string) => string | null;
   };
-  /** Inline image uploads currently in flight; publishing is blocked while > 0. */
-  uploadingCount: number;
   /** Null, after a toast, when a normal publish would refuse the body too. */
   serializeArticleForLock: (body: string) => SerializedArticle | null;
 }

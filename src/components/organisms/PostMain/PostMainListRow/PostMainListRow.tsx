@@ -10,12 +10,16 @@ import { Typography } from '@/atoms/Typography/Typography';
 import { useAvatarUrl } from '@/hooks/useAvatarUrl/useAvatarUrl';
 import { useIsMobile } from '@/hooks/useIsMobile/useIsMobile';
 import { usePostDetails } from '@/hooks/usePostDetails/usePostDetails';
+import { usePostHeaderVisibility } from '@/hooks/usePostHeaderVisibility/usePostHeaderVisibility';
+import { getInteractionPostId } from '@/hooks/usePostHeaderVisibility/usePostHeaderVisibility.utils';
 import { useRelativeTime } from '@/hooks/useRelativeTime/useRelativeTime';
 import { useRepostInfo } from '@/hooks/useRepostInfo/useRepostInfo';
 import { useUserDetails } from '@/hooks/useUserDetails/useUserDetails';
 import { parseCollectionContent } from '@/libs/post/collectionContent';
-import { DEFAULT_LOCK_TITLE, parseLockTeaserContent } from '@/libs/post/lockTeaser';
+import { getLockContentDisplay } from '@/libs/post/lockContentKind';
+import { parseLockTeaserContent } from '@/libs/post/lockTeaser';
 import { cn, formatPublicKey, isPostDeleted, resolveUserDisplayName } from '@/libs/utils/utils';
+import { LockTitle } from '@/molecules/LockTitle/LockTitle';
 import { PostHeaderTimestamp } from '@/molecules/PostHeaderTimestamp/PostHeaderTimestamp';
 import { PostListMediaThumbnail } from '@/molecules/PostListMediaThumbnail/PostListMediaThumbnail';
 import { truncateAtWordBoundary } from '@/molecules/PostText/PostText.utils';
@@ -36,10 +40,16 @@ const LIST_SNIPPET_MAX_CHARS = 120;
 
 const stopCardPropagation = (event: React.MouseEvent) => event.stopPropagation();
 
-function getListPostSnippet(content: string, kind: string, lock: string | null): string {
+interface ListPostSnippet {
+  text: string;
+  /** The text is a lock title, whose mentions render as display names (#2681). */
+  isLockTitle: boolean;
+}
+
+function getListPostSnippet(content: string, kind: string, lock: string | null): ListPostSnippet {
   const trimmed = content.trim();
   if (!trimmed) {
-    return '';
+    return { text: '', isLockTitle: false };
   }
 
   // A lock announcement's `kind` is the teaser's own, so only the `lock` url identifies the
@@ -47,7 +57,7 @@ function getListPostSnippet(content: string, kind: string, lock: string | null):
   if (lock) {
     const teaser = parseLockTeaserContent(trimmed);
     if (teaser) {
-      return teaser.lock_title.trim() || DEFAULT_LOCK_TITLE;
+      return { text: teaser.lock_title.trim() || getLockContentDisplay(teaser.content_kind).title, isLockTitle: true };
     }
   }
 
@@ -56,24 +66,24 @@ function getListPostSnippet(content: string, kind: string, lock: string | null):
       const parsed = JSON.parse(trimmed) as { title?: unknown; body?: unknown };
       const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
       const body = typeof parsed.body === 'string' ? parsed.body.trim() : '';
-      return title || body;
+      return { text: title || body, isLockTitle: false };
     } catch {
-      return trimmed;
+      return { text: trimmed, isLockTitle: false };
     }
   }
 
   if (kind === 'collection') {
     const collection = parseCollectionContent(trimmed);
     if (!collection) {
-      return trimmed;
+      return { text: trimmed, isLockTitle: false };
     }
 
     const name = collection.name.trim();
     const description = collection.description?.trim() ?? '';
-    return name || description;
+    return { text: name || description, isLockTitle: false };
   }
 
-  return trimmed;
+  return { text: trimmed, isLockTitle: false };
 }
 
 interface PostMainListRowProps {
@@ -101,7 +111,7 @@ export function PostMainListRow({
     postDetails?.content ?? '',
     postDetails?.kind ?? '',
     postDetails?.lock ?? null,
-  );
+  ).text;
   const hasOwnAttachments = (postDetails?.attachments?.length ?? 0) > 0;
   const shouldPreviewOriginal =
     !showFullContent &&
@@ -115,6 +125,12 @@ export function PostMainListRow({
   const previewPostId = shouldPreviewOriginal ? originalPostId : postId;
   const previewPostDetails = shouldPreviewOriginal ? originalPostDetails : postDetails;
   const displayPostId = shouldUseOriginalPost ? originalPostId : postId;
+  // Tags, replies and reposts of a contentless repost target the original whichever card renders;
+  // tags already stored on the repost id are merged into the panel. A missing original (settled
+  // `null`) leaves the row on the repost it falls back to.
+  const headerVisibility = usePostHeaderVisibility(postId);
+  const interactionPostId = originalPostDetails === null ? postId : getInteractionPostId(postId, headerVisibility);
+  const tagsMergePostId = interactionPostId !== postId ? postId : undefined;
   const displayUserId = displayPostId.split(':')[0];
   const { userDetails } = useUserDetails(displayUserId);
   const avatarUrl = useAvatarUrl(userDetails);
@@ -135,7 +151,7 @@ export function PostMainListRow({
     return <PostMainListRowSkeleton />;
   }
 
-  if (isPostDeleted(displayPostDetails.content) || isPostDeleted(previewPostDetails.content)) {
+  if (isPostDeleted(displayPostDetails) || isPostDeleted(previewPostDetails)) {
     return <PostUnavailable message={'This post has been deleted by its author.'} />;
   }
 
@@ -152,7 +168,10 @@ export function PostMainListRow({
     previewPostDetails.kind,
     previewPostDetails.lock ?? null,
   );
-  const snippet = showFullContent ? '' : truncateAtWordBoundary(contentSnippet, LIST_SNIPPET_MAX_CHARS);
+  const snippet = showFullContent ? '' : truncateAtWordBoundary(contentSnippet.text, LIST_SNIPPET_MAX_CHARS);
+  // A lock title (at most 100 characters, under the snippet cap, so never cut through a key) shows
+  // its mentions as display names, as the lock card does (#2681).
+  const isLockTitleSnippet = contentSnippet.isLockTitle;
   const profileUrl = getUserProfileUrl(displayUserId, currentUserPubky);
   const shouldShowDisplayHeader = shouldShowPostHeader || shouldUseOriginalPost;
   const shouldShowCompactBlur = !showFullContent && (displayPostDetails.is_blurred || previewPostDetails.is_blurred);
@@ -204,8 +223,9 @@ export function PostMainListRow({
               <Typography
                 className={cn('min-w-0 flex-1 truncate text-secondary-foreground', LIST_POST_BODY_TEXT_CLASS)}
                 overrideDefaults
+                data-cy="post-list-snippet"
               >
-                {snippet}
+                {isLockTitleSnippet ? <LockTitle title={snippet} interactive={false} /> : snippet}
               </Typography>
             ) : null}
           </Container>
@@ -231,7 +251,8 @@ export function PostMainListRow({
         >
           {!tagsExpanded ? (
             <ClickableTagsList
-              taggedId={displayPostId}
+              taggedId={interactionPostId}
+              mergeTaggedId={tagsMergePostId}
               taggedKind={TagKind.POST}
               maxTags={1}
               showCount={true}
@@ -242,11 +263,11 @@ export function PostMainListRow({
             />
           ) : null}
           <PostActionsBar
-            postId={displayPostId}
+            postId={interactionPostId}
             savePostId={savePostId}
             onTagClick={handleTagClick}
-            onReplyClick={() => onReplyClick(displayPostId)}
-            onRepostClick={() => onRepostClick(displayPostId)}
+            onReplyClick={() => onReplyClick(interactionPostId)}
+            onRepostClick={() => onRepostClick(interactionPostId)}
             className="shrink-0"
           />
         </Container>
@@ -264,7 +285,8 @@ export function PostMainListRow({
         <Container overrideDefaults onClick={stopCardPropagation} onAuxClick={stopCardPropagation}>
           <PostTagsPanel
             ref={tagsPanelRef}
-            postId={displayPostId}
+            postId={interactionPostId}
+            mergePostId={tagsMergePostId}
             widthMode="fit"
             autoFocusInput={!isMobile}
             enableLoadingSkeleton={false}

@@ -12,7 +12,7 @@ import { Link } from '@/atoms/Link/Link';
 import { PageHeader } from '@/atoms/PageHeader/PageHeader';
 import { PageSubtitle } from '@/atoms/PageSubtitle/PageSubtitle';
 import { Typography } from '@/atoms/Typography/Typography';
-import { getPubkyCoreLink, getPubkyRingLink } from '@/config/externalLinks';
+import { getPubkyProtocolLink, getPubkyRingLink } from '@/config/externalLinks';
 import { useMobileAuth } from '@/hooks/useMobileAuth/useMobileAuth';
 import { Logger } from '@/libs/logger/logger';
 import { BalancedQrCard } from '@/molecules/BalancedQrCard/BalancedQrCard';
@@ -44,6 +44,7 @@ export const ScanContent = () => {
   );
   if (!hasInviteCode) return null;
   const isMobileLaunching = isLoading || isOpeningRing;
+  // Onboarding uses signup_grant; Bitkit iOS only exposes a sign-in handoff.
   const mobileAuthorizeContent = isMobileLaunching ? (
     <>
       <Loader2 className="mr-2 size-4 animate-spin" />
@@ -59,7 +60,7 @@ export const ScanContent = () => {
   ) : (
     <>
       <Key className="mr-2 size-4" />
-      {'Authorize with Pubky Ring'}
+      {'Continue with Pubky Ring'}
     </>
   );
   return (
@@ -79,7 +80,7 @@ export const ScanContent = () => {
             />
           }
         >
-          <div className="relative flex size-48 items-center justify-center rounded-md bg-foreground p-2">
+          <div className="relative flex size-48 items-center justify-center rounded-md bg-white p-2">
             <QrCodeSlot
               isLoading={isLoading}
               isExpired={isExpired}
@@ -122,10 +123,10 @@ export const ScanFooter = () => {
         {'Pubky Ring'}
       </Link>
       {' or any other '}
-      <Link href={getPubkyCoreLink()} target="_blank">
-        {'Pubky Core'}
+      <Link href={getPubkyProtocolLink()} target="_blank">
+        {'Pubky'}
       </Link>
-      {'–powered keychain.'}
+      {'-powered keychain.'}
     </FooterLinks>
   );
 };

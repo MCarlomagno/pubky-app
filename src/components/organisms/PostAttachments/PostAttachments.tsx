@@ -10,14 +10,17 @@ import { PostAttachmentsImagesAndVideos } from '@/molecules/PostAttachmentsImage
 import { PostMediaCarousel } from '@/molecules/PostMediaCarousel/PostMediaCarousel';
 import { toast } from '@/molecules/Toaster/toast';
 import { categorizeAttachments, splitAttachmentsByMediaType } from './PostAttachments.helpers';
+import { PostAttachmentsSkeleton } from './PostAttachments.skeleton';
 import type { PostAttachmentsProps } from './PostAttachments.types';
 
 export const PostAttachments = ({
   attachments,
   localAttachments,
   mediaVariant = 'default',
+  collapseMedia = false,
   className,
   children,
+  pendingAttachments = [],
 }: PostAttachmentsProps) => {
   const mediaContainerRef = usePauseMediaOutsideViewport();
 
@@ -33,6 +36,12 @@ export const PostAttachments = ({
     ? categorizeAttachments(localAttachments)
     : splitAttachmentsByMediaType(files);
 
+  if (pendingAttachments.length > 0 && mediaVariant === 'default') {
+    return (
+      <PostAttachmentsSkeleton attachments={pendingAttachments} collapseMedia={collapseMedia} className={className} />
+    );
+  }
+
   const isContentPending = mediaVariant === 'cards' && isLoading;
   if (!imagesAndVideos.length && !audios.length && !genericFiles.length && !children && !isContentPending) return null;
 
@@ -46,6 +55,7 @@ export const PostAttachments = ({
         <PostAttachmentsImagesAndVideos
           imagesAndVideos={imagesAndVideos}
           {...(mediaVariant === 'list' ? { variant: mediaVariant } : {})}
+          {...(collapseMedia && mediaVariant === 'default' ? { collapsible: true } : {})}
           renderTrigger={
             mediaVariant === 'cards'
               ? ({ imagesAndVideos, openPreview, isPreviewOpen }) => (

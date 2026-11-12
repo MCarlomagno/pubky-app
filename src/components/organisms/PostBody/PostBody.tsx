@@ -19,12 +19,19 @@ export function PostBody({
   localAttachments,
   textClassName,
   mediaVariant,
+  collapseMedia,
+  pendingAttachments,
 }: PostBodyProps) {
   const hasContent = content.trim().length > 0;
 
   if (mediaVariant === 'cards') {
     return (
-      <PostAttachments attachments={attachments} localAttachments={localAttachments} mediaVariant="cards">
+      <PostAttachments
+        attachments={attachments}
+        localAttachments={localAttachments}
+        mediaVariant="cards"
+        pendingAttachments={pendingAttachments}
+      >
         {hasContent && <PostText showFullContent={showFullContent} content={content} className={textClassName} />}
         {hasContent && <PostLinkEmbeds content={content} />}
       </PostAttachments>
@@ -39,6 +46,8 @@ export function PostBody({
         attachments={attachments}
         localAttachments={localAttachments}
         {...(mediaVariant ? { mediaVariant } : {})}
+        {...(collapseMedia ? { collapseMedia } : {})}
+        pendingAttachments={pendingAttachments}
       />
     </>
   );

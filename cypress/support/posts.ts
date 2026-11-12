@@ -1,6 +1,7 @@
 // import { CheckIndexed } from '../support/types/enums';
 
-import { CheckForNewPosts } from './types/enums';
+import { isMobile } from './mobile';
+import { CheckForNewPosts, WaitForNewPosts } from './types/enums';
 
 export const MAX_POST_LENGTH = 2000;
 
@@ -127,6 +128,186 @@ export const createPostFromDialog = (postContent: string, expectedPostLength?: n
     });
   // verify dialog is closed
   cy.get('[data-cy="dialog-content"]').should('not.exist');
+};
+
+const ARTICLE_TITLE_INPUT = '[data-cy="article-title-input"]';
+const ARTICLE_MARKDOWN_TEXTAREA = '[data-testid="markdown-textarea"]';
+const ARTICLE_MARKDOWN_MODE_BUTTON = 'button[aria-label="Markdown"]';
+// Create and edit both label this control "Publish Article". The action bar
+// builds data-cy from that full label: post-input-action-bar-publish-article.
+const ARTICLE_SUBMIT_BUTTON = '[data-cy="post-input-action-bar-publish-article"]';
+const ARTICLE_ADD_BUTTON = '[data-cy="post-input-action-bar-add-article"]';
+const ARTICLE_HEADER_TAB = '[data-cy="article-composer-tab-header"]';
+const ARTICLE_TITLE_TAB = '[data-cy="article-composer-tab-title"]';
+const ARTICLE_CONTENT_TAB = '[data-cy="article-composer-tab-content"]';
+// Cover picker only. It is the file input in the Header tab. The markdown toolbar
+// mounts its own inputs (markdown-image-input, markdown-video-input,
+// markdown-audio-input, markdown-pdf-input) inside the Content panel.
+const ARTICLE_COVER_FILE_INPUT = '[data-testid="article-composer-panel-header"] input[type="file"]';
+const ARTICLE_FIELD_DEBOUNCE_MS = 600;
+
+// Phones put the title on its own composer tab; desktop shows it above the tabs.
+export const showArticleTitle = () => {
+  if (isMobile()) cy.get(ARTICLE_TITLE_TAB).should('be.visible').click();
+  cy.get(ARTICLE_TITLE_INPUT).should('be.visible');
+};
+
+const showArticleContent = () => {
+  if (isMobile()) cy.get(ARTICLE_CONTENT_TAB).should('be.visible').click();
+};
+
+export const switchToArticleMode = () => {
+  cy.get(ARTICLE_ADD_BUTTON).should('be.visible').click();
+  showArticleTitle();
+  cy.get('.mdxeditor-root-contenteditable').should('exist');
+};
+
+const setArticleBody = (body: string) => {
+  cy.get(ARTICLE_MARKDOWN_MODE_BUTTON).scrollIntoView().click();
+  cy.get(ARTICLE_MARKDOWN_TEXTAREA).filter(':visible').should('be.visible').clear().type(body, { delay: 0 });
+  cy.get(ARTICLE_MARKDOWN_TEXTAREA).filter(':visible').should('have.value', body);
+};
+
+const showArticleHeader = () => {
+  // The cover preview and its remove control live on the Header tab. Inactive
+  // panels stay mounted, so the file input exists while Content is showing, but
+  // opening an edit does not switch to Header on its own.
+  cy.get(ARTICLE_HEADER_TAB).should('be.visible').click();
+};
+
+const addArticleCover = (fileName = 'mustache-you.png') => {
+  const imagePath = Cypress.config('fixturesFolder') + `/${fileName}`;
+  cy.get(ARTICLE_COVER_FILE_INPUT).should('have.length', 1).selectFile(imagePath, { force: true });
+};
+
+export const fillArticleFields = ({
+  title,
+  body,
+  imageAction,
+}: {
+  title?: string;
+  body?: string;
+  imageAction?: { action: 'add' } | { action: 'replace' } | { action: 'remove' };
+}) => {
+  if (title !== undefined) {
+    showArticleTitle();
+    cy.get(ARTICLE_TITLE_INPUT).clear().type(title, { delay: 0 });
+  }
+
+  if (body !== undefined) {
+    showArticleContent();
+    // Markdown mode uses a real textarea. delay: 0 types the full body before the
+    // 500ms onChange debounce; we then wait so React state has the complete text.
+    setArticleBody(body);
+  }
+
+  if (title !== undefined || body !== undefined) {
+    // usePostInput debounces article title and body changes by 500ms
+    cy.wait(ARTICLE_FIELD_DEBOUNCE_MS);
+  }
+
+  if (imageAction) {
+    showArticleHeader();
+  }
+
+  if (imageAction?.action === 'add') {
+    addArticleCover();
+    // Remove image is centred on the preview, so assert the cover frame.
+    cy.get('[data-testid="article-cover"]').should('be.visible').find('img[alt="Image preview"]').should('exist');
+  }
+
+  if (imageAction?.action === 'replace' || imageAction?.action === 'remove') {
+    cy.get('[data-cy="post-input-attachment-remove"]').should('be.visible').click();
+    cy.get('img[alt="Image preview"]').should('not.exist');
+    if (imageAction.action === 'replace') {
+      addArticleCover('mustache-edit.png');
+      cy.get('[data-testid="article-cover"]').should('be.visible').find('img[alt="Image preview"]').should('exist');
+    }
+  }
+};
+
+export const createQuickArticle = (title: string, body: string, withImage = false) => {
+  cy.get('[data-cy="home-post-input"]')
+    .should('be.visible')
+    .within(() => {
+      cy.get('textarea').click();
+      switchToArticleMode();
+      fillArticleFields({ title, body, imageAction: withImage ? { action: 'add' } : undefined });
+      cy.intercept('PUT', '**/pub/pubky.app/posts/**').as('articleCreated');
+      cy.get(ARTICLE_SUBMIT_BUTTON).should('not.be.disabled').click();
+      cy.wait('@articleCreated').its('response.statusCode').should('eq', 201);
+    });
+};
+
+export const createArticleFromDialog = (title: string, body: string) => {
+  cy.get('[data-cy="new-post-btn"]').click();
+
+  cy.get('[data-cy="dialog-content"]').should('be.visible').find('h2').should('contain.text', 'New Post');
+
+  cy.get('[data-cy="new-post-input"]').within(() => {
+    switchToArticleMode();
+    fillArticleFields({ title, body });
+    cy.intercept('PUT', '**/pub/pubky.app/posts/**').as('articleCreated');
+    cy.get(ARTICLE_SUBMIT_BUTTON).should('not.be.disabled').click();
+    cy.wait('@articleCreated').its('response.statusCode').should('eq', 201);
+  });
+
+  cy.get('[data-cy="dialog-content"]').should('not.exist');
+};
+
+export const articleInFeedEq = (
+  title: string,
+  body: string,
+  checkForNewPosts = CheckForNewPosts.No,
+  waitForNewPosts = WaitForNewPosts.No,
+) => {
+  cy.findFirstPostInFeedFiltered(title, checkForNewPosts, waitForNewPosts).within(() => {
+    cy.contains(title).should('be.visible');
+    cy.get('[data-cy="post-text"]').should('contain.text', body);
+  });
+};
+
+export const editArticle = ({
+  newTitle,
+  newBody,
+  filterText,
+  postIdx = 0,
+  imageAction,
+}: {
+  newTitle?: string;
+  newBody?: string;
+  filterText?: string;
+  postIdx?: number;
+  imageAction?: { action: 'replace' } | { action: 'remove' };
+}) => {
+  cy.findPostInFeed(postIdx, filterText, CheckForNewPosts.Yes).within(() => {
+    cy.get('[data-cy="post-more-btn"]').should('be.visible').click();
+  });
+
+  cy.get('[data-cy="post-menu-action-edit"]').should('be.visible').click();
+
+  cy.get('[data-cy="dialog-content"]').should('be.visible').and('contain.text', 'Edit Article');
+
+  cy.get('[data-cy="edit-post-input"]')
+    .should('be.visible')
+    .within(() => {
+      showArticleTitle();
+      cy.get('.mdxeditor-root-contenteditable').should('exist');
+
+      fillArticleFields({ title: newTitle, body: newBody, imageAction });
+
+      if (imageAction) {
+        cy.intercept('PUT', '**/pub/pubky.app/posts/**').as('articleEdited');
+      }
+
+      cy.get(ARTICLE_SUBMIT_BUTTON).should('not.be.disabled').click();
+    });
+
+  if (imageAction) {
+    cy.wait('@articleEdited').its('response.statusCode').should('be.oneOf', [200, 201, 204]);
+  }
+
+  cy.get('[data-cy="edit-post-input"]').should('not.exist');
 };
 
 // reply to any post in the feed that contains the filterText by index
@@ -396,4 +577,23 @@ export const addImage = (fileName = 'mustache-you.png') => {
     imagePath,
     { force: true }, // force to bypass visibility check of hidden input field
   );
+};
+
+// The app never retries a write the homeserver rejected as unauthenticated; the SDK may refresh its
+// bearer and replay the request once before the error reaches the app, so allow at most two attempts.
+export const expectSessionExpiredWithoutRetryLoop = (writeAlias: string) => {
+  cy.get('[data-cy="toast"]').filter(':visible').should('contain.text', 'Session expired. Please sign in.');
+  cy.get(`${writeAlias}.all`).should('have.length.within', 1, 2);
+  cy.location('pathname').should('eq', '/home');
+};
+
+// Only restoreStatus marks the session as needing sign-in, and it is not persisted: a reload hydrates the
+// saved session reference and boot restores it, which is how a user recovers from the session-expired prompt.
+export const restoreSessionByReload = () => {
+  cy.visit('/home');
+  waitForFeedToLoad();
+  cy.get(isMobile() ? '[data-cy="footer-nav-profile-btn"]' : '[data-cy="header-nav-profile-btn"]')
+    .filter(':visible')
+    .should('have.length', 1);
+  cy.get('[data-cy="home-post-input"]').find('[data-cy="post-input-textarea"]').should('not.have.attr', 'readonly');
 };

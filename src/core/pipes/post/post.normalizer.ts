@@ -118,12 +118,8 @@ export class PostNormalizer {
         }
       }
 
-      // Final attachment order: uploaded files first (article cover), then
-      // pre-uploaded URIs (article inline images, already on the homeserver).
-      const attachmentList = [
-        ...(post.attachments ?? []).map((attachment) => attachment.fileResult.meta.url),
-        ...(post.attachmentUris ?? []),
-      ];
+      // The uploads in the order given: an article's cover first, then its body files
+      const attachmentList = (post.attachments ?? []).map((attachment) => attachment.fileResult.meta.url);
       const attachments = attachmentList.length > 0 ? attachmentList : null;
 
       return builder.createPost(
@@ -168,11 +164,12 @@ export class PostNormalizer {
     const builder = PubkySpecsSingleton.get(authorId);
 
     const postDetails = await PostDetailsModel.findById(compositePostId);
-    // Tombstoned posts (`content === '[DELETED]'`) are treated as not-found
-    // here. Pre-tombstone refactor `!postDetails` caught hard-deleted rows;
-    // now they stick around as tombstones and falling through would build a
-    // `PubkyAppPost` whose content is the `[DELETED]` sentinel.
-    if (!postDetails || isPostDeleted(postDetails.content)) {
+    // Tombstoned posts (the Nexus `deleted` flag, or the legacy `[DELETED]`
+    // content) are treated as not-found here. Pre-tombstone refactor
+    // `!postDetails` caught hard-deleted rows; now they stick around as
+    // tombstones and falling through would build a `PubkyAppPost` from the
+    // tombstone's content.
+    if (!postDetails || isPostDeleted(postDetails)) {
       throw Err.client(ClientErrorCode.NOT_FOUND, 'Post not found', {
         service: ErrorService.Local,
         operation: 'toEdit',

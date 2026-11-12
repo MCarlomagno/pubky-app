@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { CopyrightController } from '@/controllers/copyright/copyright';
 import { handleApiError } from '@/libs/api/route-error-handler';
 import { HttpStatusCode } from '@/libs/http/http.types';
+import { readSupportRequest } from '@/server/support/request';
 
 /**
  * API Route for copyright/DMCA takedown request submission to Chatwoot
@@ -14,7 +15,9 @@ import { HttpStatusCode } from '@/libs/http/http.types';
  */
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const parsed = await readSupportRequest(request);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
     const {
       nameOwner,
       originalContentUrls,
@@ -70,7 +73,6 @@ export async function GET() {
 export async function OPTIONS() {
   return new Response(null, {
     headers: {
-      'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
     },

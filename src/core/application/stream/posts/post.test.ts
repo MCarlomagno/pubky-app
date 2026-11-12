@@ -17,6 +17,7 @@ import {
   buildAuthorCollectionsStreamId,
   buildContentSearchStreamId,
   buildDiscoverCollectionsStreamId,
+  buildPostCollectionsStreamId,
   buildPostReplyStreamId,
   type PostStreamId,
   PostStreamTypes,
@@ -271,6 +272,19 @@ describe('PostStreamApplication', () => {
       expect(result).toEqual([collectionPostId]);
     });
 
+    it('keeps collection-kind posts in post-collections streams (every post there is a collection)', async () => {
+      const collectionPostId = `${DEFAULT_AUTHOR}:collection-post`;
+      await createPostDetailWithKind(collectionPostId, 'collection');
+
+      const result = await PostStreamApplication.filterStreamPosts({
+        // The third segment is the curated post's id, which must not be read as a kind filter.
+        streamId: buildPostCollectionsStreamId(DEFAULT_AUTHOR, 'short-post'),
+        postIds: [collectionPostId],
+      });
+
+      expect(result).toEqual([collectionPostId]);
+    });
+
     it('keeps collections alongside other post kinds in all-kinds content search', async () => {
       const shortPostId = `${DEFAULT_AUTHOR}:short-post`;
       const collectionPostId = `${DEFAULT_AUTHOR}:collection-post`;
@@ -436,7 +450,10 @@ describe('PostStreamApplication', () => {
     });
 
     describe('author-scoped content search (profile "Filter posts")', () => {
-      const scopedStreamId = buildContentSearchStreamId('bitcoin', 'all', DEFAULT_AUTHOR as Pubky);
+      const scopedStreamId = buildContentSearchStreamId('bitcoin', 'all', {
+        type: 'author',
+        author: DEFAULT_AUTHOR as Pubky,
+      });
 
       const createPostRelationships = async (postId: string, replied: string | null = null) => {
         await PostRelationshipsModel.create({ id: postId, replied, reposted: null, mentioned: [] });
@@ -633,7 +650,10 @@ describe('PostStreamApplication', () => {
       // Reply exclusion classifies via relationships.replied; a post whose details are cached
       // but whose relationships row is missing must still be hydrated, or it would stay
       // fail-open (then be dropped by the strict second pass) forever.
-      const scopedStreamId = buildContentSearchStreamId('bitcoin', 'all', DEFAULT_AUTHOR as Pubky);
+      const scopedStreamId = buildContentSearchStreamId('bitcoin', 'all', {
+        type: 'author',
+        author: DEFAULT_AUTHOR as Pubky,
+      });
       const classifiedPostId = `${DEFAULT_AUTHOR}:classified-post`;
       const unclassifiedPostId = `${DEFAULT_AUTHOR}:needs-hydration-post`;
       await createPostDetailWithKind(classifiedPostId, 'short');
@@ -663,7 +683,10 @@ describe('PostStreamApplication', () => {
       // A tombstoned post keeps its details row (content = DELETED) but its relationships
       // row is deleted for good. Re-fetching can never classify it and the deleted filter
       // drops it anyway — flagging it would issue a futile by_ids on every page load.
-      const scopedStreamId = buildContentSearchStreamId('bitcoin', 'all', DEFAULT_AUTHOR as Pubky);
+      const scopedStreamId = buildContentSearchStreamId('bitcoin', 'all', {
+        type: 'author',
+        author: DEFAULT_AUTHOR as Pubky,
+      });
       const tombstonedPostId = `${DEFAULT_AUTHOR}:tombstoned-post`;
       await PostDetailsModel.create({
         id: tombstonedPostId,
@@ -1703,6 +1726,74 @@ describe('PostStreamApplication', () => {
         viewerId,
       });
 
+      expect(hydrated).toBe(false);
+    });
+
+    it('rejects with the original AppError when the caller fails on hydration errors', async () => {
+      // The caller chains its own error to this one, so the captured root is not reported twice.
+      const { cacheMissPostIds } = createTestData(2);
+      setupDefaultMocks();
+      const failure = Err.database(DatabaseErrorCode.WRITE_FAILED, 'Post storage unavailable', {
+        service: ErrorService.Local,
+        operation: 'persistPosts',
+      });
+      vi.spyOn(NexusPostStreamService, 'fetchByIds').mockRejectedValue(failure);
+
+      await expect(
+        PostStreamApplication.fetchMissingPostsFromNexus({ cacheMissPostIds, viewerId, throwOnFailure: true }),
+      ).rejects.toBe(failure);
+    });
+
+    it('normalizes an unknown failure to an AppError when the caller fails on hydration errors', async () => {
+      const { cacheMissPostIds } = createTestData(2);
+      setupDefaultMocks();
+      vi.spyOn(NexusPostStreamService, 'fetchByIds').mockRejectedValue(new TypeError('network down'));
+
+      await expect(
+        PostStreamApplication.fetchMissingPostsFromNexus({ cacheMissPostIds, viewerId, throwOnFailure: true }),
+      ).rejects.toMatchObject({
+        service: ErrorService.Local,
+        operation: 'PostStreamApplication.fetchMissingPostsFromNexus',
+        message: 'network down',
+      });
+    });
+
+    it('still resolves false for a changed viewer session when the caller fails on hydration errors', async () => {
+      const { cacheMissPostIds } = createTestData(2);
+      setupDefaultMocks();
+      const fetchPostsByIdsSpy = vi.spyOn(NexusPostStreamService, 'fetchByIds');
+
+      const hydrated = await PostStreamApplication.fetchMissingPostsFromNexus({
+        cacheMissPostIds,
+        viewerId,
+        isCurrent: () => false,
+        throwOnFailure: true,
+      });
+
+      expect(hydrated).toBe(false);
+      expect(fetchPostsByIdsSpy).not.toHaveBeenCalled();
+    });
+
+    it('reports no hydration when the viewer session changes while authors are fetched', async () => {
+      // The posts persist, but their authors stop early for the old session.
+      const { cacheMissPostIds, mockNexusPosts } = createTestData(1);
+      const mocks = setupDefaultMocks();
+      mocks.getUserDetails.mockResolvedValue([undefined]);
+      vi.spyOn(NexusPostStreamService, 'fetchByIds').mockResolvedValue(mockNexusPosts);
+      let current = true;
+      const fetchUsersByIdsSpy = vi.spyOn(NexusUserStreamService, 'fetchByIds').mockImplementation(async () => {
+        current = false;
+        return [];
+      });
+
+      const hydrated = await PostStreamApplication.fetchMissingPostsFromNexus({
+        cacheMissPostIds,
+        viewerId,
+        isCurrent: () => current,
+        throwOnFailure: true,
+      });
+
+      expect(fetchUsersByIdsSpy).toHaveBeenCalled();
       expect(hydrated).toBe(false);
     });
 

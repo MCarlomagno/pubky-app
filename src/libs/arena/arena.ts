@@ -8,7 +8,8 @@ export const ARENA_TOPIC_LIMIT = 10;
 export const ARENA_PAGE_SIZE = 24;
 export const ARENA_TIMEFRAME_PAGE_SIZE = 50;
 export const ARENA_VISIBLE_IDEAS = 10;
-export type ArenaMetric = 'popular' | 'tags' | 'replies' | 'reposts' | 'newest';
+export type ArenaMetric = 'popular' | 'tags' | 'replies' | 'reposts' | 'newest' | 'gems';
+export const ARENA_GEMS_FOLLOWER_LIMIT = 10;
 export type ArenaCandidateSorting = 'timeline' | 'total_engagement';
 /** null selects all topics; strings always refer to literal tag labels. */
 export type ArenaTopicFilter = string | null;
@@ -23,9 +24,13 @@ export function getArenaPreviewLabel(preview: string) {
 export interface ArenaIdea {
   id: string;
   author: Pubky;
+  /** Current profile count, loaded only for the Undiscovered ranking. Unknown is never zero. */
+  authorFollowers?: number;
   preview: string;
   attachments?: string[];
   kind: string;
+  /** Public lock reference; the post kind still describes its teaser. */
+  lock?: string | null;
   indexedAt: number;
   tags: number;
   replies: number;
@@ -61,17 +66,14 @@ export function getArenaCandidateStreamId(
   // Nexus kind-filtered tag streams omit replies. Filter post kinds locally instead.
   // Collections need their own stream because ordinary all-kind feeds exclude them.
   const candidateContent = content === CONTENT.COLLECTIONS ? CONTENT.COLLECTIONS : CONTENT.ALL;
-  const streamId = getStreamIdFromFilters(
-    getArenaCandidateSorting(metric, timeframe),
-    topic === null ? reach : REACH.ALL,
-    candidateContent,
-  );
+  const streamId = getStreamIdFromFilters(getArenaCandidateSorting(metric, timeframe), reach, candidateContent);
   return (topic === null ? streamId : `${streamId}:${topic}`) as PostStreamId;
 }
 
 /** A reply has the same content kind as an original post and remains eligible. */
 export function filterArenaIdeasByContent(ideas: ArenaIdea[], content: ContentType): ArenaIdea[] {
   if (content === CONTENT.ALL) return ideas;
+  if (content === CONTENT.LOCKS) return ideas.filter((idea) => Boolean(idea.lock));
   const kind = getKindFromContent(content);
   return ideas.filter((idea) => idea.kind === kind);
 }
@@ -107,7 +109,7 @@ export function getArenaPopularityScore(idea: Pick<ArenaIdea, 'tags' | 'replies'
 }
 
 function getArenaScore(idea: ArenaIdea, metric: ArenaMetric) {
-  if (metric === 'popular') return getArenaPopularityScore(idea);
+  if (metric === 'popular' || metric === 'gems') return getArenaPopularityScore(idea);
   const score = metric === 'newest' ? idea.indexedAt : idea[metric];
   return Number.isFinite(score) ? score : 0;
 }
@@ -116,7 +118,25 @@ function getArenaScore(idea: ArenaIdea, metric: ArenaMetric) {
 export function rankArenaIdeas(ideas: ArenaIdea[], metric: ArenaMetric): RankedArenaIdea[] {
   const unique = [...new Map(ideas.map((idea) => [idea.id, idea])).values()];
   const sorted = unique.sort((a, b) => getArenaScore(b, metric) - getArenaScore(a, metric) || a.id.localeCompare(b.id));
-  return sorted.map((idea, index) => ({ ...idea, rank: index + 1, score: getArenaScore(idea, metric) }));
+  const authors = new Set<string>();
+  const eligible =
+    metric === 'gems'
+      ? sorted.filter((idea) => {
+          const followers = idea.authorFollowers;
+          if (
+            followers === undefined ||
+            !Number.isFinite(followers) ||
+            followers < 0 ||
+            followers >= ARENA_GEMS_FOLLOWER_LIMIT ||
+            getArenaPopularityScore(idea) === 0 ||
+            authors.has(idea.author)
+          )
+            return false;
+          authors.add(idea.author);
+          return true;
+        })
+      : sorted;
+  return eligible.map((idea, index) => ({ ...idea, rank: index + 1, score: getArenaScore(idea, metric) }));
 }
 
 export function rankArenaIdeasForTimeframe(
@@ -128,13 +148,13 @@ export function rankArenaIdeasForTimeframe(
   return rankArenaIdeas(filterArenaIdeasByTimeframe(ideas, timeframe, now), metric);
 }
 
-function metricLabel(metric: Exclude<ArenaMetric, 'newest'>, count: number) {
+function metricLabel(metric: Exclude<ArenaMetric, 'newest' | 'gems'>, count: number) {
   if (metric === 'popular') return count === 1 ? 'point' : 'points';
   return count === 1 ? { tags: 'tag', replies: 'reply', reposts: 'repost' }[metric] : metric;
 }
 
 export function getArenaLead(ideas: RankedArenaIdea[], metric: ArenaMetric): string {
-  if (ideas.length < 2 || metric === 'newest') return '';
+  if (ideas.length < 2 || metric === 'newest' || metric === 'gems') return '';
   const leader = ideas[0];
   if (leader.score === 0) return '';
   const tied = ideas.filter((idea) => idea.score === leader.score).length;

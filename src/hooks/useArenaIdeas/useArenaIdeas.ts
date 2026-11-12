@@ -15,7 +15,10 @@ import { buildCompositeIdFromPubkyUri, parseCompositeId } from '@/models/models.
 export function useArenaIdeas(postIds: string[], { includeMuted = false } = {}) {
   const { mutedUserIdSet } = useMutedUsers();
   const cache = useRef(
-    new Map<string, { content: string; lock: string | null; blurred: boolean; attachmentsKey: string; idea: ArenaIdea }>(),
+    new Map<
+      string,
+      { content: string; lock: string | null; blurred: boolean; attachmentsKey: string; idea: ArenaIdea }
+    >(),
   );
   const idsKey = JSON.stringify([...new Set(postIds)]);
   const result = useLiveQuery(
@@ -29,8 +32,7 @@ export function useArenaIdeas(postIds: string[], { includeMuted = false } = {}) 
           const snapshot = snapshots.get(compositeId);
           if (!snapshot) return null;
           const { details: post, counts, relationships } = snapshot;
-          if (!post || !counts || isPostDeleted(post.content) || (!includeMuted && mutedUserIdSet.has(author)))
-            return null;
+          if (!post || !counts || isPostDeleted(post) || (!includeMuted && mutedUserIdSet.has(author))) return null;
           const previous = cache.current.get(compositeId);
           const attachments = post.attachments ?? [];
           const attachmentsKey = attachments.join('|');
@@ -48,9 +50,11 @@ export function useArenaIdeas(postIds: string[], { includeMuted = false } = {}) 
               ? previous.idea.preview
               : post.is_blurred
                 ? 'Content warning'
-                : deriveTextPreview({ content: post.content, kind: post.kind, lock }) || `${post.kind} post`,
+                : deriveTextPreview({ content: post.content, kind: post.kind, lock, deleted: post.deleted ?? false }) ||
+                  (post.kind === 'image' ? '' : `${post.kind} post`),
             attachments,
             kind: post.kind,
+            lock,
             indexedAt: post.indexed_at,
             // Match the native post action bar: one count per distinct label.
             tags: counts.unique_tags,

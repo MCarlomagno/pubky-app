@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth/auth.store';
 
 function assertOwner(user: string) {
   const auth = useAuthStore.getState();
-  if (auth.currentUserPubky !== user || !auth.session)
+  if (auth.currentUserPubky !== user || !auth.session || auth.restoreStatus !== 'ready' || auth.isLoggingOut)
     throw Err.auth(AuthErrorCode.UNAUTHORIZED, 'Sign in again to save awards.', {
       service: ErrorService.Local,
       operation: 'awardCommit',

@@ -1,16 +1,15 @@
 'use client';
-import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Tooltip, TooltipContent, TooltipPortal, TooltipTrigger } from '@/atoms/Tooltip/Tooltip';
 import { useAwards } from '@/hooks/useAwards/useAwards';
-import { type AwardReceipt, badgeById } from '@/libs/awards/awards';
+import { getAwardsUrl } from '@/libs/arena/url';
+import { badgeById } from '@/libs/awards/awards';
 import { isAwardVisible } from '@/libs/awards/visibility';
 import { AwardArt } from './AwardArt';
-import { AwardsDialog } from './AwardsDialog';
 
 export function ProfileAwards({ user }: { user: string }) {
   const awards = useAwards(user, true, true);
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<AwardReceipt>();
+  const router = useRouter();
   const worn =
     awards.state?.worn.flatMap((id) => {
       const award = awards.state?.awards.find((a) => a.id === id);
@@ -27,8 +26,7 @@ export function ProfileAwards({ user }: { user: string }) {
               className="rounded-lg outline-none focus-visible:bg-accent"
               aria-label={`${badgeById(award.badge).name}, view award`}
               onClick={() => {
-                setSelected(award);
-                setOpen(true);
+                router.push(getAwardsUrl({ user, awardId: award.id }));
               }}
             >
               <AwardArt badge={award.badge} size={64} className="size-8 lg:size-16" />
@@ -41,7 +39,6 @@ export function ProfileAwards({ user }: { user: string }) {
           </TooltipPortal>
         </Tooltip>
       ))}
-      {open && <AwardsDialog open={open} onOpenChange={setOpen} user={user} initialAward={selected} />}
     </div>
   );
 }

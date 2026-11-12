@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseRegionModes } from '@/libs/region/regionModes';
 
 /**
  * Shared, zod-only schema for the environment-specific values that must be configurable at
@@ -13,7 +14,7 @@ import { z } from 'zod';
  *  - OPTIONAL/DEFAULTED app/deployer values: public operational, moderation, metadata,
  *    analytics, Prelude, and external-link values that deployers may override without rebuilding.
  *
- * This module is a leaf (zod only, no `Env`, no logger) so the runtime-config resolver never
+ * This module is a leaf (zod and the pure region parser only, no `Env`, no logger) so the runtime-config resolver never
  * pulls in the heavy `env -> libs/error -> logger -> env` import cycle.
  *
  * Two schemas are intentionally provided because the two inputs differ in shape:
@@ -42,6 +43,14 @@ const testnetValue = z.boolean();
 const sampleRateValue = z.number().min(0).max(1);
 const positiveIntValue = z.number().int().positive();
 const nonEmptyStringValue = z.string().min(1);
+/** The `SELECTOR=MODE` region list, validated with the parser the app evaluates it with; a bad list fails loudly. */
+const regionModesValue = z
+  .string()
+  .trim()
+  .superRefine((val, ctx) => {
+    const parsed = parseRegionModes(val);
+    if (!parsed.ok) ctx.addIssue({ code: 'custom', message: `Invalid REGION_MODES value: ${parsed.error}` });
+  });
 const pubkyValue = z
   .string()
   .trim()
@@ -171,6 +180,8 @@ export const APP_RUNTIME_DEFAULTS = {
   ttlPostMaxBatchSize: 20,
   ttlUserMaxBatchSize: 20,
   ttlRetryDelayMs: 60_000,
+  // Bounded indexing grace period, matching the existing tag-mutation default, not an SLA.
+  profileLocalEditTtlMs: 300_000,
   moderationId: 'nto4u7kkagk5hfjk4wgueemzy61nssic811hid1ty9u81uatmqzy',
   moderatedTags: ['nudity'],
   exchangeRateApi: 'https://api1.blocktank.to/api/fx/rates/btc',
@@ -179,7 +190,7 @@ export const APP_RUNTIME_DEFAULTS = {
   siteName: 'Pubky App',
   locale: 'en_US',
   author: 'Pubky Team',
-  keywords: 'pubky, social media, decentralized, key, pkarr, pubky core',
+  keywords: 'pubky, social media, decentralized, key, pkarr',
   type: 'website',
   creator: '@getpubky',
   defaultUrl: 'https://pubky.app',
@@ -203,6 +214,21 @@ export const APP_RUNTIME_DEFAULTS = {
  */
 export const PASSPORT_RUNTIME_DEFAULTS = {
   passportUrl: 'https://passport.staging.pubky.app',
+  /**
+   * The Passport button shows Google and Apple provider marks. Off in every mode
+   * until Passport's Apple login is set up and cleared for the target deploy.
+   */
+  passportApple: false,
+} as const;
+
+/**
+ * Marketplace transaction service origin: the service `/v1/auth/sessions/{id}` is revoked on. Deployed
+ * mode has NO default: an unset value means sign-out cannot end the Shop's marketplace sessions at the
+ * service, which then expire on their own after 24 hours. Set it to the origin the Shop reads from the
+ * same-named variable. The lenient dev/test parse applies the local service origin the Shop defaults to.
+ */
+export const MARKETPLACE_RUNTIME_DEFAULTS = {
+  marketplaceUrl: 'http://localhost:3100',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -210,14 +236,14 @@ export const PASSPORT_RUNTIME_DEFAULTS = {
 // ---------------------------------------------------------------------------
 
 /**
- * REQUIRED tier: environment-specific network values. A deployed container must set all of
- * them (see `runtimeEnvInputSchema`).
+ * REQUIRED tier: environment-specific network values. A deployed container
+ * must set all of them (see `runtimeEnvInputSchema`).
  */
 export const networkConfigValueSchema = z.object({
   nexusUrl: urlValue,
   cdnUrl: urlValue,
   homeserver: homeserverValue,
-  /** Homeserver HTTP base URL: the homeserver pubkey has no resolvable HTTPS endpoint (pubky-core#410) */
+  /** Homeserver HTTP base URL: the homeserver pubkey has no resolvable HTTPS endpoint (pubky-homeserver#410) */
   homeserverUrl: urlValue,
   homegateUrl: urlValue,
   defaultHttpRelay: urlValue,
@@ -233,6 +259,7 @@ export type NetworkRuntimeConfig = z.infer<typeof networkConfigValueSchema>;
  * Validates `window.__PUBKY_CONFIG__`.
  */
 export const runtimeConfigValueSchema = networkConfigValueSchema.extend({
+  authClientId: z.string().trim().min(1).optional(),
   /** Optional browser telemetry. Only a client key is needed; endpoint overrides the SDK default. */
   pulseClientKey: z.string().startsWith('pulse_client_').optional(),
   pulseEndpoint: urlValue.optional(),
@@ -258,6 +285,7 @@ export const runtimeConfigValueSchema = networkConfigValueSchema.extend({
   ttlPostMaxBatchSize: positiveIntValue.default(APP_RUNTIME_DEFAULTS.ttlPostMaxBatchSize),
   ttlUserMaxBatchSize: positiveIntValue.default(APP_RUNTIME_DEFAULTS.ttlUserMaxBatchSize),
   ttlRetryDelayMs: positiveIntValue.default(APP_RUNTIME_DEFAULTS.ttlRetryDelayMs),
+  profileLocalEditTtlMs: positiveIntValue.default(APP_RUNTIME_DEFAULTS.profileLocalEditTtlMs),
   moderationId: pubkyValue.optional(),
   moderatedTags: z.array(nonEmptyStringValue).default([...APP_RUNTIME_DEFAULTS.moderatedTags]),
   exchangeRateApi: urlValue.default(APP_RUNTIME_DEFAULTS.exchangeRateApi),
@@ -267,6 +295,10 @@ export const runtimeConfigValueSchema = networkConfigValueSchema.extend({
   plausibleScriptUrl: urlValue.optional(),
   /** Pubky Passport origin. Absent disables Passport ("Continue with Google") everywhere. */
   passportUrl: urlValue.optional(),
+  /** Passport button showing Google and Apple provider marks. Has no effect without `passportUrl`. */
+  passportApple: z.boolean().default(PASSPORT_RUNTIME_DEFAULTS.passportApple),
+  /** Marketplace transaction service origin. Absent leaves sign-out unable to revoke Shop sessions there. */
+  marketplaceUrl: urlValue.optional(),
   previewImage: nonEmptyStringValue.default(APP_RUNTIME_DEFAULTS.previewImage),
   siteName: nonEmptyStringValue.default(APP_RUNTIME_DEFAULTS.siteName),
   locale: nonEmptyStringValue.default(APP_RUNTIME_DEFAULTS.locale),
@@ -289,6 +321,16 @@ export const runtimeConfigValueSchema = networkConfigValueSchema.extend({
   lockServer: nonEmptyStringValue.optional(),
   /** Paykit Server address, where a creator connects the account that receives payments. Absent = Locks disabled. */
   paykitServerUrl: urlValue.optional(),
+  /**
+   * Regions where paid unlocks are held, as `SELECTOR=MODE` entries (`EU=blocked,GB=blocked,US=blocked`), the
+   * same value the Shop reads as `PUBKY_RUNTIME_REGION_MODES`. Absent = no region check and no request.
+   */
+  regionModes: regionModesValue.optional(),
+  /**
+   * Cypress E2E only: origin of the stubbed Lock Server that replaces the Locks SDK client
+   * (`locks.e2eStub.ts`). Never set in a deploy; absent = the real SDK.
+   */
+  e2eLocksStubUrl: urlValue.optional(),
 });
 
 const lenientRuntimeConfigValueSchema = runtimeConfigValueSchema.extend({
@@ -316,8 +358,11 @@ export const runtimeEnvInputSchema = z
     pkarrRelays: pkarrRelaysFromString,
     testnet: testnetFromString,
     deployEnv: deployEnvValue,
+    authClientId: optionalTrimmedString,
     lockServer: optionalTrimmedString,
     paykitServerUrl: optionalUrlFromString,
+    regionModes: optionalTrimmedString,
+    e2eLocksStubUrl: optionalUrlFromString,
     pulseClientKey: optionalTrimmedString,
     pulseEndpoint: optionalUrlFromString,
     sentryDsn: optionalTrimmedString,
@@ -340,6 +385,7 @@ export const runtimeEnvInputSchema = z
     ttlPostMaxBatchSize: optionalPositiveIntFromString,
     ttlUserMaxBatchSize: optionalPositiveIntFromString,
     ttlRetryDelayMs: optionalPositiveIntFromString,
+    profileLocalEditTtlMs: optionalPositiveIntFromString,
     moderationId: optionalTrimmedString,
     moderatedTags: optionalStringArrayFromString('MODERATED_TAGS'),
     exchangeRateApi: optionalUrlFromString,
@@ -348,6 +394,8 @@ export const runtimeEnvInputSchema = z
     plausibleDomain: optionalTrimmedString,
     plausibleScriptUrl: optionalUrlFromString,
     passportUrl: optionalUrlFromString,
+    passportApple: optionalBooleanFromString,
+    marketplaceUrl: optionalUrlFromString,
     previewImage: optionalTrimmedString,
     siteName: optionalTrimmedString,
     locale: optionalTrimmedString,
@@ -367,7 +415,16 @@ export const runtimeEnvInputSchema = z
     appStoreUrl: optionalUrlFromString,
     playStoreUrl: optionalUrlFromString,
   })
-  .pipe(runtimeConfigValueSchema);
+  .pipe(runtimeConfigValueSchema)
+  .superRefine((config, ctx) => {
+    if (config.deployEnv === 'production' && config.e2eLocksStubUrl) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['e2eLocksStubUrl'],
+        message: 'E2E Locks stub URL must not be set in production',
+      });
+    }
+  });
 
 /**
  * Canonical staging defaults for the required network tier (single source of truth, parsed shape).
@@ -399,8 +456,11 @@ export const runtimeEnvInputSchemaWithDefaults = z
     pkarrRelays: z.string().default(JSON.stringify(NETWORK_RUNTIME_DEFAULTS.pkarrRelays)).pipe(pkarrRelaysFromString),
     testnet: z.string().default(String(NETWORK_RUNTIME_DEFAULTS.testnet)).pipe(testnetFromString),
     deployEnv: deployEnvValue.default(NETWORK_RUNTIME_DEFAULTS.deployEnv),
+    authClientId: optionalTrimmedString,
     lockServer: optionalTrimmedString,
     paykitServerUrl: optionalUrlFromString,
+    regionModes: optionalTrimmedString,
+    e2eLocksStubUrl: optionalUrlFromString,
     pulseClientKey: optionalTrimmedString,
     pulseEndpoint: optionalUrlFromString,
     sentryDsn: optionalTrimmedString,
@@ -423,6 +483,7 @@ export const runtimeEnvInputSchemaWithDefaults = z
     ttlPostMaxBatchSize: optionalPositiveIntFromString,
     ttlUserMaxBatchSize: optionalPositiveIntFromString,
     ttlRetryDelayMs: optionalPositiveIntFromString,
+    profileLocalEditTtlMs: optionalPositiveIntFromString,
     moderationId: optionalTrimmedString,
     moderatedTags: optionalStringArrayFromString('MODERATED_TAGS'),
     exchangeRateApi: optionalUrlFromString,
@@ -434,6 +495,13 @@ export const runtimeEnvInputSchemaWithDefaults = z
     passportUrl: z
       .string()
       .default(PASSPORT_RUNTIME_DEFAULTS.passportUrl)
+      .transform((val) => (val.trim() !== '' ? val : undefined))
+      .pipe(urlValue.optional()),
+    passportApple: optionalBooleanFromString,
+    // Lenient-only local default; an explicit empty value still disables the revocation in dev.
+    marketplaceUrl: z
+      .string()
+      .default(MARKETPLACE_RUNTIME_DEFAULTS.marketplaceUrl)
       .transform((val) => (val.trim() !== '' ? val : undefined))
       .pipe(urlValue.optional()),
     previewImage: optionalTrimmedString,
@@ -479,8 +547,11 @@ const NETWORK_RUNTIME_ENV_NAMES: Record<keyof NetworkRuntimeConfig, string> = {
 
 export const PUBKY_RUNTIME_ENV_NAMES: Record<keyof RuntimeConfig, string> = {
   ...NETWORK_RUNTIME_ENV_NAMES,
+  authClientId: 'PUBKY_RUNTIME_AUTH_CLIENT_ID',
   lockServer: 'PUBKY_RUNTIME_LOCK_SERVER',
   paykitServerUrl: 'PUBKY_RUNTIME_PAYKIT_SERVER_URL',
+  regionModes: 'PUBKY_RUNTIME_REGION_MODES',
+  e2eLocksStubUrl: 'PUBKY_RUNTIME_E2E_LOCKS_STUB_URL',
   pulseClientKey: 'PUBKY_RUNTIME_PULSE_CLIENT_KEY',
   pulseEndpoint: 'PUBKY_RUNTIME_PULSE_ENDPOINT',
   sentryDsn: 'PUBKY_RUNTIME_SENTRY_DSN',
@@ -503,6 +574,7 @@ export const PUBKY_RUNTIME_ENV_NAMES: Record<keyof RuntimeConfig, string> = {
   ttlPostMaxBatchSize: 'PUBKY_RUNTIME_TTL_POST_MAX_BATCH_SIZE',
   ttlUserMaxBatchSize: 'PUBKY_RUNTIME_TTL_USER_MAX_BATCH_SIZE',
   ttlRetryDelayMs: 'PUBKY_RUNTIME_TTL_RETRY_DELAY_MS',
+  profileLocalEditTtlMs: 'PUBKY_RUNTIME_PROFILE_LOCAL_EDIT_TTL_MS',
   moderationId: 'PUBKY_RUNTIME_MODERATION_ID',
   moderatedTags: 'PUBKY_RUNTIME_MODERATED_TAGS',
   exchangeRateApi: 'PUBKY_RUNTIME_EXCHANGE_RATE_API',
@@ -511,6 +583,8 @@ export const PUBKY_RUNTIME_ENV_NAMES: Record<keyof RuntimeConfig, string> = {
   plausibleDomain: 'PUBKY_RUNTIME_PLAUSIBLE_DOMAIN',
   plausibleScriptUrl: 'PUBKY_RUNTIME_PLAUSIBLE_SCRIPT_URL',
   passportUrl: 'PUBKY_RUNTIME_PASSPORT_URL',
+  passportApple: 'PUBKY_RUNTIME_PASSPORT_APPLE',
+  marketplaceUrl: 'PUBKY_RUNTIME_MARKETPLACE_URL',
   previewImage: 'PUBKY_RUNTIME_PREVIEW_IMAGE',
   siteName: 'PUBKY_RUNTIME_SITE_NAME',
   locale: 'PUBKY_RUNTIME_LOCALE',

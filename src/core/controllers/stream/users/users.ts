@@ -126,6 +126,15 @@ export class StreamUserController {
     });
   }
 
+  /** Fetch full user views when a caller has already identified missing local data, such as counts. */
+  static async fetchUsers({ userIds }: Pick<TGetOrFetchUsersParams, 'userIds'>): Promise<void> {
+    await UserStreamApplication.fetchMissingUsersFromNexus({
+      cacheMissUserIds: userIds,
+      viewerId: useAuthStore.getState().currentUserPubky ?? undefined,
+      isCurrent: captureViewerSession(),
+    });
+  }
+
   /**
    * Read the cached user IDs of a stream (local only, never hits the network).
    * Suited to `useLiveQuery` so consumers react to local follow/unfollow writes.

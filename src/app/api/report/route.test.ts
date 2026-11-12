@@ -8,6 +8,8 @@ import type { Pubky } from '@/models/models.types';
 import { REPORT_REASON_MAX_LENGTH } from '@/pipes/report/report.constants';
 import { GET, OPTIONS, POST } from './route';
 
+vi.mock('@/server/support/rate-limit', () => ({ allowSupportRequest: vi.fn(async () => true) }));
+
 const testData = {
   userPubky: 'o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo' as Pubky,
   userName: 'Test User',
@@ -132,8 +134,8 @@ describe('API Route: /api/report', () => {
       try {
         const response = await POST(request);
         const data = await response.json();
-        expect(response.status).toBe(500);
-        expect(data.error).toBe('Internal Server Error');
+        expect(response.status).toBe(400);
+        expect(data.error).toBe('Invalid JSON.');
       } catch (error) {
         expect(error).toBeInstanceOf(Error);
       }
@@ -312,7 +314,7 @@ describe('API Route: /api/report', () => {
       const response = await OPTIONS();
 
       expect(response.status).toBe(200);
-      expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+      expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
       expect(response.headers.get('Access-Control-Allow-Methods')).toBe('POST, OPTIONS');
       expect(response.headers.get('Access-Control-Allow-Headers')).toBe('Content-Type');
     });

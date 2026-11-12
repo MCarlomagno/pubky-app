@@ -2,16 +2,46 @@ import React, { createRef } from 'react';
 import { imagePlugin, type MDXEditorMethods } from '@mdxeditor/editor';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { pubkyUriToCdnUrl } from '@/libs/file/pubkyFileCdnUrl';
 import { asOpaque } from '@/test-utils/type-assertions';
 import InitializedMDXEditor from './InitializedMDXEditor';
-import { MarkdownEditorImageDialog } from './MarkdownEditorImageDialog';
+import { inlineMediaPlugin } from './inlineMediaPlugin';
+import { MarkdownEditorMediaDialog } from './MarkdownEditorMediaDialog';
 
 // Mock config - use a smaller value for easier testing
 const MOCK_MAX_LENGTH = 1000;
-vi.mock('@/config/posts', () => ({
-  ARTICLE_MAX_CHARACTER_LENGTH: 1000,
-  ARTICLE_ATTACHMENT_ACCEPT_STRING: 'image/gif,image/jpeg,image/png,image/svg+xml,image/webp',
-  ARTICLE_SUPPORTED_ATTACHMENT_MIME_TYPES: ['image/gif', 'image/jpeg', 'image/png', 'image/svg+xml', 'image/webp'],
+vi.mock('@/config/posts', () => {
+  const images = ['image/gif', 'image/jpeg', 'image/png', 'image/svg+xml', 'image/webp'];
+  const nonImages = ['video/mp4', 'video/mpeg', 'audio/mpeg', 'audio/wav', 'application/pdf'];
+  return {
+    ARTICLE_MAX_CHARACTER_LENGTH: 1000,
+    ARTICLE_ATTACHMENT_ACCEPT_STRING: images.join(','),
+    ARTICLE_SUPPORTED_ATTACHMENT_MIME_TYPES: images,
+    ARTICLE_INLINE_SUPPORTED_MIME_TYPES: [...images, ...nonImages],
+    ARTICLE_INLINE_ACCEPT_STRING_BY_KIND: {
+      image: images.join(','),
+      video: 'video/mp4,video/mpeg',
+      audio: 'audio/mpeg,audio/wav',
+      pdf: 'application/pdf',
+    },
+  };
+});
+
+// The inline media plugin builds gurx cells at module scope; the host test only needs its surface
+vi.mock('./inlineMediaPlugin', () => ({
+  inlineMediaPlugin: vi.fn(() => ({ type: 'inline-media' })),
+  inlineMediaDialogState$: 'inlineMediaDialogState$',
+  inlineMediaPreviewResolver$: 'inlineMediaPreviewResolver$',
+  inlineMediaTypeResolver$: 'inlineMediaTypeResolver$',
+  openNewInlineMediaDialog$: 'openNewInlineMediaDialog$',
+  openEditInlineMediaDialog$: 'openEditInlineMediaDialog$',
+  closeInlineMediaDialog$: 'closeInlineMediaDialog$',
+  saveInlineMedia$: 'saveInlineMedia$',
+}));
+vi.mock('./InsertInlineMediaButton', () => ({
+  InsertInlineMediaButton: ({ mediaKind }: { mediaKind: string }) => (
+    <button data-testid={`insert-inline-${mediaKind}`}>{mediaKind}</button>
+  ),
 }));
 
 // Mock the CDN resolver used by the image preview handler (avoids the controller chain)
@@ -22,8 +52,13 @@ vi.mock('@/libs/file/pubkyFileCdnUrl', () => ({
 // Mock the realm hooks (the ImageDialogOpenReporter renders inside the mocked
 // toolbar, outside any real MDXEditor realm)
 const mockImageDialogState = { current: { type: 'inactive' } as { type: string } };
+const mockMediaDialogState = { current: { type: 'inactive' } as { type: string } };
 vi.mock('@mdxeditor/gurx', () => ({
-  useCellValues: vi.fn(() => [mockImageDialogState.current]),
+  useCellValues: vi.fn((...cells: string[]) =>
+    cells.map((cell) =>
+      cell === 'inlineMediaDialogState$' ? mockMediaDialogState.current : mockImageDialogState.current,
+    ),
+  ),
   usePublisher: vi.fn(() => vi.fn()),
 }));
 
@@ -302,7 +337,7 @@ describe('InitializedMDXEditor', () => {
       render(<InitializedMDXEditor editorRef={null} markdown="" />);
 
       const editor = screen.getByTestId('mdx-editor');
-      expect(editor.className).not.toContain('hidden');
+      expect(editor.parentElement).not.toHaveClass('hidden');
     });
 
     it('applies contentEditableClassName with prose styles', () => {
@@ -524,9 +559,9 @@ describe('InitializedMDXEditor', () => {
       const markdownButton = screen.getByTestId('button-with-tooltip-markdown');
       fireEvent.click(markdownButton);
 
-      // MDXEditor should now have hidden class
+      // MDXEditor's wrapper should now carry the hidden class
       const mdxEditor = screen.getByTestId('mdx-editor');
-      expect(mdxEditor.className).toContain('hidden');
+      expect(mdxEditor.parentElement).toHaveClass('hidden');
 
       // Markdown toolbar should be visible (parent wrapper should not have hidden)
       const markdownToolbar = screen.getByTestId('markdown-toolbar');
@@ -546,9 +581,9 @@ describe('InitializedMDXEditor', () => {
       expect(markdownButton).not.toBeDisabled();
       fireEvent.click(markdownButton);
 
-      // MDXEditor should have hidden class (switched to markdown mode)
+      // MDXEditor's wrapper should carry the hidden class (switched to markdown mode)
       const mdxEditor = screen.getByTestId('mdx-editor');
-      expect(mdxEditor.className).toContain('hidden');
+      expect(mdxEditor.parentElement).toHaveClass('hidden');
 
       // Markdown textarea should have the content from editor ref's getMarkdown()
       const textarea = screen.getByTestId('markdown-textarea');
@@ -955,86 +990,18 @@ describe('InitializedMDXEditor', () => {
     });
   });
 });
-
-describe('InitializedMDXEditor - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    toolbarContentsRenderer = null;
-    capturedOnEmojiSelect = null;
-    capturedOnChange = null;
-    capturedOverlayContainer = undefined;
-    mockHandleMarkdownEmojiSelect.mockClear();
-  });
-
-  it('matches snapshot with default props', () => {
-    const { container } = render(<InitializedMDXEditor editorRef={null} markdown="" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with markdown content', () => {
-    const { container } = render(<InitializedMDXEditor editorRef={null} markdown="# Test Content" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with emoji picker open', () => {
-    const { container } = render(<InitializedMDXEditor editorRef={null} markdown="" />);
-
-    const emojiButton = screen.getByTestId('button-with-tooltip-emoji');
-    fireEvent.click(emojiButton);
-
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with custom className', () => {
-    const { container } = render(<InitializedMDXEditor editorRef={null} markdown="" className="custom-editor-class" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with approaching max length warning', () => {
-    const { container } = render(<InitializedMDXEditor editorRef={null} markdown="" />);
-
-    // Trigger approaching warning
-    act(() => {
-      capturedOnChange?.('a'.repeat(MOCK_MAX_LENGTH - 50));
-    });
-
-    expect(container).toMatchSnapshot();
-  });
-
-  it('matches snapshot with reached max length warning', () => {
-    const { container } = render(<InitializedMDXEditor editorRef={null} markdown="" />);
-
-    // Trigger reached warning
-    act(() => {
-      capturedOnChange?.('a'.repeat(MOCK_MAX_LENGTH));
-    });
-
-    expect(container).toMatchSnapshot();
-  });
-
-  it('matches snapshot in markdown mode', () => {
-    const mockRef = createMockEditorRef();
-    const { container } = render(<InitializedMDXEditor editorRef={mockRef} markdown="" />);
-
-    // Switch to markdown mode
-    fireEvent.click(screen.getByTestId('button-with-tooltip-markdown'));
-
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with readOnly prop', () => {
-    const { container } = render(<InitializedMDXEditor editorRef={null} markdown="" readOnly />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-});
-
 describe('Inline images', () => {
   const FILE_URI = 'pubky://o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo/pub/pubky.app/files/img1';
   const imageFile = (name = 'pic.png') => new File(['x'], name, { type: 'image/png' });
 
   const setupInlineImages = (upload = vi.fn().mockResolvedValue(FILE_URI)) => {
-    const inlineImages = { upload, getPreviewUrl: vi.fn(() => null) };
-    const utils = render(<InitializedMDXEditor editorRef={null} markdown="" inlineImages={inlineImages} />);
+    const inlineMedia = {
+      upload,
+      getPreviewUrl: vi.fn(() => null),
+      getMediaType: vi.fn(() => null),
+      getMediaName: vi.fn(() => null),
+    };
+    const utils = render(<InitializedMDXEditor editorRef={null} markdown="" inlineMedia={inlineMedia} />);
     return { ...utils, upload };
   };
 
@@ -1042,12 +1009,67 @@ describe('Inline images', () => {
     vi.mocked(imagePlugin).mockClear();
   });
 
-  it('does not register the image plugin or buttons without the inlineImages prop', () => {
+  it('does not register the image plugin or buttons without the inlineMedia prop', () => {
     render(<InitializedMDXEditor editorRef={null} markdown="" />);
 
     expect(imagePlugin).not.toHaveBeenCalled();
+    expect(inlineMediaPlugin).not.toHaveBeenCalled();
     expect(screen.queryByTestId('insert-image')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('insert-inline-video')).not.toBeInTheDocument();
     expect(screen.queryByTestId('markdown-image-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('markdown-video-button')).not.toBeInTheDocument();
+  });
+
+  it('registers the inline media plugin with the type resolver and the shared preview chain', () => {
+    const upload = vi.fn().mockResolvedValue(FILE_URI);
+    const getMediaType = vi.fn(() => 'video/mp4');
+    const getMediaName = vi.fn(() => 'clip.mp4');
+    const getPreviewUrl = vi.fn((uri: string) => (uri === FILE_URI ? 'blob:session' : null));
+    render(
+      <InitializedMDXEditor
+        editorRef={null}
+        markdown=""
+        inlineMedia={{ upload, getPreviewUrl, getMediaType, getMediaName }}
+      />,
+    );
+
+    expect(inlineMediaPlugin).toHaveBeenCalledWith({ getMediaType, getMediaName, getPreviewUrl: expect.any(Function) });
+    const { getPreviewUrl: resolvePreview } = vi.mocked(inlineMediaPlugin).mock.calls[0][0]!;
+    // Session object URL first, then the CDN for any other file URI, then an external URL as is
+    expect(resolvePreview(FILE_URI)).toBe('blob:session');
+    vi.mocked(pubkyUriToCdnUrl).mockReturnValueOnce('cdn://other-file');
+    expect(resolvePreview('pubky://other/pub/pubky.app/files/x')).toBe('cdn://other-file');
+    expect(resolvePreview('https://example.com/clip.mp4')).toBe('https://example.com/clip.mp4');
+  });
+
+  it('adds a video, audio and PDF button next to the image button in both toolbars', () => {
+    setupInlineImages();
+
+    for (const kind of ['video', 'audio', 'pdf']) {
+      expect(screen.getByTestId(`insert-inline-${kind}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`markdown-${kind}-button`)).toBeInTheDocument();
+    }
+    expect(screen.getByTestId('markdown-video-input')).toHaveAttribute('accept', 'video/mp4,video/mpeg');
+    expect(screen.getByTestId('markdown-audio-input')).toHaveAttribute('accept', 'audio/mpeg,audio/wav');
+    expect(screen.getByTestId('markdown-pdf-input')).toHaveAttribute('accept', 'application/pdf');
+    expect(screen.getByTestId('markdown-image-input')).toHaveAttribute(
+      'accept',
+      'image/gif,image/jpeg,image/png,image/svg+xml,image/webp',
+    );
+  });
+
+  it('inserts a dropped video through the markdown insert flow, like an image', async () => {
+    const VIDEO_URI = 'pubky://o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo/pub/pubky.app/files/clip1';
+    const { upload } = setupInlineImages(vi.fn().mockResolvedValue(VIDEO_URI));
+    fireEvent.click(screen.getByTestId('button-with-tooltip-markdown'));
+
+    const clip = new File(['x'], 'clip.mp4', { type: 'video/mp4' });
+    fireEvent.drop(screen.getByTestId('markdown-textarea'), { dataTransfer: { files: [clip] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('markdown-textarea')).toHaveValue(`![](${VIDEO_URI})`);
+    });
+    expect(upload).toHaveBeenCalledWith(clip);
   });
 
   it('registers the image plugin with resize disabled and the upload handler', () => {
@@ -1058,15 +1080,20 @@ describe('Inline images', () => {
         imageUploadHandler: upload,
         disableImageResize: true,
         imagePreviewHandler: expect.any(Function),
-        ImageDialog: MarkdownEditorImageDialog,
+        ImageDialog: MarkdownEditorMediaDialog,
       }),
     );
     expect(screen.getByTestId('insert-image')).toBeInTheDocument();
   });
 
   it('prefers the session preview URL in the image preview handler', async () => {
-    const inlineImages = { upload: vi.fn(), getPreviewUrl: vi.fn((): string | null => 'blob:session-preview') };
-    render(<InitializedMDXEditor editorRef={null} markdown="" inlineImages={inlineImages} />);
+    const inlineMedia = {
+      upload: vi.fn(),
+      getPreviewUrl: vi.fn((): string | null => 'blob:session-preview'),
+      getMediaType: vi.fn(() => null),
+      getMediaName: vi.fn(() => null),
+    };
+    render(<InitializedMDXEditor editorRef={null} markdown="" inlineMedia={inlineMedia} />);
 
     const { imagePreviewHandler } = vi.mocked(imagePlugin).mock.calls[0][0] as {
       imagePreviewHandler: (src: string) => Promise<string>;
@@ -1074,7 +1101,7 @@ describe('Inline images', () => {
 
     await expect(imagePreviewHandler(FILE_URI)).resolves.toBe('blob:session-preview');
 
-    inlineImages.getPreviewUrl.mockReturnValue(null);
+    inlineMedia.getPreviewUrl.mockReturnValue(null);
     await expect(imagePreviewHandler('https://example.com/a.png')).resolves.toBe('https://example.com/a.png');
   });
 
@@ -1133,42 +1160,6 @@ describe('Inline images', () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
-  it('shows an uploading placeholder until the upload resolves', async () => {
-    let resolveUpload!: (uri: string) => void;
-    const upload = vi.fn(() => new Promise<string>((resolve) => (resolveUpload = resolve)));
-    setupInlineImages(upload);
-
-    fireEvent.change(screen.getByTestId('markdown-image-input'), { target: { files: [imageFile()] } });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('markdown-textarea')).toHaveValue('![Uploading pic.png…]()');
-    });
-
-    resolveUpload(FILE_URI);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('markdown-textarea')).toHaveValue(`![](${FILE_URI})`);
-    });
-  });
-
-  it('cancels the insertion when the user deletes the placeholder mid-upload', async () => {
-    let resolveUpload!: (uri: string) => void;
-    const upload = vi.fn(() => new Promise<string>((resolve) => (resolveUpload = resolve)));
-    setupInlineImages(upload);
-
-    fireEvent.change(screen.getByTestId('markdown-image-input'), { target: { files: [imageFile()] } });
-    await waitFor(() => {
-      expect(screen.getByTestId('markdown-textarea')).toHaveValue('![Uploading pic.png…]()');
-    });
-
-    fireEvent.change(screen.getByTestId('markdown-textarea'), { target: { value: 'kept text' } });
-    resolveUpload(FILE_URI);
-
-    // The finished upload must not resurface anywhere in the body
-    await waitFor(() => expect(upload).toHaveBeenCalled());
-    expect(screen.getByTestId('markdown-textarea')).toHaveValue('kept text');
-  });
-
   it('uploads and inserts markdown on a file drop into the textarea', async () => {
     const { upload } = setupInlineImages();
 
@@ -1182,7 +1173,7 @@ describe('Inline images', () => {
     expect(upload).toHaveBeenCalledTimes(1);
   });
 
-  it('removes the placeholder and inserts nothing when the upload fails', async () => {
+  it('inserts nothing when the handler refuses the file', async () => {
     const upload = vi.fn().mockRejectedValue(new Error('rejected'));
     setupInlineImages(upload);
 
@@ -1194,8 +1185,28 @@ describe('Inline images', () => {
     });
   });
 
-  it('inserts one image markdown per uploaded file', async () => {
-    const upload = vi.fn().mockResolvedValueOnce(`${FILE_URI}a`).mockResolvedValueOnce(`${FILE_URI}b`);
+  it('stages every picked file in one tick, so the session sees one batch, then inserts them in order', async () => {
+    const resolvers: ((uri: string) => void)[] = [];
+    const upload = vi.fn(() => new Promise<string>((resolve) => resolvers.push(resolve)));
+    setupInlineImages(upload);
+
+    fireEvent.change(screen.getByTestId('markdown-image-input'), {
+      target: { files: [imageFile('a.png'), imageFile('b.png')] },
+    });
+
+    // Both files reach the session in the same tick, before either resolved; nothing is inserted yet
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('markdown-textarea')).toHaveValue('');
+
+    resolvers[0](`${FILE_URI}a`);
+    resolvers[1](`${FILE_URI}b`);
+    await waitFor(() => {
+      expect(screen.getByTestId('markdown-textarea')).toHaveValue(`![](${FILE_URI}a)\n![](${FILE_URI}b)`);
+    });
+  });
+
+  it('inserts the files the handler accepted when it refuses one of a batch', async () => {
+    const upload = vi.fn().mockRejectedValueOnce(new Error('rejected')).mockResolvedValueOnce(`${FILE_URI}b`);
     setupInlineImages(upload);
 
     fireEvent.change(screen.getByTestId('markdown-image-input'), {
@@ -1203,104 +1214,47 @@ describe('Inline images', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId('markdown-textarea')).toHaveValue(`![](${FILE_URI}a)\n![](${FILE_URI}b)`);
+      expect(screen.getByTestId('markdown-textarea')).toHaveValue(`![](${FILE_URI}b)`);
     });
+  });
+
+  it('inserts at the caret and leaves it after the whole inserted block', async () => {
+    const upload = vi.fn().mockResolvedValueOnce(`${FILE_URI}a`).mockResolvedValueOnce(`${FILE_URI}b`);
+    setupInlineImages(upload);
+    const textarea = screen.getByTestId('markdown-textarea') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'Body\n\nTail' } });
+    textarea.setSelectionRange(6, 6);
+
+    fireEvent.change(screen.getByTestId('markdown-image-input'), {
+      target: { files: [imageFile('a.png'), imageFile('b.png')] },
+    });
+
+    const snippet = `![](${FILE_URI}a)\n![](${FILE_URI}b)`;
+    await waitFor(() => expect(textarea).toHaveValue(`Body\n\n${snippet}Tail`));
+    // The controlled update parks the caret at the end; the insert puts it back after the block
+    await waitFor(() => expect(textarea.selectionStart).toBe(6 + snippet.length));
+    expect(textarea.selectionEnd).toBe(6 + snippet.length);
   });
 });
 
-describe('Rich-text uploading indicator', () => {
-  const withUploads = (uploadingCount: number) => ({
-    upload: vi.fn(),
-    getPreviewUrl: vi.fn(() => null),
-    uploadingCount,
-  });
-
-  it('shows the pill while uploads are in flight in rich-text mode', () => {
-    render(<InitializedMDXEditor editorRef={null} markdown="" inlineImages={withUploads(1)} />);
-
-    expect(screen.getByTestId('richtext-uploading-indicator')).toHaveTextContent('Uploading image…');
-    expect(screen.getByTestId('spinner')).toBeInTheDocument();
-  });
-
-  it('pluralizes for multiple in-flight uploads', () => {
-    render(<InitializedMDXEditor editorRef={null} markdown="" inlineImages={withUploads(3)} />);
-
-    expect(screen.getByTestId('richtext-uploading-indicator')).toHaveTextContent('Uploading 3 images…');
-  });
-
-  it('hides the pill when nothing is uploading or the count is absent', () => {
-    const { rerender } = render(<InitializedMDXEditor editorRef={null} markdown="" inlineImages={withUploads(0)} />);
-    expect(screen.queryByTestId('richtext-uploading-indicator')).not.toBeInTheDocument();
-
-    rerender(
+describe('Markdown textarea drop guards', () => {
+  it('ignores unsupported files dropped on the markdown textarea (no insert, no staging)', () => {
+    const upload = vi.fn();
+    render(
       <InitializedMDXEditor
         editorRef={null}
         markdown=""
-        inlineImages={{ upload: vi.fn(), getPreviewUrl: () => null }}
+        inlineMedia={{
+          upload,
+          getPreviewUrl: vi.fn(() => null),
+          getMediaType: vi.fn(() => null),
+          getMediaName: vi.fn(() => null),
+        }}
       />,
-    );
-    expect(screen.queryByTestId('richtext-uploading-indicator')).not.toBeInTheDocument();
-  });
-
-  it('hides the pill while the image dialog is open (the dialog shows its own spinner)', () => {
-    mockImageDialogState.current = { type: 'new' };
-    try {
-      render(<InitializedMDXEditor editorRef={null} markdown="" inlineImages={withUploads(1)} />);
-
-      expect(screen.queryByTestId('richtext-uploading-indicator')).not.toBeInTheDocument();
-    } finally {
-      mockImageDialogState.current = { type: 'inactive' };
-    }
-  });
-
-  it('does not show the pill in markdown mode (placeholders cover it there)', () => {
-    const editorRef = createRef<MDXEditorMethods>();
-    Object.defineProperty(editorRef, 'current', {
-      value: { getMarkdown: vi.fn(() => ''), setMarkdown: vi.fn(), focus: vi.fn(), insertMarkdown: vi.fn() },
-      writable: true,
-    });
-    // Switch modes while idle (the toggle is disabled during uploads), then
-    // start an upload in markdown mode
-    const { rerender } = render(
-      <InitializedMDXEditor editorRef={editorRef} markdown="" inlineImages={withUploads(0)} />,
-    );
-
-    fireEvent.click(screen.getByTestId('button-with-tooltip-markdown'));
-    rerender(<InitializedMDXEditor editorRef={editorRef} markdown="" inlineImages={withUploads(1)} />);
-
-    expect(screen.queryByTestId('richtext-uploading-indicator')).not.toBeInTheDocument();
-  });
-});
-
-describe('Upload-in-flight guards', () => {
-  const withUploads = (uploadingCount: number) => ({
-    upload: vi.fn(),
-    getPreviewUrl: vi.fn(() => null),
-    uploadingCount,
-  });
-
-  it('disables both mode-toggle buttons while uploads are in flight', () => {
-    render(<InitializedMDXEditor editorRef={null} markdown="" inlineImages={withUploads(1)} />);
-
-    expect(screen.getByTestId('button-with-tooltip-markdown')).toBeDisabled();
-    expect(screen.getByTestId('markdown-richtext-button')).toBeDisabled();
-  });
-
-  it('keeps the mode-toggle buttons enabled when nothing is uploading', () => {
-    render(<InitializedMDXEditor editorRef={null} markdown="" inlineImages={withUploads(0)} />);
-
-    expect(screen.getByTestId('button-with-tooltip-markdown')).toBeEnabled();
-    expect(screen.getByTestId('markdown-richtext-button')).toBeEnabled();
-  });
-
-  it('ignores non-image files dropped on the markdown textarea (no placeholder, no upload)', () => {
-    const upload = vi.fn();
-    render(
-      <InitializedMDXEditor editorRef={null} markdown="" inlineImages={{ upload, getPreviewUrl: vi.fn(() => null) }} />,
     );
 
     fireEvent.drop(screen.getByTestId('markdown-textarea'), {
-      dataTransfer: { files: [new File(['x'], 'doc.pdf', { type: 'application/pdf' })] },
+      dataTransfer: { files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] },
     });
 
     expect(upload).not.toHaveBeenCalled();
@@ -1344,10 +1298,19 @@ describe('Over-cap recovery in markdown mode', () => {
 });
 
 describe('Unsupported image types in markdown mode', () => {
-  it('ignores image types outside the supported whitelist (no placeholder, no upload)', () => {
+  it('ignores image types outside the supported whitelist (no insert, no staging)', () => {
     const upload = vi.fn();
     render(
-      <InitializedMDXEditor editorRef={null} markdown="" inlineImages={{ upload, getPreviewUrl: vi.fn(() => null) }} />,
+      <InitializedMDXEditor
+        editorRef={null}
+        markdown=""
+        inlineMedia={{
+          upload,
+          getPreviewUrl: vi.fn(() => null),
+          getMediaType: vi.fn(() => null),
+          getMediaName: vi.fn(() => null),
+        }}
+      />,
     );
 
     // HEIC matches image/* but not the supported set

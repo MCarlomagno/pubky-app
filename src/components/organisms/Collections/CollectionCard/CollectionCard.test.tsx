@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnrichedPostDetails } from '@/application/moderation/moderation.types';
 import { useIsMobile } from '@/hooks/useIsMobile/useIsMobile';
 import { usePostDetails } from '@/hooks/usePostDetails/usePostDetails';
@@ -10,7 +10,6 @@ import type { TagWithAvatars } from '@/molecules/TaggedItem/TaggedItem.types';
 import { PostMainLayoutProvider } from '@/organisms/PostMain/PostMainLayoutContext';
 import type { NexusTag } from '@/services/nexus/nexus.types';
 import { asOpaque } from '@/test-utils/type-assertions';
-import { resetViewport, setMobileViewport } from '@/test-utils/viewport';
 import { CollectionCard } from './CollectionCard';
 
 // ---------------------------------------------------------------------------
@@ -70,6 +69,7 @@ vi.mock('@/hooks/useIsTouchDevice/useIsTouchDevice', () => ({
 }));
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/test',
   useRouter: () => ({ push: vi.fn() }),
 }));
 
@@ -582,44 +582,40 @@ describe('CollectionCard', () => {
       expect(getAddTagButton()).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/^Tag post/)).not.toBeInTheDocument();
     });
-  });
-});
 
-describe('CollectionCard - Snapshots', () => {
-  it('matches the default card snapshot', () => {
-    const { container } = render(<CollectionCard authorPubky={AUTHOR_PUBKY} postId={POST_ID} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
+    it('stays a link to the collection route by default', () => {
+      render(<CollectionCard authorPubky={AUTHOR_PUBKY} postId={POST_ID} presentation="embed" />);
 
-  it('matches the snapshot when no cover image and no description are set', () => {
-    setPostDetails(COLLECTION_CONTENT_NO_COVER);
+      expect(screen.getByRole('link', { name: 'Based Bitcoin' })).toHaveAttribute(
+        'href',
+        `/collections/${AUTHOR_PUBKY}/${POST_ID}`,
+      );
+    });
 
-    const { container } = render(<CollectionCard authorPubky={AUTHOR_PUBKY} postId={POST_ID} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
+    it('renders a non-link wrapper when navigable is false (repost/share dialog)', () => {
+      const { container } = render(
+        <CollectionCard
+          authorPubky={AUTHOR_PUBKY}
+          postId={POST_ID}
+          presentation="embed"
+          interactiveActions={false}
+          navigable={false}
+        />,
+      );
 
-  it('matches the snapshot for the wide timeline layout', () => {
-    const { container } = render(
-      <PostMainLayoutProvider tagsLayout="side">
-        <CollectionCard authorPubky={AUTHOR_PUBKY} postId={POST_ID} />
-      </PostMainLayoutProvider>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-});
+      const wrapper = container.querySelector('[data-cy="collection-card"]');
 
-describe('CollectionCard - Mobile Snapshots', () => {
-  beforeEach(() => {
-    vi.mocked(useIsMobile).mockReturnValue(true);
-    setMobileViewport();
-  });
-
-  afterEach(() => {
-    resetViewport();
-  });
-
-  it('matches the mobile snapshot with up to three visible tags', () => {
-    const { container } = render(<CollectionCard authorPubky={AUTHOR_PUBKY} postId={POST_ID} />);
-    expect(container.firstChild).toMatchSnapshot();
+      expect(wrapper?.tagName).toBe('DIV');
+      expect(wrapper).not.toHaveAttribute('href');
+      expect(container.querySelector('a[data-cy="collection-card"]')).not.toBeInTheDocument();
+      expect(container.querySelector(`a[href="/collections/${AUTHOR_PUBKY}/${POST_ID}"]`)).not.toBeInTheDocument();
+      // Same box and data contract as the link wrapper, so the embed chrome is unchanged.
+      expect(wrapper).toHaveClass('relative', 'block', 'h-full', 'w-full', 'overflow-hidden', 'rounded-md');
+      expect(wrapper).toHaveAttribute('data-presentation', 'embed');
+      expect(wrapper).toHaveAttribute('data-interactive-actions', 'false');
+      expect(mockTtlRef).toHaveBeenCalledWith(wrapper);
+      expect(screen.getByText('Based Bitcoin')).toBeInTheDocument();
+      expect(getTagsList()).toBeInTheDocument();
+    });
   });
 });

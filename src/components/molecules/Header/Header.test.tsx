@@ -1,7 +1,14 @@
 import { usePathname, useRouter } from 'next/navigation';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { describe, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/atoms/Tooltip/Tooltip';
+import {
+  readServerConfig,
+  resetRuntimeConfigForTests,
+  RUNTIME_CONFIG_WINDOW_KEY,
+} from '@/libs/runtime-config/runtime-config';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { useNotificationStore } from '@/stores/notification/notification.store';
 import { HeaderButtonSignIn } from '../HeaderButtonSignIn/HeaderButtonSignIn';
@@ -149,6 +156,7 @@ vi.mock('@/app/routes', async (importOriginal) => {
 });
 
 describe('Header Components', () => {
+  let mockCurrentUserPubky: string | null = 'test-pubky';
   const mockPush = vi.fn();
   const mockSetShowSignInDialog = vi.fn();
   const mockRouter = {
@@ -162,11 +170,14 @@ describe('Header Components', () => {
   };
 
   beforeEach(() => {
+    mockCurrentUserPubky = 'test-pubky';
+    resetRuntimeConfigForTests();
+    delete window[RUNTIME_CONFIG_WINDOW_KEY];
     vi.mocked(useRouter).mockReturnValue(mockRouter as ReturnType<typeof useRouter>);
     vi.mocked(usePathname).mockReturnValue('/home');
     vi.mocked(useAuthStore).mockImplementation((selector) => {
       const state = {
-        currentUserPubky: 'test-pubky',
+        currentUserPubky: mockCurrentUserPubky,
         setShowSignInDialog: mockSetShowSignInDialog,
       };
       return selector(state as never);
@@ -180,6 +191,29 @@ describe('Header Components', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    delete window[RUNTIME_CONFIG_WINDOW_KEY];
+    resetRuntimeConfigForTests();
+  });
+
+  describe('default embedded Shop navigation', () => {
+    it.each([
+      { name: 'signed-in', Component: HeaderNavigationButtons },
+      { name: 'guest', Component: HeaderExploreNavigationButtons },
+    ])('keeps $name Shop navigation inside the App', ({ name, Component }) => {
+      mockCurrentUserPubky = name === 'guest' ? null : 'test-pubky';
+      window[RUNTIME_CONFIG_WINDOW_KEY] = readServerConfig();
+      render(
+        <TooltipProvider delayDuration={0}>
+          <Component />
+        </TooltipProvider>,
+      );
+      const link = screen.getByRole('button', { name: 'Shop' }).closest('a');
+      expect(link).toHaveAttribute('href', '/shop');
+      expect(link).not.toHaveAttribute('target');
+      expect(link).not.toHaveAttribute('rel');
+      fireEvent.click(link!);
+      expect(mockSetShowSignInDialog).not.toHaveBeenCalled();
+    });
   });
 
   describe('HeaderContainer', () => {
@@ -234,6 +268,7 @@ describe('Header Components', () => {
         'py-6',
         'px-4',
         'lg:px-6',
+        'xl:px-0',
       );
       expect(inner).not.toHaveClass('p-6', 'px-6');
     });
@@ -297,6 +332,22 @@ describe('Header Components', () => {
 
       const githubLink = document.querySelector('a[href="https://github.com"]');
       expect(githubLink?.querySelector('svg')).toBeInTheDocument();
+    });
+
+    it('gives each icon link an accessible name', () => {
+      render(<HeaderSocialLinks />);
+
+      expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com');
+      expect(screen.getByRole('link', { name: 'X' })).toHaveAttribute('href', 'https://twitter.com/getpubky');
+      expect(screen.getByRole('link', { name: 'Telegram' })).toHaveAttribute('href', 'https://t.me/getpubky');
+    });
+
+    it('hides the decorative icons from assistive technology', () => {
+      render(<HeaderSocialLinks />);
+
+      screen.getAllByRole('link').forEach((link) => {
+        expect(link.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+      });
     });
 
     it('renders links with correct hrefs', () => {
@@ -403,6 +454,7 @@ describe('Header Components', () => {
       // lucide uses 'house' for the home icon
       expect(document.querySelector('.lucide-house')).toBeInTheDocument();
       expect(document.querySelector('.lucide-orbit')).toBeInTheDocument();
+      expect(document.querySelector('.lucide-store')).toBeInTheDocument();
       expect(document.querySelector('.lucide-library')).toBeInTheDocument();
       expect(document.querySelector('.lucide-settings')).toBeInTheDocument();
     });
@@ -476,7 +528,7 @@ describe('Header Components', () => {
 
       const collectionsButton = document.querySelector('.lucide-library')?.closest('button');
       expect(collectionsButton).toHaveClass('bg-secondary');
-      expect(collectionsButton).not.toHaveClass('bg-white/5');
+      expect(collectionsButton).not.toHaveClass('bg-glass');
     });
 
     it('renders the Collections nav item without a NEW treatment', () => {
@@ -484,7 +536,7 @@ describe('Header Components', () => {
 
       const collectionsButton = document.querySelector('.lucide-library')?.closest('button');
       expect(collectionsButton).toBeTruthy();
-      expect(collectionsButton).toHaveClass('bg-white/5');
+      expect(collectionsButton).toHaveClass('bg-glass');
       expect(collectionsButton).not.toHaveClass('border-brand');
       expect(screen.getByRole('button', { name: 'Collections' })).toBeInTheDocument();
       expect(screen.queryByText('New')).not.toBeInTheDocument();
@@ -501,17 +553,26 @@ describe('Header Components', () => {
   });
 
   describe('HeaderExploreNavigationButtons', () => {
+    const renderExploreButtons = () =>
+      render(
+        <TooltipProvider delayDuration={0}>
+          <HeaderExploreNavigationButtons />
+        </TooltipProvider>,
+      );
+
     it('renders full navigation with account routes gated behind the Join dialog', () => {
-      render(<HeaderExploreNavigationButtons />);
+      renderExploreButtons();
 
       // Home, Arena, and Collections are public explore routes → real navigation links.
       const links = screen.getAllByRole('link');
-      expect(links.map((link) => link.getAttribute('href'))).toEqual(['/home', '/arena', '/collections']);
+      expect(links.map((link) => link.getAttribute('href'))).toEqual(['/home', '/arena', '/shop', '/collections']);
       expect(screen.getByTestId('search-input')).toBeInTheDocument();
 
-      // All four nav icons are shown.
+      expect(screen.getByRole('button', { name: 'Shop' }).closest('a')).not.toHaveAttribute('target');
+      // All five nav icons are shown.
       expect(document.querySelector('.lucide-house')).toBeInTheDocument();
       expect(document.querySelector('.lucide-orbit')).toBeInTheDocument();
+      expect(document.querySelector('.lucide-store')).toBeInTheDocument();
       expect(document.querySelector('.lucide-library')).toBeInTheDocument();
       expect(document.querySelector('.lucide-settings')).toBeInTheDocument();
 
@@ -522,22 +583,88 @@ describe('Header Components', () => {
     });
 
     it('opens sign-in dialog from the Join button', () => {
-      render(<HeaderExploreNavigationButtons />);
+      renderExploreButtons();
 
-      fireEvent.click(screen.getByTestId('header-explore-join-button'));
+      const joinButton = screen.getByTestId('header-explore-join-button');
+      expect(joinButton).toHaveAttribute('aria-label', 'Join Pubky');
+
+      fireEvent.click(joinButton);
 
       expect(mockSetShowSignInDialog).toHaveBeenCalledWith(true);
+    });
+
+    it('shows a "Sign in" tooltip while the Join button is hovered', async () => {
+      const user = userEvent.setup();
+      renderExploreButtons();
+      const joinButton = screen.getByTestId('header-explore-join-button');
+
+      await user.hover(joinButton);
+
+      await waitFor(() => {
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Sign in');
+      });
+      // Existing accent hint styling, hidden on touch where a tap goes straight to the dialog.
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveClass(
+        'bg-accent',
+        'font-medium',
+        'text-foreground',
+        'pointer-coarse:hidden',
+      );
+
+      await user.unhover(joinButton);
+      fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      });
+    });
+
+    it('shows the tooltip on keyboard focus and dismisses it on Escape', async () => {
+      const user = userEvent.setup();
+      renderExploreButtons();
+      const joinButton = screen.getByTestId('header-explore-join-button');
+
+      act(() => joinButton.focus());
+
+      await waitFor(() => {
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Sign in');
+      });
+      expect(joinButton).toHaveAttribute('aria-label', 'Join Pubky');
+
+      await user.keyboard('{Escape}');
+
+      await waitFor(() => {
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      });
+    });
+
+    it('closes the tooltip when the hovered Join button is clicked to open the dialog', async () => {
+      const user = userEvent.setup();
+      renderExploreButtons();
+      const joinButton = screen.getByTestId('header-explore-join-button');
+
+      await user.hover(joinButton);
+      await waitFor(() => {
+        expect(screen.getByRole('tooltip')).toBeInTheDocument();
+      });
+
+      await user.click(joinButton);
+
+      expect(mockSetShowSignInDialog).toHaveBeenCalledWith(true);
+      await waitFor(() => {
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      });
     });
 
     it('highlights Collections on single collection pages for guests', () => {
       const pubky = 'o1gg96ewuojmopcjbz8895478wdtxtzzber7aezq6ror5a91j7dy';
       vi.mocked(usePathname).mockReturnValue(`/collections/${pubky}/0034BBBDFK83G`);
 
-      render(<HeaderExploreNavigationButtons />);
+      renderExploreButtons();
 
       const collectionsButton = document.querySelector('.lucide-library')?.closest('button');
       expect(collectionsButton).toHaveClass('bg-secondary');
-      expect(collectionsButton).not.toHaveClass('bg-white/5');
+      expect(collectionsButton).not.toHaveClass('bg-glass');
     });
   });
 
@@ -625,78 +752,5 @@ describe('Header Components', () => {
       expect(avatar).toBeInTheDocument();
       expect(avatar).toHaveAttribute('data-name', 'Test User');
     });
-  });
-});
-
-describe('Header Components - Snapshots', () => {
-  const mockPush = vi.fn();
-  const mockRouter = {
-    push: mockPush,
-    back: vi.fn(),
-    forward: vi.fn(),
-    refresh: vi.fn(),
-    replace: vi.fn(),
-    prefetch: vi.fn(),
-    bfcacheId: '',
-  };
-
-  beforeEach(() => {
-    vi.mocked(useRouter).mockReturnValue(mockRouter as ReturnType<typeof useRouter>);
-    vi.mocked(usePathname).mockReturnValue('/home');
-    vi.mocked(useAuthStore).mockReturnValue({ currentUserPubky: 'test-pubky' });
-    vi.mocked(useNotificationStore).mockReturnValue({ selectUnread: () => 0 });
-    vi.mocked(useLiveQuery).mockImplementation((_queryFn, deps) => ({
-      query: deps?.[0],
-      data: { name: 'Test User', image: 'test-image.jpg' },
-    }));
-  });
-
-  it('matches snapshot for HeaderContainer', () => {
-    const { container } = render(
-      <HeaderContainer>
-        <div>Test Content</div>
-      </HeaderContainer>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for HeaderTitle', () => {
-    const { container } = render(<HeaderTitle currentTitle="Test Title" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for HeaderOnboarding', () => {
-    const { container } = render(<HeaderOnboarding currentStep={3} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for HeaderSocialLinks', () => {
-    const { container } = render(<HeaderSocialLinks />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for HeaderButtonSignIn', () => {
-    const { container } = render(<HeaderButtonSignIn />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for HeaderHome', () => {
-    const { container } = render(<HeaderHome />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for HeaderSignIn', () => {
-    const { container } = render(<HeaderSignIn />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for HeaderNavigationButtons', () => {
-    const { container } = render(<HeaderNavigationButtons avatarName="TU" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for HeaderNavigationButtons with counter', () => {
-    const { container } = render(<HeaderNavigationButtons avatarName="TU" counter={5} />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

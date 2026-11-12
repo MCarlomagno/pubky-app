@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Container } from '@/atoms/Container/Container';
 import { TIMELINE_FEED_VARIANT, type TimelineFeedVariant } from '@/config/feed';
 import { TAGGED_AS_FILTER_KEY } from '@/config/feed';
@@ -14,16 +15,18 @@ import { useAuthStore } from '@/stores/auth/auth.store';
 import { useHomeStore } from '@/stores/home/home.store';
 import { type ReachFilterValue } from '@/stores/home/home.types';
 import { type ContentType, REACH, type ReachType, type SortType } from '@/stores/home/home.types';
-import { getHomeStreamIdFromFilters } from '@/stores/home/home.utils';
+import { getHomeStreamIdFromFilters, resolveEnabledContent } from '@/stores/home/home.utils';
 import {
   resolveVisualFeedContent,
   VISUAL_DISABLED_CONTENT,
 } from '../Timeline/Feed/TimelineFeed/TimelineFeedVisual.helpers';
 
 interface HomeFeedSidebarProps {
-  hideReachFilter?: boolean;
+  /** Replaces the Home-store reach filter (e.g. Search's own reach); `null` renders none. */
+  reachFilter?: ReactNode;
   hideSortFilter?: boolean;
   hideLayoutFilter?: boolean;
+  disabledContent?: ContentType[];
   allowVisualLayout?: boolean;
   feedVariant?: TimelineFeedVariant;
   variant?: 'sidebar' | 'drawer';
@@ -39,9 +42,10 @@ interface HomeFeedSidebarProps {
  * Gap between sections: 24px (gap-6)
  */
 function HomeFeedFilters({
-  hideReachFilter = false,
+  reachFilter,
   hideSortFilter = false,
   hideLayoutFilter = false,
+  disabledContent = [],
   allowVisualLayout = false,
   feedVariant = TIMELINE_FEED_VARIANT.HOME,
   variant = 'drawer',
@@ -124,13 +128,15 @@ function HomeFeedFilters({
     isVisualActive,
   });
 
-  const disabledContentTabs = isVisualActive ? VISUAL_DISABLED_CONTENT : [];
+  const disabledContentTabs = isVisualActive ? VISUAL_DISABLED_CONTENT : disabledContent;
+  // Shown only: the store keeps the choice for the surfaces that allow it.
+  const selectedContent = resolveEnabledContent(resolvedContent, disabledContentTabs);
   const showVisualLayout = allowVisualLayout && !isPhoneViewport;
   const showCardsLayout = feedVariant === TIMELINE_FEED_VARIANT.HOME || feedVariant === TIMELINE_FEED_VARIANT.SEARCH;
 
   return (
     <Container overrideDefaults className="flex flex-col gap-6">
-      {!hideReachFilter && (
+      {reachFilter === undefined ? (
         <FilterReach
           selectedTab={selectedReach}
           onTabChange={handleReachChange}
@@ -140,6 +146,8 @@ function HomeFeedFilters({
           onProfileTagRemove={handleProfileTagRemove}
           profileTagsDisabled={!isAuthenticated || !taggedAsActive}
         />
+      ) : (
+        reachFilter
       )}
       {!hideSortFilter && <FilterSort selectedTab={sort} onTabChange={handleSortChange} />}
       {variant === 'sidebar' ? (
@@ -153,7 +161,7 @@ function HomeFeedFilters({
             />
           )}
           <FilterContent
-            selectedTab={resolvedContent}
+            selectedTab={selectedContent}
             onTabChange={handleContentChange}
             disabledTabs={disabledContentTabs}
           />
@@ -169,7 +177,7 @@ function HomeFeedFilters({
             />
           )}
           <FilterContent
-            selectedTab={resolvedContent}
+            selectedTab={selectedContent}
             onTabChange={handleContentChange}
             disabledTabs={disabledContentTabs}
           />
@@ -186,15 +194,17 @@ function HomeFeedFilters({
  * Desktop version with sticky positioning.
  */
 export function HomeFeedSidebar({
-  hideReachFilter = false,
+  reachFilter,
   hideSortFilter = false,
+  disabledContent,
   allowVisualLayout = false,
   feedVariant = TIMELINE_FEED_VARIANT.HOME,
 }: HomeFeedSidebarProps) {
   return (
     <HomeFeedFilters
-      hideReachFilter={hideReachFilter}
+      reachFilter={reachFilter}
       hideSortFilter={hideSortFilter}
+      disabledContent={disabledContent}
       allowVisualLayout={allowVisualLayout}
       feedVariant={feedVariant}
       variant="sidebar"
@@ -208,15 +218,17 @@ export function HomeFeedSidebar({
  * Left drawer for Home feed (tablet) - manages filter state via useHomeStore.
  */
 export function HomeFeedDrawer({
-  hideReachFilter = false,
+  reachFilter,
   hideSortFilter = false,
+  disabledContent,
   allowVisualLayout = false,
   feedVariant = TIMELINE_FEED_VARIANT.HOME,
 }: HomeFeedSidebarProps) {
   return (
     <HomeFeedFilters
-      hideReachFilter={hideReachFilter}
+      reachFilter={reachFilter}
       hideSortFilter={hideSortFilter}
+      disabledContent={disabledContent}
       allowVisualLayout={allowVisualLayout}
       feedVariant={feedVariant}
       variant="drawer"
@@ -231,15 +243,17 @@ export function HomeFeedDrawer({
  * Note: Mobile version doesn't show layout filter.
  */
 export function HomeFeedDrawerMobile({
-  hideReachFilter = false,
+  reachFilter,
   hideSortFilter = false,
+  disabledContent,
   allowVisualLayout = false,
   feedVariant = TIMELINE_FEED_VARIANT.HOME,
 }: HomeFeedSidebarProps) {
   return (
     <HomeFeedFilters
-      hideReachFilter={hideReachFilter}
+      reachFilter={reachFilter}
       hideSortFilter={hideSortFilter}
+      disabledContent={disabledContent}
       hideLayoutFilter
       allowVisualLayout={allowVisualLayout}
       feedVariant={feedVariant}

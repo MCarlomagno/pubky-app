@@ -2,12 +2,15 @@ import { slowCypressDown } from 'cypress-slow-down';
 import { backupDownloadFilePath, extendedTimeout } from '../support/common';
 import { goToProfilePageFromHeader } from '../support/header';
 import { createQuickPost, waitForFeedToLoad } from '../support/posts';
-import { addProfileTags } from '../support/profile';
+import { expectFeedTab, expectVisibleReachSelected, getFeedNavigationItem } from '../support/feeds';
+import { addProfileTags, openProfileTab, showProfileHeader } from '../support/profile';
 import { BackupType, CheckForNewPosts, HasBackedUp, OnboardingExperience } from '../support/types/enums';
 
 const waitUntilStarterPackHasUsers = (tag: string) => {
-  const deadline = Date.now() + 90_000;
   cy.env(['nexusUrl']).then(({ nexusUrl }) => {
+    // The deadline starts when the poll runs: this wait is queued behind a full onboarding,
+    // so a Date.now() at the call can be spent before the first request.
+    const deadline = Date.now() + 90_000;
     const nexusOrigin = String(nexusUrl).replace(/\/$/, '');
     const poll = () => {
       cy.request({
@@ -38,6 +41,18 @@ describe('Onboarding', () => {
     checkHeaderIsVisible();
   });
 
+  const checkOwnProfile = (profileName: string, profileBio: string) => {
+    goToProfilePageFromHeader();
+    cy.location('pathname').should('eq', '/profile');
+    showProfileHeader();
+    cy.get('[data-cy="profile-username-header"]').filter(':visible').should('have.text', profileName);
+    cy.get('[data-cy="profile-bio-header"]')
+      .filter(':visible')
+      .should(($bio) => {
+        expect($bio.get(0).innerText.trim()).to.eq(profileBio);
+      });
+  };
+
   const checkHeaderIsVisible = () => {
     cy.get('header').should('exist').should('be.visible');
     cy.get('[data-cy="header-sign-in-btn"]').should('exist').should('be.visible');
@@ -46,9 +61,10 @@ describe('Onboarding', () => {
   it('can onboard as a new user backing up with encrypted file and recovery phrase, sign out, then sign in with both methods', () => {
     // profile name is also used for the backup file name
     const profileName = 'Test User';
+    const profileBio = 'Test Bio';
     const backupWithFileAndPhrase = [BackupType.EncryptedFile, BackupType.RecoveryPhraseWithConfirmation];
 
-    cy.onboardAsNewUser(profileName, 'Test Bio', backupWithFileAndPhrase);
+    cy.onboardAsNewUser(profileName, profileBio, backupWithFileAndPhrase);
 
     // confirm backup reminder is shown
     cy.get('#backup-btn').should('exist').click();
@@ -66,15 +82,16 @@ describe('Onboarding', () => {
     cy.signOut(HasBackedUp.Yes);
 
     cy.signInWithEncryptedFile(backupDownloadFilePath(profileName));
+    checkOwnProfile(profileName, profileBio);
 
     cy.signOut(HasBackedUp.Yes);
 
     cy.get(`@recoveryPhrase-${profileName}`).then((recoveryPhrase) => {
       cy.signInWithRecoveryPhrase(recoveryPhrase.toString());
     });
+    checkOwnProfile(profileName, profileBio);
 
     cy.signOut(HasBackedUp.Yes);
-    // todo: check users profile has correctly saved before sign out once implemented
   });
 
   it('can sign up, sign out, then sign up again as a new user', () => {
@@ -104,7 +121,7 @@ describe('Onboarding', () => {
     createQuickPost(`Seed post for ${interestTag}`, [interestTag]);
     cy.findFirstPostInFeed(CheckForNewPosts.Yes);
     goToProfilePageFromHeader();
-    cy.get('[data-cy="profile-filter-item-tagged"]').click();
+    openProfileTab('tagged');
     addProfileTags([interestTag]);
     waitUntilStarterPackHasUsers(interestTag);
     cy.signOut(HasBackedUp.Yes);
@@ -140,9 +157,10 @@ describe('Onboarding', () => {
     cy.finishFollowBestMatchesStep();
 
     // With at least one follow the landing feed is My network
-    cy.get('[data-cy="filter-reach-radiogroup"]')
-      .find('[data-cy="network-reach-toggle"]')
-      .should('have.attr', 'data-selected', 'true');
+    expectVisibleReachSelected('network-reach-toggle');
+
+    // Choosing interests creates an Interests custom feed (#2508)
+    expectFeedTab('Interests');
   });
 
   it('shows most active people without interests and lands on the All feed after finishing', () => {
@@ -156,12 +174,20 @@ describe('Onboarding', () => {
     cy.location('pathname').should('eq', '/onboarding/follow');
     cy.get('[data-cy="suggested-user-card"]', extendedTimeout()).should('have.length.greaterThan', 0);
 
+    // Finish writes the Interests feed before it navigates, so any feed write happens before /home.
+    cy.intercept('PUT', '**/pub/pubky.app/feeds/**').as('feedPut');
     cy.finishFollowBestMatchesStep();
 
     // With zero follows the landing feed stays on All
-    cy.get('[data-cy="filter-reach-radiogroup"]')
-      .find('[data-cy="all-reach-toggle"]')
-      .should('have.attr', 'data-selected', 'true');
+    expectVisibleReachSelected('all-reach-toggle');
+
+    // No interest tags means no Interests feed (#2508)
+    cy.get('@feedPut.all').should('have.length', 0);
+    getFeedNavigationItem('[data-cy="feed-navigation-home-tab"]').should('be.visible');
+    getFeedNavigationItem('[data-cy="feed-navigation-create-btn"]').should('be.visible');
+    cy.get('[data-cy="feed-navigation"]')
+      .find('[data-cy="feed-navigation-custom-tab"][aria-label="Interests"]')
+      .should('not.exist');
   });
 
   it('can use Explore mode without signing in and shows Join Pubky dialog when clicking new post button', () => {

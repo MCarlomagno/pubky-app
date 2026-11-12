@@ -1,18 +1,30 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/atoms/Tooltip/Tooltip';
 import { ProfileAwardsPage } from '@/components/templates/Profile/Awards/ProfileAwardsPage';
+import { getAwardsUrl } from '@/libs/arena/url';
 import { type AwardSnapshot } from '@/libs/awards/awards';
 import { AwardGivenDetails } from './AwardGivenDetails';
 import { AwardNotifications } from './AwardNotifications';
-import { AwardsContent, AwardsDialog } from './AwardsDialog';
-import { AwardsEntry } from './AwardsEntry';
+import { AwardsContent } from './AwardsContent';
+import { AwardsPage } from './AwardsPage';
 import { AwardTrophy } from './AwardTrophy';
 import { PostAwards } from './PostAwards';
 import { ProfileAwards } from './ProfileAwards';
-import { RecognizeDialog } from './RecognizeDialog';
+import { RecognizeForm } from './RecognizeForm';
 
-const mocks = vi.hoisted(() => ({ awards: vi.fn(), choose: vi.fn(), user: 'a'.repeat(52) }));
+const mocks = vi.hoisted(() => ({
+  awards: vi.fn(),
+  choose: vi.fn(),
+  user: 'a'.repeat(52),
+  push: vi.fn(),
+  search: 'tab=awards',
+}));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: mocks.push }),
+  useSearchParams: () => new URLSearchParams(mocks.search),
+}));
 vi.mock('@/hooks/useAwards/useAwards', () => ({ useAwards: mocks.awards }));
 vi.mock('@/stores/auth/auth.store', () => ({
   useAuthStore: (selector: (s: { currentUserPubky: string }) => unknown) => selector({ currentUserPubky: mocks.user }),
@@ -55,6 +67,8 @@ const state: AwardSnapshot = {
 };
 beforeEach(() => {
   mocks.choose.mockReset();
+  mocks.push.mockReset();
+  mocks.search = 'tab=awards';
   mocks.awards.mockReturnValue({
     state: structuredClone(state),
     error: '',
@@ -66,17 +80,45 @@ beforeEach(() => {
     choose: mocks.choose,
     canCheck: true,
     check: vi.fn(),
+    refresh: vi.fn(),
   });
 });
 describe('awards UI', () => {
+  it('shows a retry action when the collection cannot load', () => {
+    const refresh = vi.fn();
+    mocks.awards.mockReturnValue({ ...mocks.awards(), state: undefined, error: 'Unavailable', refresh });
+    render(<AwardsContent open embedded user={mocks.user} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load awards.');
+    expect(screen.queryByText('Your story starts with a contribution.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('stops the recognition loading spinner on failure and allows a read retry', () => {
+    const refresh = vi.fn();
+    mocks.awards.mockReturnValue({ ...mocks.awards(), state: undefined, error: 'Unavailable', refresh });
+    render(<RecognizeForm postId={`${'b'.repeat(52)}:post1`} onComplete={vi.fn()} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load your award allowance.');
+    expect(screen.getByRole('button', { name: 'Send Award' })).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByRole('button', { name: 'Send Award' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('explains a queued recognition without allowing duplicate submission', () => {
+    mocks.awards.mockReturnValue({ ...mocks.awards(), pending: true, error: 'Unavailable' });
+    render(<RecognizeForm postId={`${'b'.repeat(52)}:post1`} onComplete={vi.fn()} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Your award is waiting to sync.');
+    expect(screen.getByRole('button', { name: 'Send Award' })).toBeDisabled();
+  });
   it('renders the embedded profile view without a dialog provider', () => {
     render(<AwardsContent open embedded user={mocks.user} />);
     expect(screen.queryByRole('heading', { name: 'Awards' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Discover' })).not.toBeInTheDocument();
-    expect(screen.queryByText('ACHIEVEMENTS')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Awards view:/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Achievements')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Catalyst' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Built on This' })).not.toBeInTheDocument();
-    expect(screen.getByText('RECOGNITION')).toBeInTheDocument();
+    expect(screen.getByText('Recognition')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
     expect(screen.getByText('Your example helped me understand.')).toBeInTheDocument();
   });
@@ -87,41 +129,42 @@ describe('awards UI', () => {
     render(<AwardsContent open embedded user={mocks.user} />);
 
     expect(screen.getByText('Your story starts with a contribution.')).toBeInTheDocument();
-    expect(screen.queryByText('RECOGNITION')).not.toBeInTheDocument();
+    expect(screen.queryByText('Recognition')).not.toBeInTheDocument();
   });
 
-  it('opens post creation from the empty My awards state', () => {
+  it('opens post creation from the empty My awards state', async () => {
     const onCreatePost = vi.fn();
     mocks.awards.mockReturnValue({ ...mocks.awards(), state: { ...structuredClone(state), awards: [] } });
 
-    render(<AwardsDialog open onOpenChange={vi.fn()} onCreatePost={onCreatePost} />);
-    fireEvent.click(screen.getByRole('button', { name: 'My awards' }));
+    render(<AwardsContent open onCreatePost={onCreatePost} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Awards view: All Awards' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'My awards' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create a post' }));
 
     expect(onCreatePost).toHaveBeenCalledOnce();
   });
 
-  it('swaps the awards entry dialog for post creation', () => {
+  it('opens post creation from the Awards page', () => {
     mocks.awards.mockReturnValue({ ...mocks.awards(), state: { ...structuredClone(state), awards: [] } });
 
-    render(<AwardsEntry />);
-    fireEvent.click(screen.getByRole('button', { name: 'Awards' }));
-    fireEvent.click(screen.getByRole('button', { name: 'My awards' }));
+    mocks.search = 'tab=awards&awardsView=collection';
+    render(<AwardsPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Create a post' }));
 
     expect(screen.getByTestId('new-post-dialog')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'My awards' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Awards' })).toBeInTheDocument();
   });
 
-  it('lists given recognitions and remaining allowance without recipient controls', () => {
+  it('lists given recognitions and remaining allowance without recipient controls', async () => {
     const snapshot = structuredClone(state);
     snapshot.issued = [{ ...snapshot.awards[0], id: 'given', issuer: mocks.user, recipient: 'b'.repeat(52) }];
     snapshot.remaining = 2;
     mocks.awards.mockReturnValue({ ...mocks.awards(), state: snapshot });
-    render(<AwardsDialog open onOpenChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Given' }));
+    render(<AwardsContent open />);
+    await userEvent.click(screen.getByRole('button', { name: 'Awards view: All Awards' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Given' }));
     expect(screen.getByText('(2 remaining)').parentElement).toHaveTextContent(
-      'You can hand out 3 recognition awards each week (2 remaining).',
+      'Hand out recognition awards by using the award button on posts. You can give 3 awards each week (2 remaining).',
     );
     expect(screen.getByText('To Alex')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
@@ -130,13 +173,14 @@ describe('awards UI', () => {
     expect(screen.queryByRole('button', { name: 'Wear' })).not.toBeInTheDocument();
   });
 
-  it('folds the remaining allowance into the empty Given description', () => {
+  it('folds the remaining allowance into the empty Given description', async () => {
     const snapshot = structuredClone(state);
     snapshot.remaining = 3;
     mocks.awards.mockReturnValue({ ...mocks.awards(), state: snapshot });
 
-    render(<AwardsDialog open onOpenChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Given' }));
+    render(<AwardsContent open />);
+    await userEvent.click(screen.getByRole('button', { name: 'Awards view: All Awards' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Given' }));
 
     expect(screen.getByText('No recognitions awarded yet.')).toBeInTheDocument();
     expect(screen.getByText('No recognitions awarded yet.').parentElement).toHaveTextContent('(3 remaining)');
@@ -179,15 +223,17 @@ describe('awards UI', () => {
     expect(screen.getByRole('heading', { name: 'POST AWARDS' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Made It Click' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Your example helped me understand.')).toBeInTheDocument();
+    expect(mocks.push).toHaveBeenCalledWith(
+      getAwardsUrl({ user: mocks.user, postId: mocks.user + ':post', awardId: 'award1', showcase: true }),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('shows all seven designs with separate award-source labels', () => {
-    render(<AwardsDialog open onOpenChange={vi.fn()} />);
+    render(<AwardsContent open />);
     expect(screen.getAllByRole('img')).toHaveLength(7);
-    expect(screen.getByText('ACHIEVEMENTS')).toBeInTheDocument();
-    expect(screen.getByText('RECOGNITION')).toBeInTheDocument();
+    expect(screen.getByText('Achievements')).toBeInTheDocument();
+    expect(screen.getByText('Recognition')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Contender' }));
     expect(screen.getByText('Create 3 original posts, write 3 replies, and apply 3 tags.')).toBeInTheDocument();
   });
@@ -220,12 +266,11 @@ describe('awards UI', () => {
     );
     expect(screen.getAllByRole('img')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Made It Click, view award' }));
-    expect(screen.getByText(state.awards[0].reason)).toBeInTheDocument();
-    expect(screen.getByText('Unwear')).toBeInTheDocument();
+    expect(mocks.push).toHaveBeenCalledWith(getAwardsUrl({ user: mocks.user, awardId: 'award1' }));
   });
   it('visitors cannot accept, wear or dismiss someone else’s award', () => {
     mocks.awards.mockReturnValue({ ...mocks.awards(), isOwn: false });
-    render(<AwardsDialog open user="other" initialAward={state.awards[0]} onOpenChange={vi.fn()} />);
+    render(<AwardsContent open user="other" initialAward={state.awards[0]} />);
     expect(screen.queryByRole('button', { name: 'Wear' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Hide' })).not.toBeInTheDocument();
   });
@@ -239,8 +284,9 @@ describe('award trophies', () => {
     });
     render(<AwardTrophy user={mocks.user} postId="post1" />);
     fireEvent.click(screen.getByRole('button', { name: 'View recognition for this post' }));
-    expect(screen.getByText(state.awards[0].reason)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Wear' })).not.toBeInTheDocument();
+    expect(mocks.push).toHaveBeenCalledWith(
+      getAwardsUrl({ user: mocks.user, postId: 'post1', awardId: 'award1', showcase: true }),
+    );
   });
   it('hides the trophy on posts without recognition', () => {
     render(<AwardTrophy user={mocks.user} postId="other-post" />);
@@ -262,14 +308,12 @@ describe('award trophies', () => {
     });
     render(<AwardTrophy user={mocks.user} />);
     fireEvent.click(screen.getByRole('button', { name: 'View user awards' }));
-    expect(screen.getByRole('button', { name: 'Made It Click' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Explorer' })).toBeInTheDocument();
-    expect(screen.queryByText('Discover')).not.toBeInTheDocument();
+    expect(mocks.push).toHaveBeenCalledWith(getAwardsUrl({ user: mocks.user, showcase: true }));
   });
 });
 
 it('shows the optional link input when Built on This is selected', () => {
-  render(<RecognizeDialog open postId={`${'b'.repeat(52)}:post1`} onOpenChange={vi.fn()} />, {
+  render(<RecognizeForm onComplete={() => {}} postId={`${'b'.repeat(52)}:post1`} />, {
     wrapper: TooltipProvider,
   });
   expect(screen.queryByLabelText('Link (optional)')).not.toBeInTheDocument();
@@ -351,21 +395,138 @@ it('resets profile award details when Awards navigation is selected again', () =
 it('shows a checkmark indicator for a visible, seen, unworn award', () => {
   mocks.awards.mockReturnValue({ ...mocks.awards(), state: { ...state, seen: ['award1'] } });
   render(<AwardsContent open embedded user={mocks.user} />);
-  expect(screen.getByLabelText('Visible award')).toBeInTheDocument();
+  expect(screen.getByLabelText('Received award')).toBeInTheDocument();
 });
 
-it('shows a signed-out Given empty state instead of loading indefinitely', () => {
+it('shows received, worn and given indicators in order with tooltips in All', async () => {
+  const snapshot = structuredClone(state);
+  snapshot.awards.push({ ...snapshot.awards[0], id: 'worn-award' });
+  snapshot.worn = ['worn-award'];
+  snapshot.issued = [{ ...snapshot.awards[0], id: 'given', issuer: mocks.user, recipient: 'b'.repeat(52) }];
+  mocks.awards.mockReturnValue({ ...mocks.awards(), state: snapshot });
+  render(<AwardsContent open />);
+
+  const card = within(screen.getByRole('button', { name: 'Made It Click' }));
+  const check = card.getByLabelText('Received award');
+  const wearing = card.getByLabelText('Wearing');
+  const given = card.getByLabelText('Given');
+  expect(check.parentElement?.firstElementChild).toBe(check);
+  expect(check.nextElementSibling).toBe(wearing);
+  expect(wearing.nextElementSibling).toBe(given);
+  await userEvent.hover(given);
+  expect(await screen.findByRole('tooltip', { name: 'Given' })).toBeInTheDocument();
+});
+
+it('shows only the given indicator for an issued award', () => {
+  const snapshot = structuredClone(state);
+  snapshot.issued = [{ ...snapshot.awards[0], id: 'given', issuer: mocks.user, recipient: 'b'.repeat(52) }];
+  mocks.awards.mockReturnValue({ ...mocks.awards(), state: snapshot });
+  mocks.search = 'tab=awards&awardsView=awarded';
+  render(<AwardsPage />);
+
+  const card = within(screen.getByRole('button', { name: 'Made It Click' }));
+  expect(card.getByLabelText('Given')).toBeInTheDocument();
+  expect(card.queryByLabelText('Received award')).not.toBeInTheDocument();
+  expect(card.queryByLabelText('Wearing')).not.toBeInTheDocument();
+});
+
+it('shows a signed-out Given empty state instead of loading indefinitely', async () => {
   const user = mocks.user;
   mocks.user = '';
   mocks.awards.mockReturnValue({ ...mocks.awards(), state: undefined, isOwn: false });
   try {
-    render(<AwardsDialog open onOpenChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Given' }));
+    render(<AwardsContent open />);
+    await userEvent.click(screen.getByRole('button', { name: 'Awards view: All Awards' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Given' }));
     expect(screen.getByText('Recognize a contribution that mattered to you.')).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Give awards' })).toBeInTheDocument();
-    expect(screen.queryByText('You can hand out 3 recognition awards each week.')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'Hand out recognition awards by using the award button on posts. You can give 3 awards each week.',
+      ),
+    ).not.toBeInTheDocument();
   } finally {
     mocks.user = user;
   }
+});
+
+describe('Awards page navigation', () => {
+  it('renders the selected award filter label and preserves URL navigation', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const { rerender, unmount } = render(<AwardsPage controlsTarget={target} />);
+    try {
+      const trigger = within(target).getByRole('button', { name: 'Awards view: All Awards' });
+      expect(trigger).toHaveTextContent('All Awards');
+      expect(trigger.querySelector('.lucide-trophy')).toBeInTheDocument();
+      expect(trigger.querySelector('.lucide-chevron-down')).toBeInTheDocument();
+      for (const [value, label, icon] of [
+        ['collection', 'My awards', 'check'],
+        ['awarded', 'Given', 'gift'],
+        ['all', 'All Awards', 'trophy'],
+      ]) {
+        await userEvent.click(within(target).getByRole('button', { name: /^Awards view:/ }));
+        const option = screen.getByRole('menuitem', { name: label });
+        expect(option).toHaveTextContent(label);
+        expect(option.querySelector(`.lucide-${icon}`)).toBeInTheDocument();
+        await userEvent.click(option);
+        expect(mocks.push).toHaveBeenLastCalledWith(`/arena?tab=awards&awardsView=${value}`);
+        mocks.search = `tab=awards&awardsView=${value}`;
+        rerender(<AwardsPage controlsTarget={target} />);
+        const selectedTrigger = within(target).getByRole('button', { name: `Awards view: ${label}` });
+        expect(selectedTrigger).toHaveTextContent(label);
+        expect(selectedTrigger.querySelector(`.lucide-${icon}`)).toBeInTheDocument();
+        expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      }
+    } finally {
+      unmount();
+      target.remove();
+    }
+  });
+
+  it('opens details in the page and restores the gallery from the URL', () => {
+    mocks.search = 'tab=awards&awardsView=collection';
+    const { rerender } = render(<AwardsPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
+    expect(mocks.push).toHaveBeenCalledWith('/arena?tab=awards&awardsView=collection&award=award1');
+    mocks.search += '&award=award1';
+    rerender(<AwardsPage />);
+    expect(screen.getByText(state.awards[0].reason)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'All awards' }));
+    expect(mocks.push).toHaveBeenLastCalledWith('/arena?tab=awards&awardsView=collection');
+    mocks.search = 'tab=awards&awardsView=collection';
+    rerender(<AwardsPage />);
+    expect(screen.getByRole('button', { name: 'Made It Click' })).toBeInTheDocument();
+    expect(screen.queryByText(state.awards[0].reason)).not.toBeInTheDocument();
+  });
+
+  it('rejects invalid award owners and post links', () => {
+    mocks.search = 'tab=awards&awardUser=invalid';
+    const { rerender } = render(<AwardsPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('This award link isn’t valid.');
+    expect(mocks.awards).toHaveBeenLastCalledWith(undefined, true);
+    mocks.search = 'tab=awards&recognize=invalid';
+    rerender(<AwardsPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('This award link isn’t valid.');
+    expect(screen.queryByRole('button', { name: 'Send Award' })).not.toBeInTheDocument();
+  });
+
+  it('does not reveal hidden receipts through a showcase URL', () => {
+    mocks.awards.mockReturnValue({ ...mocks.awards(), state: { ...state, choices: { award1: 'hidden' } } });
+    mocks.search = 'tab=awards&showcase=true&award=award1';
+    render(<AwardsPage />);
+    expect(screen.getByRole('status')).toHaveTextContent('Award unavailable.');
+    expect(screen.queryByText(state.awards[0].reason)).not.toBeInTheDocument();
+  });
+
+  it('opens recognition in a dialog and clears its URL selection on close', () => {
+    mocks.search = `tab=awards&recognize=${'b'.repeat(52)}%3Apost1`;
+    render(<AwardsPage />, { wrapper: TooltipProvider });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send Award' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(mocks.push).toHaveBeenLastCalledWith('/arena?tab=awards');
+  });
 });

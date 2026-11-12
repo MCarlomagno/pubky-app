@@ -8,7 +8,6 @@ import { Container } from '@/atoms/Container/Container';
 import { Link } from '@/atoms/Link/Link';
 import { Typography } from '@/atoms/Typography/Typography';
 import { USER_LIST_TAG_MAX_LENGTH, USER_LIST_TAGS_MAX_TOTAL_CHARS } from '@/config/tags';
-import { useRequireAuth } from '@/hooks/useRequireAuth/useRequireAuth';
 import { useTtlSubscription } from '@/hooks/useTtlSubscription/useTtlSubscription';
 import { cn, formatPublicKey, resolveUserDisplayName } from '@/libs/utils/utils';
 import { FollowButton } from '@/molecules/FollowButton/FollowButton';
@@ -132,6 +131,7 @@ function CompactVariant({
       overrideDefaults
       className={cn('flex w-full items-center gap-2 pr-1', className)}
       data-testid={dataTestId || `user-list-item-${user.id}`}
+      data-cy="user-list-item"
     >
       {/* Clickable user area */}
       <Button
@@ -197,6 +197,9 @@ function FullVariant({
   isLoading,
   isStatusLoading,
   isCurrentUser,
+  showTags,
+  avatarBadge,
+  statsDisplay,
   followButtonVariant,
   className,
   dataTestId,
@@ -209,14 +212,25 @@ function FullVariant({
   return (
     <Container
       ref={ttlRef}
-      className={cn('gap-3 rounded-md bg-card p-6 lg:bg-transparent lg:p-0', className)}
+      className={cn(
+        'gap-3 rounded-md',
+        showTags ? 'bg-card p-6 lg:bg-transparent lg:p-0' : 'bg-transparent p-0',
+        className,
+      )}
       data-testid={dataTestId || `user-list-item-${user.id}`}
+      data-cy="user-list-item"
     >
       {/* Main row */}
-      <Container overrideDefaults className="flex flex-wrap items-center justify-between gap-6 lg:flex-nowrap">
+      <Container
+        overrideDefaults
+        className={cn('flex items-center justify-between', showTags ? 'flex-wrap gap-6 lg:flex-nowrap' : 'gap-3')}
+      >
         {/* User info */}
         <Link href={profileUrl} className="flex min-w-0 flex-1 items-center gap-2">
-          <AvatarWithFallback avatarUrl={avatarUrl} name={displayName} fallbackSeed={user.id} size="md" />
+          <span className="relative flex shrink-0">
+            <AvatarWithFallback avatarUrl={avatarUrl} name={displayName} fallbackSeed={user.id} size="md" />
+            {avatarBadge && <span className="pointer-events-none absolute -right-1 -bottom-1">{avatarBadge}</span>}
+          </span>
           <Container overrideDefaults className="min-w-0 flex-1 truncate">
             <Typography data-cy="profile-follower-item-name" size="sm" className="truncate font-bold">
               {displayName}
@@ -228,16 +242,20 @@ function FullVariant({
         </Link>
 
         {/* Desktop: Tags — constrained pills prevent overlay */}
-        <TagsList userId={user.id} className="hidden flex-nowrap justify-end *:max-w-[135px] xl:flex" />
+        {showTags && <TagsList userId={user.id} className="hidden flex-nowrap justify-end *:max-w-[135px] xl:flex" />}
 
         {/* Stats */}
-        <UserStats tags={stats.tags} posts={stats.posts} />
+        <UserStats
+          tags={stats.tags}
+          posts={stats.posts}
+          followers={statsDisplay === 'followers' ? (stats.followers ?? 0) : undefined}
+        />
 
         {/* Desktop: Follow Button */}
         {isCurrentUser ? (
-          <MeButton variant={followButtonVariant} className="hidden lg:flex" />
+          <MeButton variant={followButtonVariant} className={showTags ? 'hidden lg:flex' : undefined} />
         ) : (
-          <Container overrideDefaults className="hidden lg:flex">
+          <Container overrideDefaults className={showTags ? 'hidden lg:flex' : 'flex shrink-0'}>
             <FollowButton
               isFollowing={isFollowing}
               isLoading={isLoading}
@@ -251,23 +269,25 @@ function FullVariant({
       </Container>
 
       {/* Mobile: Bottom row */}
-      <Container overrideDefaults className="flex flex-wrap items-center gap-3 lg:hidden">
-        <TagsList userId={user.id} className="flex-1" />
-        <Container overrideDefaults className="ml-auto">
-          {isCurrentUser ? (
-            <MeButton variant={followButtonVariant} />
-          ) : (
-            <FollowButton
-              isFollowing={isFollowing}
-              isLoading={isLoading}
-              isStatusLoading={isStatusLoading}
-              displayName={displayName}
-              variant={followButtonVariant}
-              onClick={onFollowClick}
-            />
-          )}
+      {showTags && (
+        <Container overrideDefaults className="flex flex-wrap items-center gap-3 lg:hidden">
+          <TagsList userId={user.id} className="flex-1" />
+          <Container overrideDefaults className="ml-auto">
+            {isCurrentUser ? (
+              <MeButton variant={followButtonVariant} />
+            ) : (
+              <FollowButton
+                isFollowing={isFollowing}
+                isLoading={isLoading}
+                isStatusLoading={isStatusLoading}
+                displayName={displayName}
+                variant={followButtonVariant}
+                onClick={onFollowClick}
+              />
+            )}
+          </Container>
         </Container>
-      </Container>
+      )}
     </Container>
   );
 }
@@ -308,6 +328,7 @@ function CardVariant({
       aria-label={displayName}
       className={cn('flex w-full flex-col gap-3 rounded-md bg-card p-4', className)}
       data-testid={dataTestId || `user-list-item-${user.id}`}
+      data-cy="user-list-item"
     >
       <Container overrideDefaults className="flex items-center justify-between gap-3">
         <Container overrideDefaults className="flex min-w-0 flex-1 items-center gap-2">
@@ -372,6 +393,9 @@ export function UserListItem({
   isStatusLoading = false,
   isCurrentUser = false,
   showStats = false,
+  showTags = true,
+  avatarBadge,
+  statsDisplay,
   followButtonVariant: followButtonVariantProp,
   onUserClick,
   onFollowClick,
@@ -379,7 +403,6 @@ export function UserListItem({
   'data-testid': dataTestId,
 }: UserListItemProps) {
   // Auth requirement for follow action
-  const { requireAuth } = useRequireAuth();
 
   // Subscribe to TTL coordinator based on viewport visibility
   const { ref: ttlRef } = useTtlSubscription({
@@ -412,7 +435,7 @@ export function UserListItem({
   const handleFollowClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    requireAuth(() => onFollowClick?.(user.id, isFollowing));
+    void onFollowClick?.(user.id, isFollowing);
   };
   const commonProps: VariantProps = {
     user,
@@ -426,6 +449,9 @@ export function UserListItem({
     isStatusLoading,
     isCurrentUser,
     showStats,
+    showTags,
+    avatarBadge,
+    statsDisplay,
     className,
     dataTestId,
     onUserClick: handleUserClick,

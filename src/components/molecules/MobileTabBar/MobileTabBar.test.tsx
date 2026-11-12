@@ -167,6 +167,13 @@ describe('MobileTabBar', () => {
     expect(screen.queryByLabelText('Tags')).not.toBeInTheDocument();
   });
 
+  it('renders dataCy on the tab button only when provided', () => {
+    const items = makeItems({ tags: { dataCy: 'tab-tags' } });
+    render(<MobileTabBar items={items} />);
+    expect(screen.getByLabelText('Tags')).toHaveAttribute('data-cy', 'tab-tags');
+    expect(screen.getByLabelText('Users')).not.toHaveAttribute('data-cy');
+  });
+
   it('merges className onto the root', () => {
     const { container } = render(<MobileTabBar items={makeItems()} className="-mx-6 mb-6" />);
     const root = container.firstChild as HTMLElement;
@@ -197,17 +204,5 @@ describe('MobileTabBar', () => {
     withLabels.querySelectorAll('button').forEach((btn) => {
       expect(btn).toHaveClass('px-2.5', 'py-2', 'flex', 'items-center', 'gap-2');
     });
-  });
-});
-
-describe('MobileTabBar - Snapshots', () => {
-  it('matches snapshot for icon-only sticky (default)', () => {
-    const { container } = render(<MobileTabBar items={makeItems()} data-testid="mobile-tab-bar" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for showLabels + sticky', () => {
-    const { container } = render(<MobileTabBar items={makeItems()} showLabels data-testid="mobile-tab-bar" />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

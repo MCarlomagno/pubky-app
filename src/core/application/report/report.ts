@@ -7,14 +7,14 @@ import { REPORT_ISSUE_LABELS } from '@/pipes/report/report.constants';
 import type { ReportIssueType } from '@/pipes/report/report.types';
 import { ChatwootService } from '@/services/chatwoot/chatwoot';
 import { CHATWOOT_INBOX_IDS, CHATWOOT_REPORT_MESSAGE_PREFIX } from '@/services/chatwoot/chatwoot.constants';
-import { buildChatwootEmail, extractSourceId } from '@/services/chatwoot/chatwoot.utils';
+import { buildAnonymousChatwootIdentity, extractSourceId } from '@/services/chatwoot/chatwoot.utils';
 import type { TReportSubmitInput } from './report.types';
 
 /**
  * Report application service.
  *
  * Orchestrates report submission workflow:
- * 1. Builds email from pubky
+ * 1. Creates an anonymous contact identity
  * 2. Determines inbox ID for reports
  * 3. Formats report message with source label, post URL and issue details
  * 4. Calls Chatwoot service to create contact and conversation
@@ -66,7 +66,7 @@ export class ReportApplication {
    * Submit a post report to Chatwoot
    *
    * Orchestrates the report submission by:
-   * 1. Building email from pubky
+   * 1. Creating an anonymous contact identity
    * 2. Building source label and comment body
    * 3. Creating or finding contact in Chatwoot
    * 4. Creating conversation with formatted message
@@ -79,10 +79,10 @@ export class ReportApplication {
    * @param params.name - Reporter's display name
    * @throws AppError if submission fails
    */
-  static async submit({ pubky, postUrl, issueType, reason, name }: TReportSubmitInput): Promise<void> {
+  static async submit({ postUrl, issueType, reason }: TReportSubmitInput): Promise<void> {
     try {
-      // Build email from pubky
-      const email = buildChatwootEmail(pubky);
+      // The request does not prove account ownership; never attach it to a claimed account.
+      const { email, name: contactName } = buildAnonymousChatwootIdentity();
 
       // Get inbox ID for reports
       const inboxId = CHATWOOT_INBOX_IDS.REPORTS;
@@ -93,13 +93,18 @@ export class ReportApplication {
       const content = this.formatMessageContent(sourceLabel, commentBody);
 
       // Create or find contact in Chatwoot
-      const contact = await ChatwootService.createOrFindContact(email, name, inboxId);
+      const contact = await ChatwootService.createOrFindContact(email, contactName, inboxId);
 
       // Extract source ID (validates inbox associations)
       const sourceId = extractSourceId(contact, email);
 
       // Create conversation with formatted message
-      await ChatwootService.createConversation(sourceId, contact.id, inboxId, content);
+      await ChatwootService.createConversation(
+        sourceId,
+        contact.id,
+        inboxId,
+        `Anonymous submission. Sender identity has not been verified.\n\n${content}`,
+      );
     } catch (error) {
       // Log error for observability
       if (error instanceof AppError) {

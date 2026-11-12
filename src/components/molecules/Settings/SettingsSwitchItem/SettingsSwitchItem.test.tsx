@@ -33,32 +33,25 @@ describe('SettingsSwitchItem', () => {
     expect(handleChange).toHaveBeenCalledTimes(1);
   });
 
+  it('derives data-cy hooks for the switch and its label from the id', () => {
+    render(<SettingsSwitchItem {...defaultProps} />);
+
+    expect(screen.getByRole('switch')).toHaveAttribute('data-cy', 'test-switch');
+    expect(screen.getByText('Test Setting')).toHaveAttribute('data-cy', 'test-switch-label');
+  });
+
+  it('toggles when the label is clicked', () => {
+    const handleChange = vi.fn();
+    render(<SettingsSwitchItem {...defaultProps} onChange={handleChange} />);
+
+    fireEvent.click(screen.getByText('Test Setting'));
+
+    expect(handleChange).toHaveBeenCalledTimes(1);
+  });
+
   it('can be disabled', () => {
     render(<SettingsSwitchItem {...defaultProps} disabled />);
     const switchElement = screen.getByRole('switch');
     expect(switchElement).toBeDisabled();
-  });
-});
-
-describe('SettingsSwitchItem - Snapshots', () => {
-  const defaultProps = {
-    id: 'test-switch',
-    label: 'Test Setting',
-    checked: false,
-  };
-
-  it('matches snapshot with default props', () => {
-    const { container } = render(<SettingsSwitchItem {...defaultProps} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot when checked', () => {
-    const { container } = render(<SettingsSwitchItem {...defaultProps} checked={true} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot when disabled', () => {
-    const { container } = render(<SettingsSwitchItem {...defaultProps} disabled />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

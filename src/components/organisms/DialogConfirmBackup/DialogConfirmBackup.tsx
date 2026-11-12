@@ -41,7 +41,7 @@ export function DialogConfirmBackup({ onConfirm }: DialogConfirmBackupProps) {
           <Button
             id="backup-done-btn"
             variant="secondary"
-            className="border bg-card text-xs font-bold text-white shadow-sm"
+            className="border bg-card text-xs font-bold text-foreground shadow-sm"
           >
             Done
           </Button>
@@ -51,12 +51,12 @@ export function DialogConfirmBackup({ onConfirm }: DialogConfirmBackupProps) {
             <DialogTitle id="backup-done-dialog-title">All backed up?</DialogTitle>
             <DialogDescription id="backup-done-dialog-description">
               Please confirm if you have completed your preferred backup methods. For your security, the secret seed
-              will be be deleted from your browser. You can restore access to your account using your recovery phrase or
+              will be deleted from your browser. You can restore access to your account using your recovery phrase or
               encrypted file.
             </DialogDescription>
           </DialogHeader>
           <Container className="gap-6">
-            <Container className="flex flex-row items-center gap-3 rounded-md bg-destructive/60 px-6 py-3">
+            <Container className="flex flex-row items-center gap-3 rounded-md bg-destructive-button px-6 py-3">
               <TriangleAlert className="h-4 w-4 font-bold" />
               <Typography id="backup-done-warning-text" size="sm" className="font-bold text-destructive-foreground">
                 After confirming, your seed will be deleted from the browser (!)

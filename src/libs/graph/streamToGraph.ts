@@ -45,6 +45,8 @@ export function streamToGraph(
     includeOutsideParents?: boolean;
     pinnedTag?: string | null;
     minTagCount?: number;
+    /** Fill remaining hub slots with one existing tag per otherwise uncovered post. */
+    includeRepresentativeTags?: boolean;
   } = {},
 ): NexusGraph {
   const nodes = new Map<string, NexusGraphNode>();
@@ -134,6 +136,22 @@ export function streamToGraph(
     .filter(([label, count]) => label === pinnedTag || count >= (options.minTagCount ?? 1))
     .sort((a, b) => Number(b[0] === pinnedTag) - Number(a[0] === pinnedTag) || b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, options.maxTagHubs ?? DEFAULT_TAG_HUBS);
+  if (options.includeRepresentativeTags) {
+    const covered = new Set(hubs.flatMap(([label]) => labelTargets.get(label)!.map(({ target }) => target)));
+    // Posts retain their stream/ranking order. Tag order breaks ties using the
+    // cached metadata's order, while shared labels always take precedence.
+    const candidates = [...labelCounts].sort((a, b) => b[1] - a[1]);
+    for (const target of processed) {
+      if (hubs.length >= (options.maxTagHubs ?? DEFAULT_TAG_HUBS)) break;
+      if (covered.has(target)) continue;
+      const representative = candidates.find(([label]) =>
+        labelTargets.get(label)!.some((post) => post.target === target),
+      );
+      if (!representative) continue;
+      hubs.push(representative);
+      for (const post of labelTargets.get(representative[0])!) covered.add(post.target);
+    }
+  }
   for (const [label, count] of hubs) {
     const id = `tag:${label}`;
     nodes.set(id, { kind: 'tag', id, label, count });

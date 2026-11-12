@@ -32,9 +32,8 @@ export function ArenaFullscreenLayer({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         overrideDefaults
-        centered
         className={cn(
-          'relative m-3 flex h-auto max-h-[calc(100dvh-24px)] w-[calc(100vw-24px)] max-w-[calc(var(--container-max-width)-2*var(--filter-bar-width)+2px)] flex-col overflow-hidden rounded-xl border border-border bg-background p-0 font-medium shadow-2xl sm:m-3',
+          'relative m-0 flex h-auto max-h-[calc(100dvh-2rem)] w-full max-w-[100vw] flex-col overflow-hidden rounded-t-lg border border-b-0 border-border bg-background p-0 font-medium shadow-2xl sm:m-3 sm:max-h-[calc(100dvh-24px)] sm:w-[calc(100vw-24px)] sm:max-w-[calc(var(--container-max-width)-2*var(--filter-bar-width)+2px)] sm:rounded-xl sm:border-b',
           styles.fullscreenLayer,
         )}
         onOpenAutoFocus={() => {

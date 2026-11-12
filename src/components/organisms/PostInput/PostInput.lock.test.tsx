@@ -1,10 +1,18 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TLockConfig } from '@/application/locks/locks.types';
-import { LOCK_ATTACHMENT_MAX_FILES, LOCK_ATTACHMENT_MAX_SIZE, LOCK_TEASER_MAX_CHARACTER_LENGTH } from '@/config/posts';
+import {
+  LOCK_ATTACHMENT_MAX_FILES,
+  LOCK_ATTACHMENT_MAX_SIZE,
+  LOCK_TEASER_MAX_CHARACTER_LENGTH,
+  LOCK_TITLE_MAX_CHARACTER_LENGTH,
+  POST_MAX_CHARACTER_LENGTH,
+} from '@/config/posts';
+import type { ComposerDraft } from '@/hooks/usePost/usePost.types';
 import { AuthErrorCode } from '@/libs/error/error.codes';
 import { Err } from '@/libs/error/error.factories';
 import { ErrorService } from '@/libs/error/error.types';
+import type { TLockPrice } from '@/services/locks/locks.types';
 import { PostInput } from './PostInput';
 import { POST_INPUT_VARIANT } from './PostInput.constants';
 
@@ -16,18 +24,20 @@ import { POST_INPUT_VARIANT } from './PostInput.constants';
 
 const mocks = vi.hoisted(() => ({
   createLockContent: vi.fn(),
+  fetchPaykitSetupStatus: vi.fn(),
   commitCreate: vi.fn(),
   clearSession: vi.fn(),
   handleSubmit: vi.fn(), // the normal (non-lock) publish path
   toast: vi.fn(),
   // Null by default, which keeps PostHeader (db-backed) out of the render.
   currentUserPubky: null as string | null,
-  uploadingCount: 0,
   serializeArticleForLock: vi.fn(),
   // What the title and body inputs hold while the composer state still trails them. Null once it caught up.
   latestArticle: null as { title: string; body: string } | null,
+  // Renders the real LockedPostCard instead of the probe, for what the card itself shows.
+  realLockCard: false,
   // Last options PostInput handed to usePostInput.
-  postInputOptions: {} as { keepInlineImages?: boolean },
+  postInputOptions: {} as { keepInlineMedia?: boolean },
   // Test handle into the fake composer state, refreshed on every render.
   composer: {} as {
     content: string;
@@ -44,7 +54,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/controllers/locks/locks', () => ({
-  LocksController: { createLockContent: mocks.createLockContent, clearSession: mocks.clearSession },
+  LocksController: {
+    fetchPaykitSetupStatus: mocks.fetchPaykitSetupStatus,
+    createLockContent: mocks.createLockContent,
+    clearSession: mocks.clearSession,
+  },
 }));
 vi.mock('@/controllers/post/post', () => ({
   PostController: { commitCreate: mocks.commitCreate },
@@ -67,8 +81,8 @@ vi.mock('@/molecules/Toaster/toast', () => ({ toast: (...args: unknown[]) => moc
 vi.mock('@/hooks/useLockFile/useLockFile', () => ({
   useLockFile: (lockUrl?: string) => ({
     lockFile: null,
-    priceSats: lockUrl ? '4321' : null,
-    hasError: false,
+    price: lockUrl ? { amount: '4321', asset: 'BTC' as const } : null,
+    isLoading: false,
   }),
 }));
 
@@ -78,7 +92,7 @@ vi.mock('@/hooks/usePostInput/usePostInput', async () => {
   return {
     // Everything starts empty on purpose: edit-mode values must arrive through PostInput's own
     // seeding effects, so deleting one of those effects fails a test instead of passing silently.
-    usePostInput: (options: { keepInlineImages?: boolean }) => {
+    usePostInput: (options: { keepInlineMedia?: boolean }) => {
       mocks.postInputOptions = options;
       const [content, setContent] = useState('');
       const [tags, setTags] = useState<string[]>([]);
@@ -111,14 +125,22 @@ vi.mock('@/hooks/usePostInput/usePostInput', async () => {
         setAttachments,
         existingAttachments: [],
         removeExistingAttachment: vi.fn(),
-        uploadingCount: mocks.uploadingCount,
+        inlineMedia: { upload: vi.fn(), getPreviewUrl: () => null, getMediaType: () => null, getMediaName: () => null },
+        isEditInlineMediaLoading: false,
         serializeArticleForLock: mocks.serializeArticleForLock,
         getLatestArticle: () => mocks.latestArticle ?? { title: articleTitle, body: content },
+        discardPendingArticle: () => {},
         isArticle,
         setIsArticle,
         handleArticleClick: vi.fn(),
         articleTitle,
         setArticleTitle,
+        restoreComposerDraft: (draft: ComposerDraft) => {
+          setContent(draft.content);
+          setAttachments(draft.attachments);
+          setIsArticle(draft.isArticle);
+          setArticleTitle(draft.articleTitle);
+        },
         lockTitle,
         setLockTitle,
         handleArticleTitleChange: vi.fn(),
@@ -156,6 +178,7 @@ vi.mock('@/hooks/usePostInput/usePostInput', async () => {
 vi.mock('@/hooks/usePostInputAuthHandlers/usePostInputAuthHandlers', () => ({
   usePostInputAuthHandlers: (params: Record<string, (...args: never[]) => unknown>) => ({
     isAuthenticated: true,
+    isWaiting: false,
     handleExpandWithAuth: params.handleExpand,
     handleSubmitWithAuth: params.handleSubmit,
     setTagsWithAuth: params.setTags,
@@ -205,10 +228,12 @@ vi.mock('@/molecules/DialogLockContent/DialogLockContent', () => ({
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onApplied: (config: TLockConfig) => void;
+    appliedPrice?: TLockConfig | null;
   }) =>
     props.open ? (
       <div data-testid="lock-dialog">
-        <button data-testid="apply-lock" onClick={() => props.onApplied({ amountSats: '1234' })} />
+        <span data-testid="lock-dialog-applied-price">{props.appliedPrice?.amount ?? ''}</span>
+        <button data-testid="apply-lock" onClick={() => props.onApplied({ amount: '1234', asset: 'BTC' as const })} />
         <button data-testid="cancel-lock" onClick={() => props.onOpenChange(false)} />
       </div>
     ) : null,
@@ -217,29 +242,38 @@ vi.mock('@/organisms/DialogLocksAuth/DialogLocksAuth', () => ({
   DialogLocksAuth: (props: { open: boolean; onSuccess: (session: unknown) => void }) =>
     props.open ? <div data-testid="auth-dialog" /> : null,
 }));
-vi.mock('@/molecules/LockedPostCard/LockedPostCard', () => ({
-  LockedPostCard: ({
-    title,
-    priceSats,
-    editableTitle,
-  }: {
-    title?: string;
-    priceSats?: string | null;
-    editableTitle?: { value: string; onChange: (value: string) => void };
-  }) =>
-    editableTitle ? (
-      <>
-        <input
-          aria-label="Lock title"
-          value={editableTitle.value}
-          onChange={(event) => editableTitle.onChange(event.target.value)}
-        />
-        <span data-testid="lock-card-price">{priceSats ?? ''}</span>
-      </>
-    ) : (
-      <div data-testid="locked-post-card">{title}</div>
-    ),
-}));
+vi.mock('@/molecules/LockedPostCard/LockedPostCard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/molecules/LockedPostCard/LockedPostCard')>();
+  return {
+    LockedPostCard: (props: React.ComponentProps<typeof actual.LockedPostCard>) =>
+      mocks.realLockCard ? <actual.LockedPostCard {...props} /> : <LockedPostCardProbe {...props} />,
+  };
+});
+function LockedPostCardProbe({
+  title,
+  price,
+  editableTitle,
+  onChangePrice,
+}: {
+  title?: string;
+  price?: TLockPrice | null;
+  editableTitle?: { value: string; onChange: (value: string) => void };
+  onChangePrice?: () => void;
+}) {
+  return editableTitle ? (
+    <>
+      <input
+        aria-label="Lock title"
+        value={editableTitle.value}
+        onChange={(event) => editableTitle.onChange(event.target.value)}
+      />
+      <span data-testid="lock-card-price">{price?.amount ?? ''}</span>
+      {onChangePrice && <button aria-label="Change price" onClick={onChangePrice} />}
+    </>
+  ) : (
+    <div data-testid="locked-post-card">{title}</div>
+  );
+}
 vi.mock('@/molecules/MentionPopover/MentionPopover', () => ({ MentionPopover: () => null }));
 vi.mock('@/molecules/PostInputAttachments/PostInputAttachments', () => ({ PostInputAttachments: () => null }));
 vi.mock('@/molecules/PostPreviewCard/PostPreviewCard', () => ({ PostPreviewCard: () => null }));
@@ -280,8 +314,8 @@ const configureLock = async (body = 'secret body') => {
 describe('PostInput lock wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.fetchPaykitSetupStatus.mockResolvedValue('ready');
     mocks.currentUserPubky = null;
-    mocks.uploadingCount = 0;
     mocks.latestArticle = null;
     mocks.serializeArticleForLock.mockReset();
     mocks.createLockContent.mockResolvedValue({
@@ -468,8 +502,8 @@ describe('PostInput lock wiring', () => {
       fireEvent.click(screen.getByTestId('post-button'));
 
       await waitFor(() => expect(mocks.createLockContent).toHaveBeenCalledTimes(1));
-      const { attachments } = mocks.createLockContent.mock.calls[0][0] as { attachments: { contentType: string }[] };
-      expect(attachments.map((attachment) => attachment.contentType)).toEqual(['image/png', 'image/jpeg']);
+      const { attachments } = mocks.createLockContent.mock.calls[0][0] as { attachments: File[] };
+      expect(attachments.map((attachment) => attachment.type)).toEqual(['image/png', 'image/jpeg']);
     });
 
     it('captures what the inputs hold, which the composer state has not caught up with', () => {
@@ -547,14 +581,6 @@ describe('PostInput lock wiring', () => {
       expect(mocks.serializeArticleForLock).not.toHaveBeenCalled();
     });
 
-    it('keeps the switch disabled while a body image is still uploading', () => {
-      mocks.uploadingCount = 1;
-
-      renderArticle();
-
-      expect(screen.getByTestId('lock-switch')).toBeDisabled();
-    });
-
     it('does not serialize a normal post', () => {
       renderComposer();
       act(() => mocks.composer.setContent(EDITOR_FORM));
@@ -567,17 +593,17 @@ describe('PostInput lock wiring', () => {
 
     it('keeps the uploaded images for as long as the captured article is held', async () => {
       renderArticle();
-      expect(mocks.postInputOptions.keepInlineImages).toBe(false);
+      expect(mocks.postInputOptions.keepInlineMedia).toBe(false);
 
       fireEvent.click(screen.getByTestId('lock-switch'));
       fireEvent.click(screen.getByTestId('apply-lock'));
       // The composer left article mode here; without the hold the uploads would be deleted now.
-      expect(mocks.postInputOptions.keepInlineImages).toBe(true);
+      expect(mocks.postInputOptions.keepInlineMedia).toBe(true);
 
       act(() => mocks.composer.setContent('my teaser'));
       fireEvent.click(screen.getByTestId('post-button'));
 
-      await waitFor(() => expect(mocks.postInputOptions.keepInlineImages).toBe(false));
+      await waitFor(() => expect(mocks.postInputOptions.keepInlineMedia).toBe(false));
     });
 
     it('lets go of the uploaded images when the lock is abandoned', () => {
@@ -587,14 +613,14 @@ describe('PostInput lock wiring', () => {
 
       fireEvent.click(screen.getByTestId('lock-switch')); // off
 
-      expect(mocks.postInputOptions.keepInlineImages).toBe(false);
+      expect(mocks.postInputOptions.keepInlineMedia).toBe(false);
     });
 
     it('holds nothing for a locked normal post', async () => {
       renderComposer();
       await configureLock();
 
-      expect(mocks.postInputOptions.keepInlineImages).toBe(false);
+      expect(mocks.postInputOptions.keepInlineMedia).toBe(false);
     });
   });
 
@@ -607,6 +633,19 @@ describe('PostInput lock wiring', () => {
     expect(screen.getByTestId('lock-card-price')).toHaveTextContent('1234');
   });
 
+  it('reopens the lock dialog with the applied price from the card, and keeps the lock on cancel', async () => {
+    renderComposer();
+    await configureLock();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change price' }));
+    expect(screen.getByTestId('lock-dialog-applied-price')).toHaveTextContent('1234');
+    fireEvent.click(screen.getByTestId('cancel-lock'));
+
+    expect(screen.queryByTestId('lock-dialog')).not.toBeInTheDocument();
+    expect(screen.getByTestId('lock-card-price')).toHaveTextContent('1234');
+    expect(screen.getByPlaceholderText('Write a short announcement to tease your content.')).toHaveValue('my teaser');
+  });
+
   it('shows an editable lock teaser, title, and read-only price in edit mode', () => {
     renderEditLock();
 
@@ -615,12 +654,14 @@ describe('PostInput lock wiring', () => {
       'Public teaser',
     );
     expect(screen.getByTestId('lock-card-price')).toHaveTextContent('4321');
+    expect(screen.queryByRole('button', { name: 'Change price' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('lock-switch')).not.toBeInTheDocument();
   });
 
-  // Both fields come from the same stored row, so a live change to either one reseeds both. Reverting
-  // only one would let the next save write the new title over the old body.
-  it('reseeds the teaser and the title together when the stored row changes', () => {
+  // Both fields are seeded from the stored row once, when the composer mounts. A later change to the
+  // row (another device, a background refresh) never reaches the fields the user is editing, so the
+  // next save writes the user's title with the user's teaser (#2877).
+  it('keeps the teaser and the title the user typed when the stored row changes under the dialog', () => {
     const view = renderEditLock();
 
     fireEvent.change(screen.getByPlaceholderText('Write a short announcement to tease your content.'), {
@@ -641,14 +682,15 @@ describe('PostInput lock wiring', () => {
     );
 
     expect(screen.getByPlaceholderText('Write a short announcement to tease your content.')).toHaveValue(
-      'Public teaser',
+      'Draft teaser',
     );
-    expect(screen.getByRole('textbox', { name: 'Lock title' })).toHaveValue('Remote title');
+    expect(screen.getByRole('textbox', { name: 'Lock title' })).toHaveValue('Draft title');
   });
 
   // A failed save writes the draft locally first and rolls it back after the homeserver rejects it.
-  // Both versions reach the composer through the live row, so the title has to follow the teaser.
-  it('reverts the title with the teaser when a failed save rolls the row back', () => {
+  // Both versions reach the composer through the live row; neither may overwrite the draft, or the
+  // retry would write the stored teaser and title back over the user's edit (#2877).
+  it('keeps the draft teaser and title when a failed save rolls the row back', () => {
     const view = renderEditLock();
     const teaserInput = screen.getByPlaceholderText('Write a short announcement to tease your content.');
     const titleInput = screen.getByRole('textbox', { name: 'Lock title' });
@@ -673,9 +715,9 @@ describe('PostInput lock wiring', () => {
     rerenderRow('Public teaser', 'Private note');
 
     expect(screen.getByPlaceholderText('Write a short announcement to tease your content.')).toHaveValue(
-      'Public teaser',
+      'Draft teaser',
     );
-    expect(screen.getByRole('textbox', { name: 'Lock title' })).toHaveValue('Private note');
+    expect(screen.getByRole('textbox', { name: 'Lock title' })).toHaveValue('Draft title');
   });
 
   it('disables save when the edit lock title is cleared', () => {
@@ -692,6 +734,54 @@ describe('PostInput lock wiring', () => {
     act(() => mocks.composer.setContent('\\'.repeat(LOCK_TEASER_MAX_CHARACTER_LENGTH)));
 
     expect(screen.getByTestId('post-button')).toBeDisabled();
+  });
+
+  // #2433: the edit composer shows the stored kind on the real card, and its max follows the kind written.
+  describe('edit lock content kind', () => {
+    const renderEditLockKind = (contentKind?: string, title = 'Private note') =>
+      render(
+        <PostInput
+          variant={POST_INPUT_VARIANT.EDIT}
+          editPostId="alice:POST1"
+          editContent="Public teaser"
+          editIsArticle={false}
+          editAttachments={[]}
+          editLock={{ lockUrl: 'pubky://alice/pub/app.locks/LOCK1.json', title, contentKind }}
+          expanded
+        />,
+      );
+
+    beforeEach(() => {
+      mocks.realLockCard = true;
+    });
+    afterEach(() => {
+      mocks.realLockCard = false;
+    });
+
+    it('shows the file placeholder and icon for a stored file lock', () => {
+      const { container } = renderEditLockKind('file', '');
+
+      expect(screen.getByRole('textbox', { name: 'Lock title' })).toHaveAttribute('placeholder', 'Locked file');
+      expect(container.querySelector('svg.lucide-download')).toBeInTheDocument();
+    });
+
+    // Fills the post exactly without a `content_kind` entry, so only the stored kind pushes it over.
+    const fullTitle = 'a'.repeat(LOCK_TITLE_MAX_CHARACTER_LENGTH);
+    const fullTeaser = 'b'.repeat(POST_MAX_CHARACTER_LENGTH - LOCK_TITLE_MAX_CHARACTER_LENGTH - 41);
+
+    it('disables Save when the stored kind pushes a full announcement over', () => {
+      renderEditLockKind('article', fullTitle);
+      act(() => mocks.composer.setContent(fullTeaser));
+
+      expect(screen.getByTestId('post-button')).toBeDisabled();
+    });
+
+    it('leaves Save enabled for the same announcement with no stored kind', () => {
+      renderEditLockKind(undefined, fullTitle);
+      act(() => mocks.composer.setContent(fullTeaser));
+
+      expect(screen.getByTestId('post-button')).toBeEnabled();
+    });
   });
 
   // The single most important rule: while the switch is on, the composer body is the content to be
@@ -737,7 +827,7 @@ describe('PostInput lock wiring', () => {
     expect(mocks.commitCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         authorId: 'alice',
-        content: JSON.stringify({ lock_title: 'My title', teaser_description: 'my teaser' }),
+        content: JSON.stringify({ lock_title: 'My title', teaser_description: 'my teaser', content_kind: 'note' }),
         lock: 'pubky://bob/pub/app.locks/L1.json',
       }),
     );
@@ -810,3 +900,5 @@ describe('PostInput lock wiring', () => {
     expect(screen.getByTestId('lock-card')).toBeInTheDocument(); // still configured for a retry
   });
 });
+
+vi.mock('@/hooks/useRequireAuth/useRequireAuth', () => ({ useRequireAuth: () => ({ waitForAuth: async () => true }) }));

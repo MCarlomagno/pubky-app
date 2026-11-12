@@ -134,7 +134,10 @@ export type TResponseBodyReadResult = { ok: true; body: string } | { ok: false; 
  * oversized, stalls, or dies mid-stream is a page we could not preview, not a bug, and must not
  * become a Sentry issue through `Err.*`.
  */
-export async function readResponseBody(response: Response): Promise<TResponseBodyReadResult> {
+export async function readResponseBody(
+  response: Pick<Response, 'body'>,
+  { maxBytes = MAX_RESPONSE_SIZE, timeoutMs = RESPONSE_READ_TIMEOUT_MS } = {},
+): Promise<TResponseBodyReadResult> {
   const reader = response.body?.getReader();
   if (!reader) {
     return { ok: false, reason: 'body_unreadable' };
@@ -146,7 +149,7 @@ export async function readResponseBody(response: Response): Promise<TResponseBod
   const timeoutId = setTimeout(() => {
     timedOut = true;
     void reader.cancel().catch(() => {});
-  }, RESPONSE_READ_TIMEOUT_MS);
+  }, timeoutMs);
 
   try {
     while (true) {
@@ -155,8 +158,9 @@ export async function readResponseBody(response: Response): Promise<TResponseBod
       if (done) break;
 
       totalBytes += value.byteLength;
-      if (totalBytes > MAX_RESPONSE_SIZE) {
-        await reader.cancel().catch(() => {});
+      if (totalBytes > maxBytes) {
+        // A hostile stream can leave cancellation pending; never await remote cleanup.
+        void reader.cancel().catch(() => {});
         return { ok: false, reason: 'body_too_large' };
       }
 
@@ -167,6 +171,7 @@ export async function readResponseBody(response: Response): Promise<TResponseBod
     return { ok: false, reason: timedOut ? 'body_timeout' : 'body_unreadable' };
   } finally {
     clearTimeout(timeoutId);
+    reader.releaseLock();
   }
 
   return { ok: true, body: new TextDecoder().decode(Buffer.concat(chunks)) };

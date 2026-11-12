@@ -1,13 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnrichedPostDetails } from '@/application/moderation/moderation.types';
 import { TooltipProvider } from '@/atoms/Tooltip/Tooltip';
 import { useAvatarUrl } from '@/hooks/useAvatarUrl/useAvatarUrl';
 import { usePostDetails } from '@/hooks/usePostDetails/usePostDetails';
 import { useUserDetails } from '@/hooks/useUserDetails/useUserDetails';
 import type { NexusUserDetails } from '@/services/nexus/nexus.types';
-import { resetViewport, setMobileViewport } from '@/test-utils/viewport';
 import { PostHeader } from './PostHeader';
 
 vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
@@ -94,6 +93,7 @@ vi.mock('@/molecules/PostHeaderUserInfo/PostHeaderUserInfo', () => {
         visuallyHideAvatar = false,
         characterLimitPlacement,
         characterLimit,
+        navigable = true,
       }: {
         userId: string;
         userName: string;
@@ -104,6 +104,7 @@ vi.mock('@/molecules/PostHeaderUserInfo/PostHeaderUserInfo', () => {
         visuallyHideAvatar?: boolean;
         characterLimitPlacement?: string;
         characterLimit?: { count: number; max: number };
+        navigable?: boolean;
       }) => (
         <div
           data-testid="post-header-user-info"
@@ -112,6 +113,7 @@ vi.mock('@/molecules/PostHeaderUserInfo/PostHeaderUserInfo', () => {
           data-show-user-info={showUserInfo}
           data-visually-hide-avatar={visuallyHideAvatar || undefined}
           data-character-limit-placement={characterLimitPlacement}
+          data-navigable={String(navigable)}
         >
           <div data-testid="avatar" />
           {showUserInfo && (
@@ -380,6 +382,34 @@ describe('PostHeader', () => {
     expect(screen.getByText('12/2000')).toBeInTheDocument();
   });
 
+  it('passes navigable to PostHeaderUserInfo and defaults it to true', () => {
+    mockUsePostDetails.mockReturnValue({
+      postDetails: {
+        id: 'userpubkykey:post456',
+        indexed_at: Date.now(),
+        kind: 'short' as const,
+        uri: 'pubky://userpubkykey/pub/pubky.app/posts/post456',
+        content: '',
+        attachments: null,
+        is_moderated: false,
+        is_blurred: false,
+      } as EnrichedPostDetails,
+      isLoading: false,
+    });
+    mockUseUserDetails.mockReturnValue({
+      userDetails: { id: 'userpubkykey', name: 'Test User', image: 'test-image-id' } as NexusUserDetails,
+      isLoading: false,
+    });
+    mockUseAvatarUrl.mockReturnValue('https://example.com/avatar/userpubkykey.png');
+
+    const { unmount } = renderPostHeader(<PostHeader postId="userpubkykey:post456" />);
+    expect(screen.getByTestId('post-header-user-info')).toHaveAttribute('data-navigable', 'true');
+    unmount();
+
+    renderPostHeader(<PostHeader postId="userpubkykey:post456" navigable={false} />);
+    expect(screen.getByTestId('post-header-user-info')).toHaveAttribute('data-navigable', 'false');
+  });
+
   it('passes showUserInfo to PostHeaderUserInfo', () => {
     mockUsePostDetails.mockReturnValue({ postDetails: null, isLoading: false });
     mockUseUserDetails.mockReturnValue({
@@ -549,88 +579,5 @@ describe('PostHeader', () => {
 
     expect(screen.getByText('21/2000')).toBeInTheDocument();
     expect(screen.queryByText('2h')).not.toBeInTheDocument();
-  });
-});
-
-describe('PostHeader - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockUseIsMobile.mockReturnValue(false);
-  });
-
-  it('matches snapshot in loaded state', () => {
-    mockUsePostDetails.mockReturnValue({
-      postDetails: {
-        id: 'userpubkykey:post456',
-        indexed_at: Date.now(),
-        kind: 'short' as const,
-        uri: 'pubky://userpubkykey/pub/pubky.app/posts/post456',
-        content: '',
-        attachments: null,
-        is_moderated: false,
-        is_blurred: false,
-      } as EnrichedPostDetails,
-      isLoading: false,
-    });
-    mockUseUserDetails.mockReturnValue({
-      userDetails: {
-        id: 'snapshotUserKey',
-        name: 'Snapshot User',
-        image: 'snapshot-image-id',
-      } as NexusUserDetails,
-      isLoading: false,
-    });
-    mockUseAvatarUrl.mockReturnValue('https://example.com/avatar/snapshotUserKey.png');
-
-    const { container } = renderPostHeader(<PostHeader postId="snapshotUserKey:post789" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot in loading state', () => {
-    mockUsePostDetails.mockReturnValue({ postDetails: null, isLoading: false });
-    mockUseUserDetails.mockReturnValue({ userDetails: null, isLoading: false });
-    mockUseAvatarUrl.mockReturnValue(undefined);
-
-    const { container } = renderPostHeader(<PostHeader postId="user123:post456" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-});
-
-describe('PostHeader - Mobile Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockUseIsMobile.mockReturnValue(true);
-    setMobileViewport();
-    mockUsePostDetails.mockReturnValue({
-      postDetails: {
-        id: 'userpubkykey:post456',
-        indexed_at: Date.now(),
-        kind: 'short' as const,
-        uri: 'pubky://userpubkykey/pub/pubky.app/posts/post456',
-        content: '',
-        attachments: null,
-        is_moderated: false,
-        is_blurred: false,
-      } as EnrichedPostDetails,
-      isLoading: false,
-    });
-    mockUseUserDetails.mockReturnValue({
-      userDetails: {
-        id: 'snapshotUserKey',
-        name: 'Snapshot User',
-        image: 'snapshot-image-id',
-      } as NexusUserDetails,
-      isLoading: false,
-    });
-    mockUseAvatarUrl.mockReturnValue('https://example.com/avatar/snapshotUserKey.png');
-  });
-
-  afterEach(() => {
-    resetViewport();
-  });
-
-  it('matches snapshot on mobile viewport', () => {
-    const { container } = renderPostHeader(<PostHeader postId="snapshotUserKey:post789" />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TagKind } from '@/application/tag/tag.types';
 import { TagController } from '@/controllers/tag/tag';
 import { useProfileStats } from '@/hooks/useProfileStats/useProfileStats';
+import { useRequireAuth } from '@/hooks/useRequireAuth/useRequireAuth';
 import { useTagCache } from '@/hooks/useTagCache/useTagCache';
 import type { Pubky } from '@/models/models.types';
-import { transformTagsForViewer } from '@/molecules/TaggedItem/TaggedItem.utils';
-import { toast } from '@/molecules/Toaster/toast';
+import { showTagWriteErrorToast, transformTagsForViewer } from '@/molecules/TaggedItem/TaggedItem.utils';
 import type { NexusTag } from '@/services/nexus/nexus.types';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import type { UseTaggedOptions, UseTaggedResult } from './useTagged.types';
@@ -107,10 +107,14 @@ export function useTagged(userId: string | null | undefined, options: UseTaggedO
     return allTagsWithIndex.map((item) => item.tag);
   }, [localTags, zeroTaggerTags, tagOrder]);
 
+  const { waitForAuth } = useRequireAuth();
+
   const handleTagAdd = useCallback(
     async (tagString: string): Promise<{ success: boolean; error?: string }> => {
       const revision = viewRevision.current;
       const label = tagString.trim();
+      if (!(await waitForAuth(label.toLowerCase()))) return { success: false };
+      if (viewRevision.current !== revision) return { success: false };
 
       if (!label) return { success: false, error: 'Tag label cannot be empty' };
       if (!userId) return { success: false, error: 'User ID is required' };
@@ -143,21 +147,22 @@ export function useTagged(userId: string | null | undefined, options: UseTaggedO
         });
 
         return { success: true };
-      } catch {
-        if (viewRevision.current !== revision) return { success: false };
-        toast({
-          variant: 'error',
-          description: 'Could not add tag',
-        });
+      } catch (error) {
+        // Only the prompt for a session the homeserver ended outlives the view (issue #2957, see the helper).
+        const viewClosed = viewRevision.current !== revision;
+        showTagWriteErrorToast(error, 'Could not add tag', { viewClosed });
+        if (viewClosed) return { success: false };
         return { success: false, error: 'Failed to add tag' };
       }
     },
-    [userId, viewerId, allTags],
+    [userId, viewerId, allTags, waitForAuth],
   );
 
   const handleTagToggle = useCallback(
     async (tag: { label: string; relationship?: boolean }): Promise<void> => {
       const revision = viewRevision.current;
+      if (!(await waitForAuth(tag.label.toLowerCase()))) return;
+      if (viewRevision.current !== revision) return;
       if (!userId || !viewerId) return;
 
       const currentTagIndex = allTags.findIndex((t) => t.label === tag.label);
@@ -207,23 +212,20 @@ export function useTagged(userId: string | null | undefined, options: UseTaggedO
             return next;
           });
         }
-      } catch {
-        if (viewRevision.current !== revision) return;
+      } catch (error) {
+        const viewClosed = viewRevision.current !== revision;
         // Rollback zero-tagger state on error
-        if (userIsTagger) {
+        if (userIsTagger && !viewClosed) {
           setZeroTaggerTags((prev) => {
             const next = new Map(prev);
             next.delete(labelLower);
             return next;
           });
         }
-        toast({
-          variant: 'error',
-          description: userIsTagger ? 'Could not remove tag' : 'Could not add tag',
-        });
+        showTagWriteErrorToast(error, userIsTagger ? 'Could not remove tag' : 'Could not add tag', { viewClosed });
       }
     },
-    [userId, viewerId, allTags, tagOrder],
+    [userId, viewerId, allTags, tagOrder, waitForAuth],
   );
 
   const hasMore =

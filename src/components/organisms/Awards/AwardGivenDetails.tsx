@@ -10,14 +10,12 @@ export function AwardGivenDetails({ award, back }: { award: AwardReceipt; back: 
   if (!awards.state)
     return (
       <div className="space-y-4">
+        <Button variant="ghost" size="sm" onClick={back}>
+          <ArrowLeft className="size-4" aria-hidden="true" /> All awards
+        </Button>
         <p role={awards.error ? 'alert' : 'status'} className="text-sm text-muted-foreground">
           {awards.error || 'Loading award…'}
         </p>
-        <div className="flex justify-end">
-          <Button variant="ghost" size="sm" onClick={back}>
-            <ArrowLeft className="size-4" aria-hidden="true" /> All awards
-          </Button>
-        </div>
       </div>
     );
   return (

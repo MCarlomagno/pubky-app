@@ -37,6 +37,14 @@ import {
 import { fallbackAvatarSprite } from './SocialGraph.avatars';
 import { fitGraphCamera, type GraphBounds } from './SocialGraph.camera';
 import {
+  focusedEdgeAlpha,
+  focusedNodeAlpha,
+  GRAPH_DEPTH_HOVER_SCALE,
+  graphHoverFocus,
+  paintNodeDepth,
+} from './SocialGraph.depth';
+import { packGraphComponents } from './SocialGraph.layout';
+import {
   chipMetrics,
   chipSprite,
   GRAPH_ASSET_READY,
@@ -77,6 +85,10 @@ type CanvasNode = NodeObject &
     fy?: number;
   };
 type CanvasLink = LinkObject & SocialGraphVisualEdge;
+
+// Scoped to the existing Arena position cache, so leaving the page releases it.
+// Only the last fully settled geometry can skip the simulation on remount.
+const settledLayouts = new WeakMap<Map<string, GraphPosition>, string>();
 
 function cachePositions(positions: Map<string, GraphPosition> | undefined, nodes: CanvasNode[]) {
   if (!positions) return;
@@ -156,6 +168,7 @@ const labelColor = (label: string): string => liftForDarkCanvas(generateRandomCo
  */
 export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(function SocialGraph(
   {
+    nodeDepth = false,
     nodes,
     edges,
     annotations,
@@ -180,11 +193,14 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
     onLinkClick,
     onUserHover,
     className,
+    fitPadding = 32,
+    packComponents = false,
   },
   ref,
 ) {
   // The reused imperative engine mutates simulation objects; retain its explicit memoization.
   'use no memo';
+  const nodeHoverScale = nodeDepth ? GRAPH_DEPTH_HOVER_SCALE : GRAPH_HOVER_SCALE;
   const containerRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<ForceGraphMethods | undefined>(undefined);
   const { width = 0, height = 0 } = useResizeObserver({
@@ -216,6 +232,8 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
   // Flips once the dynamically imported engine mounts and the ref is live;
   // effects keyed on it would otherwise fire against an empty ref
   const [engineReady, setEngineReady] = useState(false);
+  const [cachedLayoutKey, setCachedLayoutKey] = useState(() => (positions ? settledLayouts.get(positions) : undefined));
+  const configuredLayoutKey = useRef<string | null>(null);
   useEffect(() => {
     const container = containerRef.current;
     if (!engineReady || !container) return;
@@ -340,7 +358,10 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
   useEffect(() => {
     settledRef.current = false;
     // Capture settled positions and pins before a filter/layout/fullscreen remount.
-    return () => cachePositions(positions, graphData.nodes);
+    return () => {
+      if (positions && !settledRef.current) settledLayouts.delete(positions);
+      cachePositions(positions, graphData.nodes);
+    };
   }, [graphData, positions]);
 
   // Force tuning for design-px node sizes (avatars up to r32, chips ~100
@@ -353,10 +374,25 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
   const portraitArena = Boolean(annotations && width > 0 && width < 640 && height > width);
   const forceLayoutKey = JSON.stringify([
     portraitArena,
+    packComponents,
+    packComponents ? Math.round((width / Math.max(1, height)) * 10) : null,
     [...(annotations ?? [])].sort(([a], [b]) => a.localeCompare(b)),
     [...sizeTiers].sort(([a], [b]) => a.localeCompare(b)),
     [...(tagRanks ?? [])].sort(([a], [b]) => a.localeCompare(b)),
   ]);
+  const settledLayoutKey = JSON.stringify([
+    focusId,
+    forceLayoutKey,
+    nodes
+      .map((node) =>
+        node.kind === 'tag' || node.kind === 'profile_tag' ? [node.id, node.label, node.count] : [node.id],
+      )
+      .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    edges.map(edgeKey).sort(),
+  ]);
+  const restoreLayout =
+    cachedLayoutKey === settledLayoutKey &&
+    graphData.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y));
   const configureForces = useEffectEvent(() => {
     const fg = graphRef.current;
     if (!fg) return;
@@ -436,21 +472,34 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
             return POST_RADIUS + 6;
           }) as never,
         );
-        // Apply the portrait layout even when a cached graph has already cooled.
-        if (annotations) {
+      } catch {
+        // Collision is a nicety; the layout still works from charge + distance
+      }
+      if (cancelled) return;
+      configuredLayoutKey.current = settledLayoutKey;
+      // Returning to the same Arena graph reuses its settled coordinates.
+      // Changed connections, labels or orientation still get a fresh layout.
+      if (annotations) {
+        if (restoreLayout) {
+          cachePositions(positions, graphData.nodes);
+          if (positions) settledLayouts.set(positions, settledLayoutKey);
+          settledRef.current = true;
+          didInitialFit.current = true;
+          fitPaintedGraph();
+        } else {
+          setCachedLayoutKey(undefined);
+          if (positions) settledLayouts.delete(positions);
           settledRef.current = false;
           didInitialFit.current = false;
           fg.d3ReheatSimulation();
         }
-      } catch {
-        // Collision is a nicety; the layout still works from charge + distance
       }
     })();
     return () => {
       cancelled = true;
     };
   });
-  useEffect(() => configureForces(), [graphData, engineReady, focusId, forceLayoutKey]);
+  useEffect(() => configureForces(), [graphData, engineReady, settledLayoutKey]);
 
   const hoverNeighbors = useMemo(() => (hoverId ? adjacencyOf(hoverId, edges).add(hoverId) : null), [hoverId, edges]);
   // Advanced dimming mechanism (legend hover / social proof); the hover-lift
@@ -458,6 +507,14 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
   const highlightSet = spotlight ?? (edgeChipsOn ? hoverNeighbors : null);
 
   const nodeById = useMemo(() => new Map(graphData.nodes.map((n) => [n.id, n])), [graphData]);
+  const hoverFocus = useMemo(() => {
+    // An open popup or traced path retains its existing selection spotlight.
+    if (!nodeDepth || spotlight || pathIds || selectedId || edgeChipsOn) return null;
+    const amounts = reducedMotion
+      ? new Map(hoverId ? [[hoverId, 1]] : [])
+      : new Map([...hoverAmounts].filter(([id]) => nodeById.has(id)));
+    return graphHoverFocus(edges, amounts);
+  }, [nodeDepth, spotlight, pathIds, selectedId, edgeChipsOn, reducedMotion, hoverId, hoverAmounts, nodeById, edges]);
 
   // A hovered or selected tag lends its color to the lines that connect it;
   // hover wins so pointing at a second chip retargets immediately
@@ -498,13 +555,14 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
       let alpha = TIER_ALPHA[opacityTiers.get(anchor) ?? 'other'];
       // Explicitly added tag hubs have no owner cluster; keep them readable
       if (node.kind === 'tag') alpha = Math.max(alpha, TIER_ALPHA.direct);
+      if (hoverFocus) return focusedNodeAlpha(alpha, hoverFocus.strength, hoverFocus.nodes.get(node.id) ?? 0);
       if (anchor === hoverAnchor) {
         const progress = Math.min(1, (Date.now() - hoverLiftAt.current) / HOVER_LIFT_MS);
         alpha = alpha + (1 - alpha) * progress;
       }
       return alpha;
     },
-    [highlightSet, clusterAnchorOf, opacityTiers, hoverAnchor, annotations],
+    [highlightSet, clusterAnchorOf, opacityTiers, hoverAnchor, annotations, hoverFocus],
   );
 
   // Unordered "a|b" pair keys of the traced path, for the lime edge paint
@@ -626,9 +684,15 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
       ctx.translate(x, y);
       const selectedPost = node.kind === 'post' && node.id === selectedId;
       const hoverAmount = selectedPost ? 0 : (hoverAmounts.get(node.id) ?? 0);
-      const hoverScale = 1 + (GRAPH_HOVER_SCALE - 1) * hoverAmount;
+      const hoverScale = 1 + (nodeHoverScale - 1) * hoverAmount;
       ctx.scale(displayScale * hoverScale, displayScale * hoverScale);
       ctx.translate(-x, -y);
+      const depthAmount = reducedMotion ? Number(node.id === hoverId) : hoverAmount;
+      const paintDepth = (w: number, h: number, radius: number, layer: 'shadow' | 'lighting') => {
+        if (nodeDepth) {
+          paintNodeDepth(ctx, x - w / 2, y - h / 2, w, h, radius, theme.label, depthAmount, layer);
+        }
+      };
 
       // Birth / focus pulse: an expanding, fading ring
       const pulseStart = reducedMotion
@@ -652,6 +716,7 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
         }
 
         // Uploaded avatar when loaded, otherwise the app's generated fallback face.
+        paintDepth(r * 2, r * 2, r, 'shadow');
         ctx.beginPath();
         ctx.arc(x, y, r, 0, 2 * Math.PI);
         ctx.fillStyle = GRAPH_NODE_SURFACE;
@@ -665,7 +730,9 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
           ctx.clip();
           ctx.drawImage(img, x - r, y - r, r * 2, r * 2);
           ctx.restore();
+          paintDepth(r * 2, r * 2, r, 'lighting');
         } else {
+          paintDepth(r * 2, r * 2, r, 'lighting');
           ctx.fillStyle = '#FFFFFF';
           ctx.font = `600 ${Math.max(MIN_GRAPH_FONT_SIZE, r)}px "Inter Tight", sans-serif`;
           ctx.textAlign = 'center';
@@ -694,6 +761,7 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
         const scale = tagRankScale(rank);
         ctx.scale(scale, scale);
         ctx.translate(-x, -y);
+        paintDepth(w + rankWidth, h, 6, 'shadow');
         if (pulseStart) {
           const t = (Date.now() - pulseStart) / PULSE_MS;
           ctx.globalAlpha = Math.min(1, t * 2) * alpha;
@@ -717,7 +785,7 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
           ctx.textBaseline = 'middle';
           ctx.fillText(`#${rank}`, left + rankWidth / 2, y + 0.5);
         }
-        const sprite = chipSprite(node.label, count, accent, rank !== undefined);
+        const sprite = chipSprite(node.label, count, accent, rank !== undefined, nodeDepth ? theme.label : undefined);
         if (sprite) {
           ctx.drawImage(sprite.canvas, left + rankWidth, y - h / 2, w, h);
         } else {
@@ -727,8 +795,9 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
           ctx.fillStyle = GRAPH_NODE_SURFACE;
           ctx.fill();
         }
-        if (node.id === hoverId) {
+        if (nodeDepth ? depthAmount > 0 : node.id === hoverId) {
           ctx.save();
+          if (nodeDepth) ctx.globalAlpha *= depthAmount;
           ctx.beginPath();
           ctx.roundRect(left, y - h / 2, w + rankWidth, h, 6);
           ctx.clip();
@@ -778,10 +847,12 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
           const t = (Date.now() - pulseStart) / PULSE_MS;
           ctx.globalAlpha = Math.min(1, t * 2) * alpha;
         }
+        paintDepth(r * 2, r * 2, r, 'shadow');
         ctx.beginPath();
         ctx.arc(x, y, r, 0, 2 * Math.PI);
         ctx.fillStyle = GRAPH_NODE_SURFACE;
         ctx.fill();
+        paintDepth(r * 2, r * 2, r, 'lighting');
         const fillHoverAmount = selectedPost ? 0 : reducedMotion ? Number(node.id === hoverId) : hoverAmount;
         if (fillHoverAmount > 0) {
           ctx.fillStyle = `rgba(255,255,255,${0.12 * fillHoverAmount})`;
@@ -830,6 +901,8 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
       reducedMotion,
       assetVersion,
       nodes,
+      nodeDepth,
+      nodeHoverScale,
     ],
   );
 
@@ -842,7 +915,7 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
       ctx.save();
       ctx.translate(x, y);
       // Include the full hover size so the painted edge remains clickable.
-      ctx.scale(displayScale * GRAPH_HOVER_SCALE, displayScale * GRAPH_HOVER_SCALE);
+      ctx.scale(displayScale * nodeHoverScale, displayScale * nodeHoverScale);
       ctx.translate(-x, -y);
       if (process.env.NEXT_PUBLIC_DEBUG_MODE === 'true' && typeof window !== 'undefined') {
         // QA instrumentation: proves the shadow canvas actually paints every
@@ -892,7 +965,7 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
       ctx.fill();
       ctx.restore();
     },
-    [nodeRadius, nodeDisplayScale, coarsePointer, annotations, tagRanks],
+    [nodeRadius, nodeDisplayScale, coarsePointer, annotations, tagRanks, nodeHoverScale],
   );
 
   // Follow-edge alpha multipliers by density: spokes off the focus vs the mesh
@@ -930,6 +1003,10 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
       if (isPathLink(link)) return hexToRgba(theme.halo, 0.95);
       const source = endpointId(link.source);
       const target = endpointId(link.target);
+      const connected = hoverFocus
+        ? Math.max(hoverFocus.centers.get(source) ?? 0, hoverFocus.centers.get(target) ?? 0)
+        : 0;
+      const focusAlpha = hoverFocus ? focusedEdgeAlpha(hoverFocus.strength, connected) : 1;
       // An explicit edge spotlight dims by edge identity; otherwise links dim
       // when either endpoint is outside the node spotlight
       const dimmed = spotlightEdges
@@ -940,10 +1017,19 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
         const b = endpointNode(link.target);
         const tag = a?.kind === 'tag' || a?.kind === 'profile_tag' ? a : b;
         if (tag?.kind === 'tag' || tag?.kind === 'profile_tag') {
-          return hexToRgba(generateRandomColor(tag.label), tag.id === hoverId ? 0.64 : dimmed ? 0.04 : 0.32);
+          const alpha = hoverFocus
+            ? dimmed
+              ? 0.04
+              : 0.32 + connected * 0.32
+            : tag.id === hoverId
+              ? 0.64
+              : dimmed
+                ? 0.04
+                : 0.32;
+          return hexToRgba(generateRandomColor(tag.label), alpha * focusAlpha);
         }
       }
-      if (link.type === emphasizedEdgeType && !dimmed) return hexToRgba(theme.halo, 0.65);
+      if (link.type === emphasizedEdgeType && !dimmed) return hexToRgba(theme.halo, 0.65 * focusAlpha);
 
       if (!edgeChipsOn) {
         if (dimmed) return `rgba(${GRAPH_EDGE_RGB}, 0.04)`;
@@ -958,8 +1044,8 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
           alpha *= source === focusId || target === focusId ? followAlpha.spoke : followAlpha.mesh;
         }
         const tagLabel = tagEdgeLabel(highlightedTag, link);
-        if (tagLabel) return hexToRgba(labelColor(tagLabel), Math.max(alpha, TAG_EDGE_ALPHA));
-        return `rgba(${GRAPH_EDGE_RGB}, ${Number(alpha.toFixed(3))})`;
+        if (tagLabel) return hexToRgba(labelColor(tagLabel), Math.max(alpha, TAG_EDGE_ALPHA) * focusAlpha);
+        return `rgba(${GRAPH_EDGE_RGB}, ${Number((alpha * focusAlpha).toFixed(3))})`;
       }
 
       const alpha = dimmed ? 0.04 : 0.5;
@@ -1013,6 +1099,7 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
       highlightedTag,
       hoverId,
       emphasizedEdgeType,
+      hoverFocus,
     ],
   );
 
@@ -1285,58 +1372,107 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
     };
   }, [handleBackgroundClick]);
 
+  function paintedNodeBounds(node: CanvasNode, zoom: number): GraphBounds {
+    let halfWidth = nodeRadius(node);
+    let top = halfWidth;
+    let bottom = halfWidth;
+    if (node.kind === 'tag' || node.kind === 'profile_tag') {
+      const rank = node.kind === 'tag' ? tagRanks?.get(canonicalizeTagLabel(node.label)) : undefined;
+      const chip = chipMetrics(node.label, node.count, rank !== undefined);
+      halfWidth = ((chip.w + tagRankWidth(rank)) * tagRankScale(rank)) / 2;
+      top = bottom = (chip.h * tagRankScale(rank)) / 2;
+    } else {
+      const annotation = annotations?.get(node.id);
+      if (annotation) {
+        const layout = annotationLayout(annotation, node.kind === 'post', nodeRadius(node));
+        halfWidth = Math.max(halfWidth, layout.width / 2);
+        top = layout.top;
+        bottom = layout.bottom;
+      }
+    }
+    const scale = nodeDisplayScale(node, zoom) * nodeHoverScale;
+    return {
+      left: node.x! - halfWidth * scale,
+      right: node.x! + halfWidth * scale,
+      top: node.y! - top * scale,
+      bottom: node.y! + bottom * scale,
+    };
+  }
+
   function fitPaintedGraph() {
     const fg = graphRef.current;
     if (!fg) return;
-    const camera = fitGraphCamera(width, height, (zoom) => {
-      let bounds: GraphBounds | null = null;
-      for (const node of graphData.nodes) {
-        if (node.x === undefined || node.y === undefined) continue;
-        let halfWidth = nodeRadius(node);
-        let top = halfWidth;
-        let bottom = halfWidth;
-        if (node.kind === 'tag' || node.kind === 'profile_tag') {
-          const rank = node.kind === 'tag' ? tagRanks?.get(canonicalizeTagLabel(node.label)) : undefined;
-          const chip = chipMetrics(node.label, node.count, rank !== undefined);
-          halfWidth = ((chip.w + tagRankWidth(rank)) * tagRankScale(rank)) / 2;
-          top = bottom = (chip.h * tagRankScale(rank)) / 2;
-        } else {
-          const annotation = annotations?.get(node.id);
-          if (annotation) {
-            const layout = annotationLayout(annotation, node.kind === 'post', nodeRadius(node));
-            halfWidth = Math.max(halfWidth, layout.width / 2);
-            top = layout.top;
-            bottom = layout.bottom;
-          }
+    const camera = fitGraphCamera(
+      width,
+      height,
+      (zoom) => {
+        let bounds: GraphBounds | null = null;
+        for (const node of graphData.nodes) {
+          if (node.x === undefined || node.y === undefined) continue;
+          const rect = paintedNodeBounds(node, zoom);
+          bounds = bounds
+            ? {
+                left: Math.min(bounds.left, rect.left),
+                right: Math.max(bounds.right, rect.right),
+                top: Math.min(bounds.top, rect.top),
+                bottom: Math.max(bounds.bottom, rect.bottom),
+              }
+            : rect;
         }
-        const scale = nodeDisplayScale(node, zoom) * GRAPH_HOVER_SCALE;
-        const rect = {
-          left: node.x - halfWidth * scale,
-          right: node.x + halfWidth * scale,
-          top: node.y - top * scale,
-          bottom: node.y + bottom * scale,
-        };
-        bounds = bounds
-          ? {
-              left: Math.min(bounds.left, rect.left),
-              right: Math.max(bounds.right, rect.right),
-              top: Math.min(bounds.top, rect.top),
-              bottom: Math.max(bounds.bottom, rect.bottom),
-            }
-          : rect;
-      }
-      return bounds;
-    });
+        return bounds;
+      },
+      fitPadding,
+    );
     if (!camera) return;
     const duration = reducedMotion ? 0 : 400;
     fg.centerAt(camera.x, camera.y, duration);
     fg.zoom(camera.zoom, duration);
   }
 
+  function packDisconnectedGroups() {
+    // Never move a drag pin, or rearrange a graph while inspecting a connection.
+    if (!packComponents || graphData.nodes.some((node) => node.fx != null || node.fy != null)) return;
+    const positioned = graphData.nodes.filter((node) => Number.isFinite(node.x) && Number.isFinite(node.y));
+    let zoom = 1;
+    for (let pass = 0; pass < 4; pass++) {
+      const offsets = packGraphComponents(
+        positioned.map((node) => ({ id: node.id, bounds: paintedNodeBounds(node, zoom) })),
+        edges,
+        width - fitPadding * 2,
+        height - fitPadding * 2,
+        32 / Math.min(1, zoom),
+      );
+      if (!offsets.size) return;
+      for (const node of positioned) {
+        const offset = offsets.get(node.id)!;
+        node.x! += offset.x;
+        node.y! += offset.y;
+        node.vx = node.vy = 0;
+      }
+      const camera = fitGraphCamera(
+        width,
+        height,
+        (scale) => {
+          const bounds = positioned.map((node) => paintedNodeBounds(node, scale));
+          return {
+            left: Math.min(...bounds.map((rect) => rect.left)),
+            right: Math.max(...bounds.map((rect) => rect.right)),
+            top: Math.min(...bounds.map((rect) => rect.top)),
+            bottom: Math.max(...bounds.map((rect) => rect.bottom)),
+          };
+        },
+        fitPadding,
+      );
+      if (!camera || Math.abs(camera.zoom - zoom) < 0.01) break;
+      zoom = camera.zoom;
+    }
+    flushHitCanvas();
+  }
+
   const refitViewport = useEffectEvent(fitPaintedGraph);
   useEffect(() => {
     if (settledRef.current) refitViewport();
-  }, [width, height]);
+  }, [width, height, fitPadding]);
 
   useImperativeHandle(ref, (): SocialGraphHandle => ({
     zoomIn: () => graphRef.current?.zoom((graphRef.current?.zoom() ?? 1) * 1.4, reducedMotion ? 0 : 300),
@@ -1448,15 +1584,20 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
           onRenderFramePost={(ctx, globalScale) => paintCaptions(ctx, globalScale)}
           onEngineStop={() => {
             markEngineReady();
+            if (annotations && configuredLayoutKey.current !== settledLayoutKey) return;
+            if (!didInitialFit.current) packDisconnectedGroups();
             cachePositions(positions, graphData.nodes);
+            if (positions) settledLayouts.set(positions, settledLayoutKey);
             settledRef.current = true;
             if (!didInitialFit.current) {
               didInitialFit.current = true;
               fitPaintedGraph();
             }
           }}
-          warmupTicks={reducedMotion ? 120 : 0}
-          cooldownTicks={reducedMotion ? 0 : 120}
+          // Arena hides the canvas until it settles. Let its asynchronously
+          // configured collision forces run even with reduced motion enabled.
+          warmupTicks={reducedMotion && !annotations && !restoreLayout ? 120 : 0}
+          cooldownTicks={(reducedMotion && !annotations) || (restoreLayout && !engineReady) ? 0 : 120}
         />
       )}
     </div>

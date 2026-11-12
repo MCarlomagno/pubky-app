@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { AwardsContent } from '@/organisms/Awards/AwardsDialog';
+import { AwardsContent } from '@/organisms/Awards/AwardsContent';
 import { useProfileContext } from '@/providers/ProfileProvider/ProfileProvider';
 
 export function ProfileAwardsPage() {

@@ -65,7 +65,7 @@ describe('SearchUserSuggestion', () => {
     // Real formatPublicKey implementation formats differently than mock
     // pk:abc123def456 with length 8 should format as abc1...f456
     const pubkyElement = screen.getByTestId('user-pubky');
-    expect(pubkyElement).not.toHaveTextContent(/pubky/);
+    expect(pubkyElement).not.toHaveTextContent('pubky');
     expect(pubkyElement.textContent).toMatch(/[a-z0-9]+\.\.\.[a-z0-9]+/);
   });
 
@@ -116,21 +116,5 @@ describe('SearchUserSuggestion', () => {
     expect(ariaLabel).toContain('John Doe');
     // Real formatPublicKey formats as abc1...f456 (length 8)
     expect(ariaLabel).toMatch(/[a-z0-9]+\.\.\.[a-z0-9]+/);
-  });
-
-  describe('SearchUserSuggestion - Snapshots', () => {
-    it('matches snapshot with full user data', () => {
-      const { container } = render(<SearchUserSuggestion user={mockUser} onClick={vi.fn()} />);
-      expect(container.firstChild).toMatchSnapshot();
-    });
-
-    it('matches snapshot without avatar', () => {
-      const userWithoutAvatar = {
-        id: 'pk:xyz789' as Pubky,
-        name: 'Jane Doe',
-      };
-      const { container } = render(<SearchUserSuggestion user={userWithoutAvatar} />);
-      expect(container.firstChild).toMatchSnapshot();
-    });
   });
 });

@@ -34,7 +34,8 @@ const createMockReader = (chunks: Uint8Array[]) => {
       }
       return Promise.resolve({ done: true, value: undefined });
     }),
-    cancel: vi.fn(),
+    cancel: vi.fn().mockResolvedValue(undefined),
+    releaseLock: vi.fn(),
   };
 };
 

@@ -2,39 +2,57 @@ import type {
   LockFile,
   ReplicatedPost,
   TGuardedResource,
+  TLockPrice,
+  TSubmitProofResult,
   TUnlockedContent,
-  TVerificationStatus,
+  TVerificationTask,
 } from '@/services/locks/locks.types';
 
-/** Params to read or write the bundle id the reader saved for one lock (`/priv/social/purchases/<lockId>.json`). */
-export type TPurchaseBundleIdParams = {
+/** A payment lock as seen by one reader: the lock file, its public URL, and the reader. */
+export type TPaymentLockParams = {
   lockUrl: string;
   readerPubky: string;
-};
-
-/** A payment lock as seen by one reader: the lock file, its public URL, and the reader. */
-export type TPaymentLockParams = TPurchaseBundleIdParams & {
   lockFile: LockFile;
 };
 
 /**
- * Params to start a payment. `rejectBundleId` is a saved id known to have ended `failed`/`expired`;
- * it is never reused, a fresh one is minted instead.
+ * `isRetry`: the reader pressed Try again (or I completed the steps, or Check again). Only then may an
+ * ended id be replaced by a fresh one: an automatic start that waited behind another submission can find its id
+ * ended (the reader rejected it in Bitkit), and replacing it would send a request nobody asked for.
  */
-export type TStartPaymentParams = TPaymentLockParams & {
-  rejectBundleId: string | null;
-};
+export type TStartPaymentParams = TPaymentLockParams & { isRetry: boolean };
 
-/** The bundle id and lifecycle status returned by proof submission. */
-export type TStartPaymentResult = {
-  bundleId: string;
-  status: TVerificationStatus;
-};
+/**
+ * The saved bundle id a payment continues with, by the Lock Server's view of every id the reader
+ * saved for the lock. `reusable` carries the task (null when the server never received the
+ * submission). `terminal` means every saved id ended `failed`/`expired`, so only a fresh one can pay;
+ * `readerNotPayable` is true when the attempt that ended last failed for that reason.
+ * `region-blocked` means the Lock Server refused to look the saved ids up (HTTP 451): their state is
+ * unknown, and so is whether anything can be done from here.
+ */
+export type TResolvedPurchase =
+  | { kind: 'reusable'; bundleId: string; task: TVerificationTask | null }
+  | { kind: 'terminal'; bundleId: string; status: 'failed' | 'expired'; readerNotPayable: boolean }
+  | { kind: 'region-blocked' };
+
+/**
+ * The bundle id and lifecycle status returned by proof submission, or the ended one an automatic start
+ * found. `regionBlocked` means the Lock Server refused the submission (HTTP 451) because paid unlocks are
+ * not available in the reader's region, on the submission or on the lookup of a saved id: no payment was
+ * created, and the saved bundle id stays reusable. The id is absent when the refusal came from the lookup.
+ */
+export type TStartPaymentResult =
+  ({ bundleId: string; regionBlocked?: false } & TSubmitProofResult) | { bundleId?: string; regionBlocked: true };
 
 /** A submitted payment: the lock file and the bundle id the proof was submitted with. */
 export type TPaymentBundleParams = {
   lockFile: LockFile;
   bundleId: string;
+};
+
+/** `fresh`: start a new download instead of joining the one in flight for the same purchase. */
+export type TFetchPaidContentOptions = {
+  fresh?: boolean;
 };
 
 /** Params for reading the guarded content after unlock, authorized by `credential`. */
@@ -55,10 +73,13 @@ export type TReplicateUnlockedContentParams = {
   announcementUri: string;
 };
 
+/** A preview card renders an article's cover and none of its body media, so a preview read skips those bytes. */
+export type TPreviewRead = { preview?: boolean };
+
 export type TFetchReplicatedContentParams = {
   lockUrl: string;
   readerPubky: string;
-};
+} & TPreviewRead;
 
 export type TFetchUnlockedListParams = {
   readerPubky: string;
@@ -66,18 +87,22 @@ export type TFetchUnlockedListParams = {
 
 export type TFetchReplicatedAttachmentsParams = {
   post: ReplicatedPost;
-};
+} & TPreviewRead;
 
 export type TFetchOwnContentParams = {
+  lockUrl: string;
   lockFile: LockFile;
-};
+} & TPreviewRead;
 
 /**
- * The creator's payment lock configuration. `amountSats` stays a string end to end — the Lock
- * Server wants the amount as a positive integer string, not a number.
- * Keep this object boundary so future lock options can grow without changing every workflow signature.
+ * The viewer session a call started under. `isCurrent()` turns false once that viewer logged out or the
+ * account was replaced; a cache write is then skipped, so a late response cannot put a signed-out
+ * reader's content back into IndexedDB after logout cleared it (#2797).
  */
-export type TLockConfig = { amountSats: string };
+export type TViewerScope = { isCurrent?: () => boolean };
+
+/** The creator's price, in the selected denomination's smallest unit. */
+export type TLockConfig = TLockPrice;
 
 /**
  * One file to guard. The storage path is minted per upload, so the original filename is not part of
@@ -98,8 +123,11 @@ export type TLockContentFile = {
  * attachments land.
  */
 export type TCreateLockContentParams = {
-  /** Attachments (images, video, …). Uploaded first, so `buildPost` can reference their paths. */
-  attachments?: TLockContentFile[];
+  /**
+   * Attachments (images, video, …) as the author picked them. Cleaned like a normal upload, then
+   * uploaded first, so `buildPost` can reference their paths.
+   */
+  attachments?: File[];
   /**
    * Builds the JSON file holding the `PubkyAppPost` object from the uploaded attachment descriptors.
    * Called with an empty array when there are no attachments. `ownerPubky` is the account the guarded
@@ -110,3 +138,6 @@ export type TCreateLockContentParams = {
   /** How the content is gated. The criterion is assembled from it at publish time. */
   lockConfig: TLockConfig;
 };
+
+/** The announcement's top-level `lock` URL; the lock id is parsed from it. */
+export type TDeleteLockContentParams = { lockUrl: string };

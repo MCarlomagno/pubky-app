@@ -1,13 +1,14 @@
 import type { SpanJSON, TransactionEvent } from '@sentry/core';
 import type * as Sentry from '@sentry/nextjs';
 import { AppError, hasAppErrorInCauseChain } from '@/libs/error/error';
-import { ClientErrorCode, TimeoutErrorCode } from '@/libs/error/error.codes';
+import { AuthErrorCode, ClientErrorCode, TimeoutErrorCode } from '@/libs/error/error.codes';
 import { ErrorCategory, ErrorService } from '@/libs/error/error.types';
 import { HttpStatusCode } from '@/libs/http/http.types';
 import {
   EMAIL_PATTERN,
   EMAIL_REDACTED,
   HOMESERVER_EVENT_STREAM_SUBSCRIBE_OPERATION,
+  LOCKS_UNLOCK_POLL_CALL_SITES,
   NEXUS_POST_TAGS_PATH_PATTERN,
   PHONE_PATTERN,
   PHONE_REDACTED,
@@ -19,6 +20,7 @@ import {
   RAW_PUBKY_PATTERN,
   SENSITIVE_CONTEXT_KEYS,
   SENSITIVE_VALUE_REDACTED,
+  SENTRY_BLOCK_SELECTOR,
 } from './sentry.constants';
 
 function normalizeContextKey(key: string): string {
@@ -31,13 +33,17 @@ function isSensitiveContextKey(key: string): boolean {
 }
 
 function scrubSensitiveString(value: string): string {
-  return value
-    .replace(PUBKY_URI_PATTERN, PUBKY_REDACTED)
-    .replace(PUBKY_HTTP_HOST_PATTERN, PUBKY_REDACTED)
-    .replace(PUBKY_COMPACT_URI_PATTERN, PUBKY_REDACTED)
-    .replace(RAW_PUBKY_PATTERN, PUBKY_REDACTED)
-    .replace(EMAIL_PATTERN, EMAIL_REDACTED)
-    .replace(PHONE_PATTERN, PHONE_REDACTED);
+  return (
+    value
+      // Also protect queued breadcrumbs from older app bundles during an update.
+      .replace(/backup-recovery-phrase-word-[a-z]+-\d+/gi, 'backup-recovery-phrase-word-[redacted]')
+      .replace(PUBKY_URI_PATTERN, PUBKY_REDACTED)
+      .replace(PUBKY_HTTP_HOST_PATTERN, PUBKY_REDACTED)
+      .replace(PUBKY_COMPACT_URI_PATTERN, PUBKY_REDACTED)
+      .replace(RAW_PUBKY_PATTERN, PUBKY_REDACTED)
+      .replace(EMAIL_PATTERN, EMAIL_REDACTED)
+      .replace(PHONE_PATTERN, PHONE_REDACTED)
+  );
 }
 
 function getEndpointPath(endpoint: unknown): string | null {
@@ -61,6 +67,8 @@ function matchesEndpointPath(error: AppError, pattern: RegExp): boolean {
   return endpointPath ? pattern.test(endpointPath) : false;
 }
 
+const LOCKS_UNLOCK_POLL_CALL_SITE_SET: ReadonlySet<unknown> = new Set(Object.values(LOCKS_UNLOCK_POLL_CALL_SITES));
+
 /**
  * Expected-error drop rules (ADR-0015 §5.1 Challenge 3).
  *
@@ -73,6 +81,18 @@ function matchesEndpointPath(error: AppError, pattern: RegExp): boolean {
  * (`safeFetch`, homeserver `handleError`, ...) rather than a hand-built `new AppError(...)`.
  */
 const APP_ERROR_DROP_RULES: AppErrorDropRule[] = [
+  {
+    name: 'unusable-saved-grant',
+    reason:
+      'Known SDK restore outcomes require sign-in or finish pending cleanup (PR #2614). ' +
+      'Unreadable versions, storage failures and generic authentication failures remain reportable.',
+    matches: (error) =>
+      error.service === ErrorService.Homeserver &&
+      error.operation === 'restoreGrant' &&
+      error.category === ErrorCategory.Auth &&
+      error.code === AuthErrorCode.SESSION_EXPIRED &&
+      ['missing_local_grant', 'remote_logout_completed', 'invalid_grant'].includes(String(error.context?.reason)),
+  },
   {
     name: 'nexus-post-tags-404',
     reason: 'Low-value post-tags telemetry; Nexus retry behavior is preserved and other Nexus errors stay reportable.',
@@ -97,6 +117,21 @@ const APP_ERROR_DROP_RULES: AppErrorDropRule[] = [
       error.context?.reportSuppressed === true,
   },
   {
+    name: 'locks-unlock-poll-repeat-reports',
+    reason:
+      'While a reader waits in the Pay to Unlock modal, usePayToUnlock polls the verification task every 3 s and the ' +
+      'Paykit link every 1 s, so a Lock Server outage built one AppError per tick, ~240 events per 3-minute wait (issue ' +
+      '#2641). The loops back off and tag every failure after the first of a streak with context.reportSuppressed, ' +
+      'so the first failure of each outage stays reportable; untagged reads (the open-time lookup, the purchase ' +
+      'resume) and other Locks operations are untouched. A streak does not tell failures apart: a different failure ' +
+      'during one (a response the schema rejects after a run of 503s, say) is tagged too until the streak ends on an ' +
+      'answer, a return to the tab or a new wait, while a reader who opens the dialog afterwards reports it.',
+    matches: (error) =>
+      error.service === ErrorService.Locks &&
+      LOCKS_UNLOCK_POLL_CALL_SITE_SET.has(error.context?.callSite) &&
+      error.context?.reportSuppressed === true,
+  },
+  {
     name: 'aborted-requests',
     reason:
       'REQUEST_ABORTED is only produced by safeFetch when fetch rejects with an AbortError DOMException. When the ' +
@@ -107,15 +142,28 @@ const APP_ERROR_DROP_RULES: AppErrorDropRule[] = [
     matches: (error) => error.code === TimeoutErrorCode.REQUEST_ABORTED && error.context?.signalAborted === true,
   },
   {
+    name: 'shop-listing-metadata-transport',
+    reason:
+      'Shop listing previews are best-effort enrichment (PR #2835, review 4292696485). safeFetch constructs transport ' +
+      'errors before the service returns its generic preview, so an unavailable Shop otherwise creates an alert per crawl. ' +
+      'Keep these connection/timeout failures in local logs; Shop readiness, cleanup, auth and payment operations, ' +
+      'and non-transport errors on this operation remain reportable.',
+    matches: (error) =>
+      error.service === ErrorService.Shop &&
+      error.operation === 'fetchListingMetadata' &&
+      (error.category === ErrorCategory.Network || error.category === ErrorCategory.Timeout),
+  },
+  {
     name: 'homeserver-event-stream-connect',
     reason:
-      'The mute-list SSE subscribe drops routinely (homeserver deploys, idle timeouts, mobile backgrounding) and ' +
-      'MuteListSyncCoordinator reconnects with backoff by design. Connect failures reach here as ' +
+      'The shared homeserver SSE subscribe (mute list and notification last_read) drops routinely (homeserver ' +
+      'deploys, idle timeouts, mobile backgrounding) and HomeserverEventStreamCoordinator reconnects with backoff ' +
+      'by design. Connect failures reach here as ' +
       'handleError → httpStatusCodeToError(500) → Err.server(INTERNAL_ERROR) tagged with the subscribe operation ' +
       '(PUBKY-APP-11/1Y/6G/CX), or as Err.network(CONNECTION_FAILED) when the SDK cannot resolve the homeserver ' +
       "from PKARR first ('PkarrError', @synonymdev/pubky >= 0.10). Auth/validation failures on the same operation and every other Homeserver " +
-      'operation stay reportable, and the coordinator reports a persistent outage once via the ' +
-      "'muteListEventStreamExhausted' operation after MUTE_SYNC_STREAM_FAILURE_ALERT_THRESHOLD consecutive failures.",
+      'operation stay reportable, and the coordinator reports a persistent outage once via its own operation ' +
+      "('homeserverEventStreamExhausted') after HOMESERVER_EVENT_STREAM_FAILURE_ALERT_THRESHOLD.",
     matches: (error) =>
       error.service === ErrorService.Homeserver &&
       error.operation === HOMESERVER_EVENT_STREAM_SUBSCRIBE_OPERATION &&
@@ -234,8 +282,9 @@ function deepScrubTelemetryStrings<T>(value: T, seen: WeakSet<object>): T {
  * Defensive PII filter — redacts user-provided identifiers across application-owned
  * event surfaces (messages, exception values, breadcrumb data, extras, and AppError context).
  *
- * The browser/server initializers also set sendDefaultPii: false; this hook is a
- * second line of defense for application payloads we attach ourselves.
+ * SDK-side collection is already minimized by the `dataCollection` mapping in
+ * `getSentryInitBase()` (no IP inference, no `user.ip_address`, no IP-bearing headers);
+ * this hook is the second line of defense for application payloads we attach ourselves.
  */
 export function scrubSensitiveData(event: Sentry.ErrorEvent): Sentry.ErrorEvent | null {
   event.message = event.message ? scrubSensitiveString(event.message) : event.message;
@@ -334,6 +383,27 @@ export function scrubTransactionEvent(event: TransactionEvent): TransactionEvent
   // Tags are app-controlled operational labels; do not walk them as user payload.
 
   return event;
+}
+
+/**
+ * `beforeBreadcrumb` for every runtime. A `ui.*` breadcrumb (click, keypress, input) raised inside a
+ * `SENTRY_BLOCK_SELECTOR` subtree is dropped from the SDK breadcrumb trail, since its message is the target's id and
+ * classes. This does not reach Replay: its click events carry the same id and classes and never pass through
+ * `beforeBreadcrumb`, so position-only ids in blocked subtrees remain the required control. The hint carries the DOM
+ * event, or the element itself, the way the SDK's breadcrumbs integration reads it.
+ */
+export function dropBlockedUiBreadcrumb(
+  breadcrumb: Sentry.Breadcrumb,
+  hint?: Sentry.BreadcrumbHint,
+): Sentry.Breadcrumb | null {
+  if (!breadcrumb.category?.startsWith('ui.')) return breadcrumb;
+  // Also drop queued selectors from older bundles when the DOM hint is no longer available.
+  if (breadcrumb.message?.includes('backup-recovery-phrase')) return null;
+  if (typeof Element === 'undefined') return breadcrumb;
+  const source: unknown = hint?.event;
+  const target: unknown = source instanceof Event ? source.target : source;
+  if (target instanceof Element && target.closest(`${SENTRY_BLOCK_SELECTOR}, .sentry-ignore`)) return null;
+  return breadcrumb;
 }
 
 /**

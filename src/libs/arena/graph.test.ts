@@ -32,6 +32,48 @@ const person = (id: string): UserStreamUser => ({
 });
 
 describe('Arena graph projection', () => {
+  it('keeps shared tags first and fills uncovered posts with one cached representative tag', () => {
+    const input = metadata();
+    input.postTags.set('a:p', ['solo-a', 'shared']);
+    input.postTags.set('b:p', ['shared']);
+    input.postTags.set('c:p', [' Design ', 'design', 'extra']);
+    const ideas = rankArenaIdeas(
+      ['a:p', 'b:p', 'c:p', 'd:p'].map((id) => post(id)),
+      'popular',
+    );
+    const graph = arenaPostsToGraph(ideas, input, null);
+    expect(graph.nodes.filter((node) => node.kind === 'tag')).toEqual([
+      { kind: 'tag', id: 'tag:shared', label: 'shared', count: 2 },
+      { kind: 'tag', id: 'tag:design', label: 'design', count: 1 },
+    ]);
+    expect(graph.edges.filter((edge) => edge.type === 'TAGGED').map(({ source, target }) => [source, target])).toEqual([
+      ['tag:shared', 'post:a:p'],
+      ['tag:shared', 'post:b:p'],
+      ['tag:design', 'post:c:p'],
+    ]);
+    expect(graph.nodes.filter((node) => node.kind === 'post')).toHaveLength(4);
+    expect(
+      arenaPostsToGraph(ideas, input, 'selected')
+        .nodes.filter((node) => node.kind === 'tag')
+        .map((node) => node.id),
+    ).toEqual(['tag:selected', 'tag:shared']);
+  });
+
+  it('caps representative tags and prioritizes shared tags over higher-ranked singletons', () => {
+    const input = metadata();
+    const ideas = rankArenaIdeas(
+      Array.from({ length: 10 }, (_, index) => post(`a:p${index}`, { tags: 20 - index })),
+      'popular',
+    );
+    ideas.forEach((idea, index) => input.postTags.set(idea.id, [`topic${index}`, ...(index >= 8 ? ['shared'] : [])]));
+    const graph = arenaPostsToGraph(ideas, input, null);
+    const tags = graph.nodes.filter((node) => node.kind === 'tag');
+    expect(tags).toHaveLength(8);
+    expect(tags[0]).toMatchObject({ id: 'tag:shared', count: 2 });
+    expect(tags.slice(1).map((node) => node.id)).toEqual(Array.from({ length: 7 }, (_, index) => `tag:topic${index}`));
+    expect(graph.nodes.filter((node) => node.kind === 'post')).toHaveLength(10);
+  });
+
   it('preserves the ranked ten and sanitized previews without adding outside reply/repost parents', () => {
     const ranked = rankArenaIdeas(
       Array.from({ length: 12 }, (_, index) =>

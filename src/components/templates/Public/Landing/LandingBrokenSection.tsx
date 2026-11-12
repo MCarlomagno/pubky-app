@@ -1,7 +1,7 @@
 import { Container } from '@/atoms/Container/Container';
 import { Heading } from '@/atoms/Heading/Heading';
 import { Typography } from '@/atoms/Typography/Typography';
-import { PAGE_GUTTER_CLASS } from '@/config/layoutClasses';
+import { CONTENT_GUTTER_CLASS } from '@/config/layoutClasses';
 import { cn } from '@/libs/utils/utils';
 import { LANDING_NEXT_SECTION_ID } from './Landing.constants';
 import { LandingBrokenPoster } from './LandingBrokenPoster';
@@ -51,7 +51,7 @@ const FEATURES: Array<{
 export function LandingBrokenSection() {
   return (
     <section id={LANDING_NEXT_SECTION_ID} className="relative z-0 min-h-svh scroll-mt-[48px] py-10 sm:py-24">
-      <Container size="container" className={cn('gap-10', PAGE_GUTTER_CLASS)}>
+      <Container size="container" className={cn('gap-10', CONTENT_GUTTER_CLASS)}>
         <Container className="mx-0 max-w-[760px] gap-5">
           <Typography as="span" size="xs" className="text-brand tracking-[1.2px] uppercase">
             {'The problem'}
@@ -80,7 +80,7 @@ export function LandingBrokenSection() {
               <div
                 className={`pointer-events-none absolute hidden max-w-[82%] rounded-md bg-brand px-5 py-4 opacity-0 shadow-[0_50px_100px_rgba(0,0,0,0.8)] transition-opacity duration-300 ease-out group-hover:opacity-100 lg:block ${bubbleClassName}`}
               >
-                <Typography size="sm" className="text-background">
+                <Typography size="sm" className="text-brand-foreground">
                   {description}
                 </Typography>
                 <span className={`absolute size-5 rotate-45 bg-brand ${tipClassName}`} aria-hidden="true" />

@@ -56,14 +56,14 @@ describe('FeedbackApplication', () => {
   });
 
   describe('submit', () => {
-    it('should build email correctly from pubky', async () => {
+    it('does not attribute a submission to the supplied account', async () => {
       const input = createFeedbackInput();
       const createOrFindContactSpy = vi.spyOn(ChatwootService, 'createOrFindContact');
 
       await FeedbackApplication.submit(input);
 
       expect(createOrFindContactSpy).toHaveBeenCalledWith(
-        `${testData.userPubky}@pubky.app`,
+        expect.stringMatching(/^anonymous-[a-f0-9-]+@arena\.invalid$/),
         expect.any(String),
         expect.any(Number),
       );
@@ -119,8 +119,8 @@ describe('FeedbackApplication', () => {
       await FeedbackApplication.submit(input);
 
       expect(createOrFindContactSpy).toHaveBeenCalledWith(
-        `${testData.userPubky}@pubky.app`,
-        testData.userName,
+        expect.stringMatching(/^anonymous-[a-f0-9-]+@arena\.invalid$/),
+        'Anonymous Arena submission',
         CHATWOOT_INBOX_IDS.FEEDBACK,
       );
     });
@@ -150,7 +150,7 @@ describe('FeedbackApplication', () => {
         expect.any(String),
         expect.any(Number),
         expect.any(Number),
-        `${CHATWOOT_FEEDBACK_MESSAGE_PREFIX}\n\nCustom feedback message`,
+        `Anonymous submission. Sender identity has not been verified.\n\n${CHATWOOT_FEEDBACK_MESSAGE_PREFIX}\n\nCustom feedback message`,
       );
     });
 

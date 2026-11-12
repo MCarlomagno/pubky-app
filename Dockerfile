@@ -1,5 +1,5 @@
 # Stage 1: Dependencies
-FROM node:lts-alpine AS deps
+FROM node:24.22.2-alpine AS deps
 RUN apk add --no-cache libc6-compat
 
 WORKDIR /app
@@ -11,7 +11,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # Stage 2: Builder
-FROM node:lts-alpine AS builder
+FROM node:24.22.2-alpine AS builder
 
 WORKDIR /app
 
@@ -39,6 +39,11 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 # Enable standalone output for Docker builds
 ENV NEXT_STANDALONE=true
+
+# `next build --webpack` exceeds Node's default ~2GB heap inside this image
+# (pubky-stack CI: JavaScript heap out of memory, then SIGABRT). Raise the
+# old-space limit for the build. The runner stage does not inherit this ENV.
+ENV NODE_OPTIONS=--max-old-space-size=4096
 
 # Build the application
 RUN npm run build
@@ -69,7 +74,7 @@ RUN if [ -n "$SENTRY_AUTH_TOKEN" ] && [ -n "$SENTRY_ORG" ] && [ -n "$SENTRY_PROJ
 RUN find .next/static -name '*.map' -type f -delete
 
 # Stage 3: Runner
-FROM node:lts-alpine AS runner
+FROM node:24.22.2-alpine AS runner
 
 WORKDIR /app
 
@@ -105,7 +110,7 @@ ENV HOSTNAME="0.0.0.0"
 
 # Runtime configuration (PUBLIC values, NOT secrets) is supplied per-environment at container
 # runtime (Ansible / docker compose / k8s). With NODE_ENV=production the app fails fast (at boot)
-# if any of the REQUIRED network values are missing rather than silently falling back to staging
+# if any of the REQUIRED network values or the Shop destination are missing rather than silently falling back to staging
 # defaults. Optional/defaulted PUBKY_RUNTIME_* values can override deployer-facing public config
 # without rebuilding the image. See docs/environment.md and src/libs/runtime-config.
 #

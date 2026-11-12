@@ -20,7 +20,6 @@ const eslintConfig = [
       '**/dist/**',
       '**/.turbo/**',
       '**/coverage/**',
-      '**/__snapshots__/**',
       '*.config.js',
       '*.config.mjs',
       '*.config.ts',
@@ -178,6 +177,19 @@ const eslintConfig = [
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
       'no-restricted-syntax': 'off',
+    },
+  },
+  {
+    files: ['**/*.vrt.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          property: 'toMatchScreenshot',
+          message:
+            'Capture through matchVrtFrameScreenshot / matchVrtElementScreenshot from @/test-utils/vrt so every baseline uses the shared capture scale.',
+        },
+      ],
     },
   },
 ];

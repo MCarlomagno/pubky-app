@@ -8,6 +8,8 @@ export interface ClickableTagsListProps {
   taggedId: string;
   /** The kind of the tagged entity */
   taggedKind: TagKind;
+  /** Optional second entity whose tags merge into the list (read-only; writes go to `taggedId`) */
+  mergeTaggedId?: string;
   /** Optional: pre-loaded tags (if not provided, will fetch from IndexedDB) */
   tags?: NexusTag[];
   /** Maximum tag count shared by the display list and add-tag input. */
@@ -42,8 +44,11 @@ export interface ClickableTagsListProps {
   onTagClick?: (tag: TagWithAvatars, index: number, event: MouseEvent) => void;
   /** Callback when a tag close button is clicked */
   onTagClose?: (tag: TagWithAvatars, index: number, event: MouseEvent) => void;
-  /** Callback when a new tag is added. If not provided, uses internal handleTagAdd. */
-  onTagAdd?: (label: string) => void;
+  /**
+   * Callback when a new tag is added. If not provided, uses internal handleTagAdd. A result of
+   * `{ success: false }` keeps the typed label in the input; anything else clears it.
+   */
+  onTagAdd?: (label: string) => void | Promise<unknown>;
   /** Callback when add button is clicked */
   onAddButtonClick?: () => void;
 }

@@ -1,7 +1,21 @@
 .gallery {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+}
+.gallery > * {
+  border: 0 solid color-mix(in oklab, var(--border) 50%, transparent);
+}
+.gallery:not(.galleryUser) > :not(:nth-child(3n + 1)),
+.galleryUser > :not(:nth-child(4n + 1)) {
+  border-left-width: 1px;
+}
+.gallery:not(.galleryUser) > :nth-child(n + 4),
+.galleryUser > :nth-child(n + 5) {
+  border-top-width: 1px;
+}
+.sections > section + section {
+  border-top: 1px solid color-mix(in oklab, var(--border) 50%, transparent);
+  padding-top: 24px;
 }
 .card {
   cursor: pointer;
@@ -13,35 +27,51 @@
   justify-content: center;
   gap: 8px;
   min-width: 0;
-  border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 0;
   padding: 16px 8px;
-  background: var(--card);
+  background: transparent;
   color: var(--card-foreground);
-  transition: background 0.18s;
-}
-.card:hover,
-.card:focus-visible {
-  background: var(--accent);
 }
 .card img {
-  width: clamp(60px, 12vw, 112px);
+  width: clamp(90px, 18vw, 168px);
   height: auto;
   transition: transform 0.18s;
+}
+.detailBackdrop {
+  --arena-topic-color: var(--brand);
+  position: absolute;
+  inset: 0;
+  z-index: -10;
+  overflow: hidden;
+  pointer-events: none;
 }
 .detailArt,
 .recognitionCard img {
   transition: transform 0.18s;
 }
+.detailArtShadow {
+  position: relative;
+  isolation: isolate;
+}
+.detailArtShadow::before {
+  content: '';
+  position: absolute;
+  inset-inline: -20%;
+  bottom: 2%;
+  height: 44%;
+  border-radius: 50%;
+  background: rgb(0 0 0);
+  filter: blur(24px);
+  z-index: -10;
+  pointer-events: none;
+}
 .card:hover img,
+.card:focus-visible img,
 .recognitionCard:hover img,
 .detailArt:hover {
   transform: scale(1.2) rotate(-14deg);
 }
 @media (max-width: 380px) {
-  .gallery {
-    gap: 6px;
-  }
   .card {
     padding: 12px 4px;
   }
@@ -59,10 +89,23 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .galleryUser img {
-  width: 88px;
+  width: 132px;
 }
-@media (max-width: 480px) {
+@media (width < 640px) {
+  .gallery,
   .galleryUser {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gallery:not(.galleryUser) > :nth-child(n),
+  .galleryUser > :nth-child(n) {
+    border-width: 0;
+  }
+  .gallery:not(.galleryUser) > :nth-child(even),
+  .galleryUser > :nth-child(even) {
+    border-left-width: 1px;
+  }
+  .gallery:not(.galleryUser) > :nth-child(n + 3),
+  .galleryUser > :nth-child(n + 3) {
+    border-top-width: 1px;
   }
 }

@@ -40,9 +40,9 @@ export function ArenaGraphConnection({
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="max-w-64 gap-2 px-2 text-xs"
+          className="max-w-64 gap-2 bg-transparent px-2 text-xs shadow-none hover:bg-transparent"
           data-arena-no-grow
           aria-label={`Show your connection to ${name}`}
           aria-pressed={open}

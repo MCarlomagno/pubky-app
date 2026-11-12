@@ -6,15 +6,51 @@ env:
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Viewport(s) to run the specs against'
+        type: choice
+        options:
+          - desktop
+          - mobile
+          - both
+        default: desktop
   push:
     branches:
       - master
       - dev
+    # Run on everything except a short exclude list of paths that can change
+    # neither the app image nor the specs, so a new input triggers the suite
+    # by default (running too often is the safe failure). Same list as
+    # .github/scripts/docker-content-tag.sh, minus cypress/ (specs must run).
+    # Later patterns win, so the last two re-include the workflows this suite
+    # and its image build consume.
+    paths:
+      - '**'
+      # Covered by '**'; listed because both feed the spec jobs' npm ci
+      # (patch-package) and the node_modules cache key.
+      - 'patches/**'
+      - '.npmrc'
+      - '!docs/**'
+      - '!.agents/**'
+      - '!.claude/**'
+      - '!.codex/**'
+      - '!.cursor/**'
+      - '!.greptile/**'
+      - '!**/*.md'
+      - '!.github/workflows/**'
+      - '.github/workflows/e2e-test.yml'
+      - '.github/workflows/build-docker-image.yml'
+  schedule:
+    # Mobile only, on the default branch (dev): 03:00 UTC Monday to Friday, i.e. Sunday to Thursday
+    # night, so results are ready on week-day mornings.
+    - cron: '0 3 * * 1-5'
 
 jobs:
   rebuild_images:
     name: Getting images to rebuild
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     outputs:
       homeserver-testnet_tag: ${{ steps.set_tag.outputs.homeserver-testnet_tag }}
       pubky-nexus_tag: ${{ steps.set_tag.outputs.pubky-nexus_tag }}
@@ -34,7 +70,7 @@ jobs:
 
     steps:
       - name: Checkout pubky-stack
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: pubky/pubky-stack
           ref: ${{ env.pubky_stack_ref }}
@@ -82,41 +118,54 @@ jobs:
           build_args: ${{ matrix.build_args }}
         if: ${{ steps.check_image.outputs.exists != 'true' }}
 
-  set_vars_pubky_app:
-    name: Set vars for Pubky App
-    runs-on: ubuntu-latest
-    outputs:
-      env: ${{ steps.set_vars.outputs.env }}
-      platforms: ${{ steps.set_vars.outputs.platforms }}
-    steps:
-      - name: Set Vars
-        id: set_vars
-        run: |
-          echo platforms=${{ env.platforms }} >> $GITHUB_OUTPUT
-
   rebuild_pubky_app:
-    needs: [ set_vars_pubky_app ]
     uses: ./.github/workflows/build-docker-image.yml
     with:
-      platforms: ${{ needs.set_vars_pubky_app.outputs.platforms }}
+      # The env context is not available in a reusable-call `with`, so the
+      # platform is a literal here (matches the env.platforms value).
+      platforms: linux/amd64
+      # Content-hash tag: skip the build entirely when no Docker build input
+      # changed since the last e2e build.
+      tag_mode: content
     secrets: inherit
 
   e2e-test:
     name: End-to-End Tests
     runs-on: ubuntu-latest
-    needs: [rebuild_images, rebuild_pubky_app]
+    timeout-minutes: 40
+    # Intentionally not needs: rebuild_pubky_app. The spec jobs do their own
+    # setup (checkout, npm ci, infra services) while the app image is still
+    # building, then poll the registry for it (see the wait step below), so
+    # setup overlaps the build instead of starting after it.
+    needs: [rebuild_images]
     env:
       HOMESERVER_TAG: ${{ needs.rebuild_images.outputs.homeserver-testnet_tag }}
-      PUBKY_APP_TAG: ${{ needs.rebuild_pubky_app.outputs.image_tag }}
       PUBKY_NEXUS_TAG: ${{ needs.rebuild_images.outputs.pubky-nexus_tag }}
     permissions:
       contents: read
       statuses: write
+      # read the app build job's status for a fast-fail while polling the image
+      actions: read
     strategy:
       fail-fast: false
       matrix:
         browser: [chrome]
-        spec: ["contacts.cy.ts", "feed.cy.ts", "notifications.cy.ts", "onboarding.cy.ts", "posts.cy.ts", "profile.cy.ts", "search.cy.ts", "settings.cy.ts", "collections.cy.ts"]
+        # The nightly run is mobile only. Push runs have no inputs, so they resolve to desktop only.
+        viewport: ${{ fromJSON(github.event_name == 'schedule' && '["mobile"]' || inputs.target == 'both' && '["desktop","mobile"]' || format('["{0}"]', inputs.target || 'desktop')) }}
+        spec: ["contacts.cy.ts", "feed.cy.ts", "notifications.cy.ts", "onboarding.cy.ts", "posts.cy.ts", "profile.cy.ts", "search.cy.ts", "settings.cy.ts", "collections.cy.ts", "pagination.cy.ts", "collections-pagination.cy.ts", "deep-links.cy.ts", "locks.cy.ts"]
+        # Phones run a smoke subset: the `itMobile` tests (cypress/support/mobile.ts). These specs
+        # have none, because every phone-only path they reach is covered by the specs that remain.
+        exclude:
+          - viewport: mobile
+            spec: contacts.cy.ts
+          - viewport: mobile
+            spec: onboarding.cy.ts
+          - viewport: mobile
+            spec: collections.cy.ts
+          - viewport: mobile
+            spec: collections-pagination.cy.ts
+          - viewport: mobile
+            spec: locks.cy.ts
 
     steps:
       - name: Validate envs from rebuild_images job
@@ -126,18 +175,13 @@ jobs:
             exit 1
           fi
 
-          if [ -z "${{ env.PUBKY_APP_TAG }}" ]; then
-            echo "Error: env PUBKY_APP_TAG is empty!"
-            exit 1
-          fi
-
           if [ -z "${{ env.PUBKY_NEXUS_TAG }}" ]; then
             echo "Error: env PUBKY_NEXUS_TAG is empty!"
             exit 1
           fi
 
       - name: Checkout pubky-stack
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: pubky/pubky-stack
           ref: ${{ env.pubky_stack_ref }}
@@ -149,30 +193,69 @@ jobs:
           # see https://github.com/actions/checkout/issues/183
 
       - name: Checkout this repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: pubky-app
+          # Blobless partial clone. The negation drops only VRT baseline PNGs
+          # under src/test/vrt/**/__screenshots__. VRT workflows still fetch them.
+          # git ls-tree (docker-content-tag.sh) still sees every blob id, so the
+          # content tag does not change.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/src/test/vrt/**/__screenshots__
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: 'pubky-app/.nvmrc'
-          cache: 'npm'
-          cache-dependency-path: 'pubky-app/package-lock.json'
+      - name: Resolve the pubky-app image tag
+        id: app_tag
+        working-directory: pubky-app
+        run: |
+          # Content hash of every input the Docker build can consume; single
+          # implementation shared with build-docker-image.yml (tag_mode: content).
+          echo "content_tag=$(bash .github/scripts/docker-content-tag.sh '${{ env.platforms }}')" >> $GITHUB_OUTPUT
 
-      - name: Cache node modules
-        uses: actions/cache@v4
+      # The Cypress binary lives outside node_modules; cache it alongside so a hit
+      # can skip `npm ci` (which is what downloads it) entirely.
+      - name: Restore node_modules cache
+        id: node-modules
+        uses: actions/cache/restore@v6
         with:
           path: |
             pubky-app/node_modules
-            pubky-app/.next/cache
-          key: ${{ runner.os }}-node-${{ hashFiles('pubky-app/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-
+            ~/.cache/Cypress
+          # `v2` is the cache format (v2 caches a verified Cypress binary). `.npmrc` matches
+          # nothing until the file exists.
+          key: e2e-node-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubky-app/.nvmrc', 'pubky-app/package.json', 'pubky-app/package-lock.json', 'pubky-app/.npmrc', 'pubky-app/patches/*.patch') }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: 'pubky-app/.nvmrc'
+          cache: ${{ steps.node-modules.outputs.cache-hit != 'true' && 'npm' || '' }}
+          cache-dependency-path: 'pubky-app/package-lock.json'
 
       - name: Install Cypress dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
         working-directory: pubky-app
         run: npm ci
+
+      # Verifying writes `verified: true` beside the binary, so jobs that restore the cache skip the
+      # first-launch smoke test. Here it runs before the stack starts, on an idle runner.
+      - name: Verify the Cypress binary
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        working-directory: pubky-app
+        run: npx --no-install cypress verify
+        env:
+          CYPRESS_VERIFY_TIMEOUT: 120000
+
+      - name: Save node_modules cache
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            pubky-app/node_modules
+            ~/.cache/Cypress
+          key: ${{ steps.node-modules.outputs.cache-primary-key }}
 
       - name: Login to registry
         uses: pubky/ci-workflows/.github/actions/docker/registry_login@main
@@ -196,12 +279,50 @@ jobs:
         working-directory: pubky-stack/docker
         run: |
           cp .env-sample .env
+          printf '\nPUBKY_RUNTIME_SHOP_URL=%s\n' 'https://shop.staging.pubky.app/marketplace' >> .env
+          # Poll Nexus for notifications more often than the 8888ms app default so
+          # specs do not sit on multi-second poll ticks between actions (E2E stack
+          # only). Set on the pubky-app service alone via a compose override, which
+          # compose merges automatically. Fail loudly rather than clobber an
+          # override file if the stack ever ships one.
+          if [ -f docker-compose.override.yml ]; then
+            echo 'docker-compose.override.yml already exists in pubky-stack; merge the PUBKY_RUNTIME_* poll interval into it instead of overwriting.'
+            exit 1
+          fi
+          cat > docker-compose.override.yml <<'EOF'
+          services:
+            pubky-app:
+              environment:
+                PUBKY_RUNTIME_NOTIFICATION_POLL_INTERVAL_MS: "2000"
+          EOF
 
-      - name: Run pubky-stack
+      # Locks needs Pubky Ring, Bitkit and a Lock / Paykit Server, none of which run in CI: the Locks
+      # spec alone runs the app against a stubbed Lock Server (see the script and locks.cy.ts).
+      - name: Enable the stubbed Locks boundary for the Locks spec
+        if: matrix.spec == 'locks.cy.ts'
         working-directory: pubky-stack/docker
-        run: docker compose up -d --no-build homeserver nexusd nexus-neo4j nexus-redis pubky-app postgres
+        run: bash ../../pubky-app/.github/scripts/e2e-enable-locks-stub.sh
+
+      # pubky-stack@staging pins a homeserver that defaults to signup_mode = "open".
+      # Open mode rejects signup token generation, so the invite continue button stays disabled.
+      - name: Require signup tokens for e2e invite codes
+        working-directory: pubky-stack/docker
+        run: |
+          sed -i 's/signup_mode = "open"/signup_mode = "token_required"/' homeserver.config.toml
+          grep -q 'signup_mode = "token_required"' homeserver.config.toml || {
+            echo 'Error: homeserver.config.toml is missing signup_mode = "token_required"'
+            exit 1
+          }
+
+      # Start the infra services first; pubky-app follows once its image exists.
+      # Compose interpolates every service at config load, so PUBKY_APP_TAG must be
+      # set here even though the pubky-app service is not started in this step.
+      - name: Run pubky-stack infra services
+        working-directory: pubky-stack/docker
+        run: docker compose up -d --no-build homeserver nexusd nexus-neo4j nexus-redis postgres
         env:
           REGISTRY: ${{ env.registry }}
+          PUBKY_APP_TAG: ${{ steps.app_tag.outputs.content_tag }}
 
       - name: Wait for dockerised pubky-stack to start
         run: |
@@ -222,40 +343,26 @@ jobs:
 
           echo "Service is ready."
 
-      # TEMP WORKAROUND: nexusd does not create the RediSearch `postContentIdx` index at
-      # startup (only via `nexusd db migration run`), so full-text post search returns 500
-      # ("No such index postContentIdx") on a fresh stack. Run the migrations once after the
-      # stack is up. The migration CLI ignores `--config-dir` and reads
-      # ~/.pubky-nexus/migrations/config.toml, which defaults to localhost, so write a config
-      # pointing at the compose service hostnames first. Remove once Nexus creates the index
-      # on startup.
-      - name: Run Nexus DB migrations (create postContentIdx)
-        run: |
-          docker exec nexusd sh -c 'mkdir -p /root/.pubky-nexus/migrations && cat > /root/.pubky-nexus/migrations/config.toml <<EOF
-          backfill_ready = []
+      - name: Wait for the pubky-app image
+        working-directory: pubky-app
+        env:
+          REGISTRY: ${{ env.registry }}
+          GH_TOKEN: ${{ github.token }}
+          CONTENT_TAG: ${{ steps.app_tag.outputs.content_tag }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: bash .github/scripts/wait-for-app-image.sh
 
-          [stack]
-          log_level = "info"
-          files_path = "/static/files/"
-
-          [stack.otlp]
-          name = "nexusd.migration"
-
-          [stack.db]
-          redis = "redis://nexus-redis:6379"
-
-          [stack.db.neo4j]
-          uri = "bolt://nexus-neo4j:7687"
-          password = "12345678"
-          EOF'
-          docker exec nexusd nexusd db migration run
-          docker exec nexus-redis redis-cli FT._LIST | grep -q postContentIdx || {
-            echo "Error: postContentIdx was not created by Nexus migrations"
-            exit 1
-          }
+      - name: Run pubky-app
+        working-directory: pubky-stack/docker
+        run: docker compose up -d --no-build pubky-app
+        env:
+          REGISTRY: ${{ env.registry }}
+          PUBKY_APP_TAG: ${{ steps.app_tag.outputs.content_tag }}
 
       - name: Run e2e tests - Desktop (${{ matrix.browser }}) - Spec (${{matrix.spec}})
         id: test-desktop
+        if: matrix.viewport == 'desktop'
         uses: cypress-io/github-action@v7
         env:
           DEBUG: '@cypress/github-action'
@@ -271,7 +378,7 @@ jobs:
           wait-on-timeout: 180
 
       - name: Upload screenshots - ${{ matrix.browser }} - Desktop
-        if: ${{ always() }}
+        if: always() && matrix.viewport == 'desktop'
         uses: actions/upload-artifact@v7
         with:
           name: screenshots-${{ matrix.browser }}-${{ matrix.spec }}-desktop
@@ -287,26 +394,25 @@ jobs:
           path: pubky-app/cypress/videos/${{ matrix.spec }}.mp4
           if-no-files-found: ignore
 
-      # TODO: Skipped due to bug https://github.com/pubky/pubky-app/issues/372
-      # - name: Run e2e tests - Mobile (${{ matrix.browser }})
-      #   id: test-mobile
-      #   uses: cypress-io/github-action@v7
-      #   env:
-      #     DEBUG: '@cypress/github-action'
-      #   with:
-      #     working-directory: pubky-app/cypress
-      #     config-file: cypress.config.mobile.ts
-      #     spec: e2e/**/*.cy.ts
-      #     browser: ${{ matrix.browser }}
-      #     headed: false
-      #     summary-title: ${{ matrix.browser }} - Mobile
-      #     install: false
-      #     # no need to start the server, it's already running
-      #     wait-on: 'http://localhost:3000'
-      #     wait-on-timeout: 180
+      - name: Run e2e tests - Mobile (${{ matrix.browser }}) - Spec (${{matrix.spec}})
+        id: test-mobile
+        if: matrix.viewport == 'mobile'
+        uses: cypress-io/github-action@v7
+        env:
+          DEBUG: '@cypress/github-action'
+        with:
+          working-directory: pubky-app/cypress
+          config-file: cypress.config.mobile.ts
+          spec: e2e/${{ matrix.spec }}
+          browser: ${{ matrix.browser }}
+          headed: false
+          summary-title: ${{ matrix.browser }} - Mobile
+          install: false
+          wait-on: 'http://localhost:3000'
+          wait-on-timeout: 180
 
       - name: Upload screenshots - ${{ matrix.browser }} - Mobile
-        if: ${{ always() }}
+        if: always() && matrix.viewport == 'mobile'
         uses: actions/upload-artifact@v7
         with:
           name: screenshots-${{ matrix.browser }}-${{ matrix.spec }}-mobile
@@ -327,7 +433,9 @@ jobs:
         uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
-          name: cypress-log-${{ matrix.browser }}-${{ matrix.spec }}
+          # Desktop keeps its historical artifact name; mobile is suffixed so a
+          # `both` dispatch does not collide on the same spec.
+          name: cypress-log-${{ matrix.browser }}-${{ matrix.spec }}${{ matrix.viewport == 'mobile' && '-mobile' || '' }}
           path: pubky-app/cypress/cypress.log
           if-no-files-found: ignore
 

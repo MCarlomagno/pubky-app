@@ -28,7 +28,7 @@ export function arenaPostsToGraph(
       tagLabels: [...(metadata.postTags.get(idea.id) ?? []), ...(topic === null ? [] : [topic])],
     })),
     metadata.authors,
-    { includeOutsideParents: false, pinnedTag: topic, minTagCount: 2 },
+    { includeOutsideParents: false, pinnedTag: topic, minTagCount: 2, includeRepresentativeTags: topic === null },
   );
 }
 

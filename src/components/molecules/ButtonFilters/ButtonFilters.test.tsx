@@ -73,7 +73,7 @@ describe('ButtonFilters', () => {
   it('applies correct icon classes', () => {
     render(<ButtonFilters />);
 
-    expect(document.querySelector('.lucide-settings2')).toBeInTheDocument();
+    expect(document.querySelector('.lucide-settings-2')).toBeInTheDocument();
   });
 
   it('handles multiple clicks correctly', () => {
@@ -97,33 +97,5 @@ describe('ButtonFilters', () => {
     rerender(<ButtonFilters position="right" />);
 
     expect(screen.queryByTestId('settings2-icon')).not.toBeInTheDocument();
-  });
-});
-
-describe('ButtonFilters - Snapshots', () => {
-  it('matches snapshot with default props', () => {
-    const { container } = render(<ButtonFilters />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with left position', () => {
-    const { container } = render(<ButtonFilters position="left" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with right position', () => {
-    const { container } = render(<ButtonFilters position="right" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with custom className', () => {
-    const { container } = render(<ButtonFilters className="custom-filters" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for button element', () => {
-    render(<ButtonFilters />);
-    const button = screen.getByRole('button');
-    expect(button).toMatchSnapshot();
   });
 });

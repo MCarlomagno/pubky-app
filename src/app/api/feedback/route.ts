@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FeedbackController } from '@/controllers/feedback/feedback';
 import { handleApiError } from '@/libs/api/route-error-handler';
 import { HttpStatusCode } from '@/libs/http/http.types';
+import { readSupportRequest } from '@/server/support/request';
 
 /**
  * API Route for feedback submission
@@ -14,7 +15,9 @@ import { HttpStatusCode } from '@/libs/http/http.types';
  */
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const parsed = await readSupportRequest(request);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
     const { pubky, comment, name } = body;
 
     // Delegate to controller - validation happens there
@@ -36,7 +39,6 @@ export async function GET() {
 export async function OPTIONS() {
   return new Response(null, {
     headers: {
-      'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
     },

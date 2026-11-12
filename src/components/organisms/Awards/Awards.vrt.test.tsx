@@ -4,14 +4,17 @@ import { type AwardSnapshot } from '@/libs/awards/awards';
 import { ProfilePageHeader } from '@/organisms/ProfilePageHeader/ProfilePageHeader';
 import { matchVrtFrameScreenshot, renderForVRT } from '@/test-utils/vrt';
 import { VRT_VIEWPORT_DESKTOP, VRT_VIEWPORT_MOBILE } from '@/test-utils/vrt.viewports';
+import { AwardCard } from './AwardCard';
 import { AwardNotifications } from './AwardNotifications';
-import { AwardsDialog } from './AwardsDialog';
-import { RecognizeDialog } from './RecognizeDialog';
+import { AwardsContent } from './AwardsContent';
+import { AwardsPage } from './AwardsPage';
+import { RecognizeForm } from './RecognizeForm';
 
 const data = vi.hoisted(() => {
   const user = 'a'.repeat(52);
   return {
     user,
+    search: 'tab=awards',
     state: {
       awards: ['contender', 'explorer', 'good-sport'].map((badge, index) => ({
         version: 1,
@@ -35,6 +38,11 @@ const data = vi.hoisted(() => {
     } as AwardSnapshot,
   };
 });
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(data.search),
+}));
+vi.mock('@/organisms/DialogNewPost/DialogNewPost', () => ({ DialogNewPost: () => null }));
 vi.mock('@/hooks/useAwards/useAwards', () => ({
   useAwards: () => ({
     state: data.state,
@@ -70,6 +78,18 @@ vi.mock('@/organisms/AvatarWithFallback/AvatarWithFallback', () => ({
   ),
 }));
 describe('Arena awards visual integration', () => {
+  it.each(['Received award', 'Wearing', 'Given'])('keeps the %s tooltip reachable while artwork is enlarged', async (label) => {
+    await renderForVRT(
+      <div className="grid grid-cols-3 p-12">
+        <AwardCard badge="contender" status="worn" given onClick={() => {}} />
+      </div>,
+      { viewport: VRT_VIEWPORT_DESKTOP },
+    );
+    const card = page.getByRole('button', { name: 'Contender', exact: true });
+    await card.getByRole('img').hover();
+    await card.getByLabelText(label, { exact: true }).hover();
+    await expect.element(page.getByRole('tooltip', { name: label, exact: true })).toBeVisible();
+  });
   for (const [name, viewport] of [
     ['desktop', VRT_VIEWPORT_DESKTOP],
     ['mobile', VRT_VIEWPORT_MOBILE],
@@ -102,8 +122,9 @@ describe('Arena awards visual integration', () => {
       data.state.choices = { award0: 'hidden' };
       data.state.worn = [];
       try {
-        await renderForVRT(<AwardsDialog open onOpenChange={() => {}} />, { viewport });
-        await page.getByRole('button', { name: 'My awards (2)', exact: true }).click();
+        await renderForVRT(<AwardsContent open />, { viewport });
+        await page.getByRole('button', { name: 'Awards view: All Awards', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'My awards', exact: true }).click();
         await expect.element(page.getByText('HIDDEN', { exact: true })).toBeVisible();
         await matchVrtFrameScreenshot(`awards-hidden-${name}`);
       } finally {
@@ -112,14 +133,24 @@ describe('Arena awards visual integration', () => {
       }
     });
     it(`gallery ${name}`, async () => {
-      await renderForVRT(<AwardsDialog open onOpenChange={() => {}} />, { viewport });
+      data.search = 'tab=awards';
+      await renderForVRT(
+        <div className="p-6 lg:p-12">
+          <AwardsPage />
+        </div>,
+        { viewport },
+      );
       await expect.element(page.getByRole('button', { name: 'Contender', exact: true })).toBeVisible();
       await matchVrtFrameScreenshot(`awards-gallery-${name}`);
     });
     it(`recognition ${name}`, async () => {
-      await renderForVRT(<RecognizeDialog open postId={`${'b'.repeat(52)}:post1`} onOpenChange={() => {}} />, {
-        viewport,
-      });
+      data.search = `tab=awards&recognize=${'b'.repeat(52)}%3Apost1`;
+      await renderForVRT(
+        <div className="p-6 lg:p-12">
+          <AwardsPage />
+        </div>,
+        { viewport },
+      );
       await expect.element(page.getByRole('button', { name: 'Send Award' })).toBeVisible();
       await matchVrtFrameScreenshot(`awards-recognize-${name}`);
     });
@@ -160,7 +191,7 @@ describe('Arena awards visual integration', () => {
 });
 
 it('updates the optional artifact field when selecting Built on This', async () => {
-  await renderForVRT(<RecognizeDialog open postId={`${'b'.repeat(52)}:post1`} onOpenChange={() => {}} />, {
+  await renderForVRT(<RecognizeForm onComplete={() => {}} postId={`${'b'.repeat(52)}:post1`} />, {
     viewport: VRT_VIEWPORT_DESKTOP,
   });
   await page.getByText('Built on This', { exact: true }).click();

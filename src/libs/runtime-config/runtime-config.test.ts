@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   escapeForInlineScript,
+  getAuthClientId,
+  getPassportApple,
+  getProfileLocalEditTtlMs,
   getPulseClientKey,
   getPulseEndpoint,
   getRuntimeConfig,
@@ -131,6 +134,57 @@ describe('runtime-config resolver', () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('VITEST', '');
   }
+
+  describe('Passport Apple runtime injection', () => {
+    it.each([false, true])('serializes and reads Apple flag=%s in the browser', (enabled) => {
+      process.env.PUBKY_RUNTIME_PASSPORT_APPLE = String(enabled);
+      const serverConfig = readServerConfig();
+      expect(serverConfig.passportApple).toBe(enabled);
+      expect(serializeRuntimeConfig()).toContain(`"passportApple":${enabled}`);
+      window[RUNTIME_CONFIG_WINDOW_KEY] = serverConfig;
+      resetRuntimeConfigForTests();
+      expect(getPassportApple()).toBe(enabled);
+    });
+
+    it('defaults the browser flag off when an older injected config omits it', () => {
+      const { passportApple: _omitted, ...config } = readServerConfig();
+      window[RUNTIME_CONFIG_WINDOW_KEY] = config;
+      expect(getPassportApple()).toBe(false);
+    });
+  });
+
+  describe('profile indexing protection', () => {
+    it('is optional in a deployed config and defaults to five minutes', () => {
+      simulateDeployedEnv();
+      setNetworkRuntimeEnv();
+      expect(readServerConfig().profileLocalEditTtlMs).toBe(300_000);
+    });
+
+    it('uses the configured window in deployed mode and in the injected client config', () => {
+      simulateDeployedEnv();
+      setNetworkRuntimeEnv();
+      process.env[PUBKY_RUNTIME_ENV_NAMES.profileLocalEditTtlMs] = '1800000';
+      process.env[PUBKY_RUNTIME_ENV_NAMES.ttlUserMs] = '60000';
+      const serverConfig = readServerConfig();
+      expect(serverConfig.profileLocalEditTtlMs).toBe(1_800_000);
+      window[RUNTIME_CONFIG_WINDOW_KEY] = serverConfig;
+      expect(getProfileLocalEditTtlMs()).toBe(1_800_000);
+      expect(serializeRuntimeConfig()).toContain('"profileLocalEditTtlMs":1800000');
+    });
+
+    it.each(['0', '-1', '1.5', 'invalid'])('rejects an invalid configured window: %s', (value) => {
+      process.env[PUBKY_RUNTIME_ENV_NAMES.profileLocalEditTtlMs] = value;
+      expect(() => readServerConfig()).toThrow();
+      simulateDeployedEnv();
+      setNetworkRuntimeEnv();
+      expect(() => readServerConfig()).toThrow();
+    });
+
+    it('rejects an invalid injected window', () => {
+      window[RUNTIME_CONFIG_WINDOW_KEY] = { ...readServerConfig(), profileLocalEditTtlMs: 0 };
+      expect(() => readClientConfig()).toThrow();
+    });
+  });
 
   describe('server', () => {
     it('parses PUBKY_RUNTIME_* when present', () => {
@@ -292,6 +346,25 @@ describe('runtime-config resolver', () => {
       expect(serialized).not.toContain('sentryEnvironment');
       // Defaulted rates are always present so the client never re-derives them.
       expect(serialized).toContain('sentryTracesSampleRate');
+    });
+  });
+
+  describe('grant client identity', () => {
+    it.each([
+      ['production', 'pubky.app'],
+      ['staging', 'staging.pubky.app'],
+    ] as const)('uses a stable %s identity', (environment, clientId) => {
+      setAllRuntimeEnv();
+      process.env.PUBKY_RUNTIME_ENV = environment;
+      resetRuntimeConfigForTests();
+      expect(getAuthClientId()).toBe(clientId);
+    });
+    it('supports an explicit custom deployment identity', () => {
+      setAllRuntimeEnv();
+      process.env.PUBKY_RUNTIME_AUTH_CLIENT_ID = 'custom.example';
+      resetRuntimeConfigForTests();
+      expect(getAuthClientId()).toBe('custom.example');
+      expect(readServerConfig().authClientId).toBe('custom.example');
     });
   });
 

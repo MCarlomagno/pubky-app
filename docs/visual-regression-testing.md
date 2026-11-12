@@ -7,14 +7,27 @@ interaction tests for those).
 
 - Test files: `*.vrt.test.tsx` (the `vrt` Vitest project in `vitest.config.ts`).
 - Setup (once per machine, and after a Playwright bump): `npm run test:vrt:setup`
-  downloads the browsers; on Linux it also installs apt libraries via `sudo`.
+  downloads the browsers; on Linux it also installs apt libraries via `sudo`
+  (`npx playwright install --with-deps chromium firefox` is enough there, see
+  below).
 - Run: `npm run test:vrt`. Update baselines: `npm run test:vrt:regenerate-baseline`.
 - Orphan check: `npm run test:vrt:check-baselines` (also in Code Quality CI).
 - Baselines: `__screenshots__/<file>/<name>-<browser>-<platform>.png`, one per
-  browser (chromium/firefox/webkit) × platform (darwin/linux).
-- Harness: `src/test-utils/vrt.tsx` (`renderForVRT`, `matchVrtFrameScreenshot`),
-  `vrt.setup.ts` (global mocks), `vrt.clock.ts`, `vrt.viewports.ts`.
+  browser × platform: chromium and firefox on darwin and linux, webkit on darwin
+  only. Nobody browses with WebKit on Linux, so `vitest.config.ts` omits the
+  webkit instance when `process.platform === 'linux'` and there are no
+  `*-webkit-linux.png` files; do not add them.
+- Harness: `src/test-utils/vrt.tsx` (`renderForVRT`, `matchVrtFrameScreenshot`,
+  `matchVrtElementScreenshot`), `vrt.setup.ts` (global mocks), `vrt.clock.ts`,
+  `vrt.viewports.ts`.
 - Reference example: `src/test/vrt/feed/Home.vrt.test.tsx`.
+- Run one browser only: `npx vitest run --project "vrt (chromium)"` (CI runs one
+  job per browser this way).
+- `patches/@vitest+browser+*.patch` (applied by `patch-package` on install) clears
+  the `toMatchScreenshot` stability timer once a capture settles. Upstream leaves
+  it running, so the last capture in a run kept the Node process alive and every
+  `npm run test:vrt` ended with a 10s `close timed out` wait. Drop the patch once
+  `@vitest/browser` ships the fix.
 
 ## Writing a test
 
@@ -27,6 +40,36 @@ await matchVrtFrameScreenshot('name-desktop');
 exactly the viewport, not full scroll height), freezes the clock, seeds
 `Math.random`, and waits for fonts + successfully loaded images. Mock every
 data dependency (store/hook/fetch/router) so the pixels are deterministic.
+
+Captures are dark by default. Pass `theme: 'light'` to capture the light
+theme (the harness sets the `.dark` or `.light` class on `<html>` per render,
+exactly as next-themes does, so `dark:` and `light:` utilities apply). Light coverage is deliberately limited to a few core
+signed-in surfaces — Home feed, Hot and the own-profile posts tab, desktop + mobile,
+named `<surface>-light-<viewport>` — not a duplicate of every dark baseline.
+
+## Capture dimensions
+
+Every capture is scaled down to fit `VRT_CAPTURE_MAX_SIZE` (`vrt.viewports.ts`,
+1280x720) by `min(1, 1280/width, 720/height)`: desktop 1440x900 is stored at
+1152x720, mobile 390x844 at 333x720, tablet 768x1024 at 540x720, and element
+crops by the same factor as their viewport. A viewport that already fits is
+stored at natural size. These are the dimensions the baselines have had since
+Vitest 4, whose 1280x720 headless window produced them; Vitest 5 sizes the
+window to the viewport and has no capture-scale option.
+
+`withCaptureScale` in `vrt.tsx` applies the scale as a `transform` on the
+tester `<iframe>` (`window.frameElement`) for the duration of the capture
+only. Nothing inside the tested page changes: layout, media queries and
+in-page coordinates stay at the real viewport. Do not move the transform into
+the page (e.g. onto `<html>`): popovers and tooltips measure
+`getBoundingClientRect` and would reposition mid-capture. A mobile width
+scales to a fractional raster width (390 → 332.7px), so the last column of
+mobile baselines is a blend whose exact colour depends on the browser version.
+
+Always capture through `matchVrtFrameScreenshot` (frame) or
+`matchVrtElementScreenshot` (element). ESLint rejects a raw
+`toMatchScreenshot` in `*.vrt.test.tsx`, which would store a natural-size PNG
+no baseline has.
 
 ## Determinism
 
@@ -52,6 +95,18 @@ those baselines, delete the PNGs first so they are regenerated from scratch.
   resolves differently per run/region. This is the #1 cause of flakiness.
 - **Time** — `renderForVRT` calls `freezeNow()`; mock any relative-time hook to
   the stable formatter in `vrt.clock.ts`.
+- **Waits** — every wait in the harness is bounded (`fonts`, viewport ack,
+  image preload/decode, dynamic icons, cursor park) and rejects with a message
+  naming the wait, so a stall is never reported as a generic
+  `Test timed out in 30000ms`. An untimed `document.fonts.ready` or
+  `image.decode()` has no limit at all, and a Playwright action without
+  `timeout` is given whatever is left of the test budget by Vitest, so its
+  `.catch` runs too late to help. Inter Tight is loaded in `vrt.setup.ts`
+  before the file's tests, so the first capture does not pay that cold start.
+  Do not add an unbounded `await` inside a test. Bounded waits still add up:
+  a surface whose first capture legitimately runs long on a busy macOS runner
+  (the `next/dynamic` markdown editor, the Collections overview) gets its own
+  `it`/`describe` timeout rather than a change to the project `testTimeout`.
 - **Randomness** — `Math.random` is seeded by the harness, so name generators
   and placeholders stay stable.
 - **Images** — `next/image` is mocked to a plain `<img>` in `vrt.setup.ts` (the
@@ -73,6 +128,33 @@ those baselines, delete the PNGs first so they are regenerated from scratch.
   covered by the wait, but a cold fetch can still race the initial paint —
   `preloadImages(...)` them too when a surface has flaked on a specific asset
   (see the Landing VRT's header/brand logos).
+- **App chrome** — the header nav (Home, Hot, Shop, Collections, Settings,
+  avatar) renders synchronously from the auth store mock and the runtime-config
+  defaults, so it needs no wait. An auth snapshot passed to
+  `createZustandLikeHook` that omits `session` is read as `null`, the store's
+  signed-out value (`authInitialState`), so DialogLocksAuth can mount from the
+  post menu. The own-profile sidebar's **Unlocked** row is the exception:
+  `useUnlockedList` reads the reader's `/priv` from the
+  homeserver and shows a spinner until that read settles. `vrt.setup.ts` mocks
+  it to a settled empty read (count `0`) for every file, so no capture depends
+  on whether a real request has failed yet. Mock any other hook that does IO
+  for chrome the same way, in the shared setup, not per test. Note that a
+  chrome change under the 0.1% tolerance (one 48px icon button, one sidebar
+  row) does not fail existing baselines and `--update` does not rewrite them;
+  delete the affected PNGs so they are regenerated with the new chrome.
+- **Pubky Passport and popups** — "Continue with Google" renders only once
+  `usePassportEligibility` resolves `enabled`, which needs an HTTPS page, so the
+  real hook never enables it on the http VRT server. `vrt.setup.ts` mocks it to
+  `enabled` and stubs `usePassportAuth` to an idle attempt, so no capture opens
+  the Passport popup or polls the relay. To capture the waiting state, either
+  override `usePassportAuth` with a pending stand-in (see
+  `onboarding/Join.vrt.test.tsx`), or restore the real hook with
+  `importOriginal()` and stub sign-in at the `AuthController` boundary so the
+  real auth hooks drive the states (see `auth/SignInPage.vrt.test.tsx`). For
+  that second path `vrt.setup.ts` also replaces `window.open` with an inert
+  popup that never closes or navigates, so the click leaves the page waiting
+  without opening a live third-party origin. A Ring request that always
+  resolves to one fixed URL makes the QR matrix identical on every run and OS.
 - **Avatars** — VRT profile fixtures use `image: null` so every avatar renders
   `FacehashAvatar`. `vrt.setup.ts` sets `globalThis.__VRT__` and stabiliser CSS;
   `FacehashAvatar` disables blink, 3D tilt, and hover when that flag is set.
@@ -86,7 +168,7 @@ those baselines, delete the PNGs first so they are regenerated from scratch.
 A template alone misses chrome the root layout adds. Onboarding pages render
 under `<Header />` (the step bar), mounted by `src/app/layout.tsx`. Render that
 wrapper in the test and mock what it reads (`usePathname`, `useAuthStore`,
-`usePublicRoute`) so the snapshot matches what the user sees.
+`usePublicRoute`) so the screenshot matches what the user sees.
 
 ## Limitation: can't capture a page taller than the screen
 
@@ -98,7 +180,7 @@ makes the browser scale the whole screenshot by an env-dependent factor, which
 breaks the cross-OS comparison.
 
 **What to do:** accept the viewport crop (every other VRT here does), or capture
-a tall page section by section (header / card / footer as separate snapshots).
+a tall page section by section (header / card / footer as separate captures).
 
 See [Vitest Discussion #7749](https://github.com/vitest-dev/vitest/discussions/7749).
 
@@ -200,14 +282,25 @@ baselined.
 | Feature branch | Same feature branch                              | None                            |
 | `master`       | —                                                | Workflow fails (do not use)     |
 
-The workflow never commits directly to `dev` or `master`. It regenerates on both
-`ubuntu-latest` and `macos-latest`, merges `*-linux.png` and `*-darwin.png`
-artifacts, then commits the combined result.
+The workflow never commits directly to `dev` or `master`. It regenerates in one
+job per OS × browser (`ubuntu-latest` × chromium, firefox; `macos-latest` ×
+chromium, firefox, webkit), merges every job's `*-<browser>-<platform>.png`
+artifact, then commits the combined result. `vrt.yml` uses the same matrix for
+the checks.
+
+Linux jobs run inside the official Playwright image
+(`mcr.microsoft.com/playwright:v<version>-noble`, resolved from the `playwright`
+entry in `package-lock.json`), so browsers and system libraries never install
+per run. The image's fonts differ from the bare runner, which is why Linux
+baselines must come from that image, not from a local Linux machine.
 
 Only baselines that changed are committed: `--update` leaves matching baselines
 untouched on disk (within the tolerance above), and the commit step stages via
 `git add` + `git diff --staged --quiet`, so a run with no visual changes makes no
-commit and opens no PR.
+commit and opens no PR. Changed files are committed in batches through the
+GraphQL `createCommitOnBranch` mutation (GitHub-signed, so `dev`'s
+required-signatures rule holds): one request per 20 MiB of baselines, which is
+one commit for a normal regeneration.
 
 **PR CI does not run VRT.** `vrt.yml` has no `pull_request` trigger, so a change that
 shifts pixels on a covered surface is not caught by the PR checks. Say so in the PR and

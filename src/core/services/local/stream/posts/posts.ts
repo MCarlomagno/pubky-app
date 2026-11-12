@@ -7,6 +7,7 @@ import type {
 } from '@/controllers/stream/posts/posts.types';
 import { db } from '@/database/franky/franky';
 import { Logger } from '@/libs/logger/logger';
+import { isPostDeleted } from '@/libs/utils/utils';
 import { BookmarkModel } from '@/models/bookmark/bookmark';
 import type { BookmarkModelSchema } from '@/models/bookmark/bookmark.schema';
 import { CompositeIdDomain } from '@/models/models.types';
@@ -15,7 +16,6 @@ import { ModerationModel } from '@/models/moderation/moderation';
 import { type ModerationModelSchema, ModerationType } from '@/models/moderation/moderation.schema';
 import { PostCountsModel } from '@/models/post/counts/postCounts';
 import { PostDetailsModel } from '@/models/post/details/postDetails';
-import { DELETED } from '@/models/post/details/postDetails.constants';
 import type { PostDetailsModelSchema } from '@/models/post/details/postDetails.schema';
 import { PostRelationshipsModel } from '@/models/post/relationships/postRelationships';
 import { PostTagsModel } from '@/models/post/tags/postTags';
@@ -28,6 +28,8 @@ import {
 } from '@/models/stream/post/postStream.types';
 import { PostStreamModel } from '@/models/stream/post/tables/postStream';
 import { UnreadPostStreamModel } from '@/models/stream/post/tables/postStream.unread';
+import { recentUnbookmarks } from '@/services/local/bookmark/recentUnbookmarks';
+import { recentCollectionCounts, recentCollectionEnvelopes } from '@/services/local/post/recentCollectionCounts';
 import type {
   TAddReplyToStreamParams,
   TAlignPageParams,
@@ -261,9 +263,7 @@ export class LocalStreamPostsService {
           return;
         }
         const details = await PostDetailsModel.findByIdsPreserveOrder(unreadPostStream.stream);
-        const headIndex = details.findIndex(
-          (postDetails) => postDetails !== undefined && postDetails.content !== DELETED,
-        );
+        const headIndex = details.findIndex((postDetails) => postDetails !== undefined && !isPostDeleted(postDetails));
         await this.markUnreadPostsAsRead({
           streamId,
           postIds: unreadPostStream.stream.filter(
@@ -366,6 +366,7 @@ export class LocalStreamPostsService {
         taggers: tag.taggers,
         taggers_count: tag.taggers_count,
         relationship: tag.relationship,
+        ...(tag.tag_uri !== undefined && { tag_uri: tag.tag_uri }),
       }));
       postTags.push([postId, nexusTags]);
 
@@ -396,13 +397,16 @@ export class LocalStreamPostsService {
     // land between the check and the bulk save.
     //
     // Tombstone guard. Defense-in-depth against a Nexus refetch racing a
-    // local delete: if a row already has `content === DELETED`, do NOT
-    // overwrite it with whatever Nexus is returning right now (the by-ids
-    // endpoint can be stale relative to the delete index, see
-    // `LocalPostService.delete`'s hard-delete branch). Tombstoned ids are
-    // dropped from every per-table batch below so we don't leave behind
-    // orphan counts / tags / relationships / bookmarks pointing at a
-    // deleted post.
+    // local delete: if a row already reads as deleted (the Nexus `deleted`
+    // flag, or the legacy `[DELETED]` content), do NOT overwrite it with
+    // whatever Nexus is returning right now (the by-ids endpoint can be stale
+    // relative to the delete index, see `LocalPostService.delete`'s
+    // hard-delete branch). Tombstoned ids are dropped from every per-table
+    // batch below so we don't leave behind orphan counts / tags /
+    // relationships / bookmarks pointing at a deleted post. The freshness
+    // record is the exception: a tombstone still advances its TTL (see
+    // `liveTtl`), so a visible deleted placeholder is not force-refetched on
+    // every refresh tick.
     //
     // Refresh guard (TTL path only). A local-first edit is newer than
     // anything Nexus can return until Nexus has re-indexed it, and the owner's
@@ -413,6 +417,12 @@ export class LocalStreamPostsService {
     // is not indexed after the local one (Nexus has not caught up yet).
     // Counts, tags, relationships and the TTL still refresh for those rows.
     const detailIds = postDetails.map((d) => d.id);
+    // One count is guarded on every path, not only the TTL refresh: `collections`, which the
+    // viewer's own collection writes bump locally while Nexus still has to index the edit
+    // (`recentCollectionCounts`). A response that overlapped the write, or started after it
+    // but before indexing, carries the old total and would undo the bump; the TTL cannot tell
+    // such a write from an ordinary persist, which renews the TTL too, so the registry is the
+    // only signal. Rows the viewer did not touch recently take the Nexus count.
     await db.transaction(
       'rw',
       [
@@ -426,35 +436,80 @@ export class LocalStreamPostsService {
       ],
       async () => {
         const existingDetails = await PostDetailsModel.findByIdsPreserveOrder(detailIds);
+        // Sampled only now, behind that first read: the transaction is active, so every local
+        // collection write queued ahead of it has committed, and each marked its posts before
+        // doing so. A sample taken before the transaction could miss the mark of an edit still
+        // in flight, and this response would then overwrite the increment that edit committed.
+        const protectedCountIds = new Set(detailIds.filter((id) => recentCollectionCounts.isProtected(id)));
+        // Same window, same reason, for the collections the viewer wrote: their local envelope is
+        // kept on every path, since a copy fetched before the write is indexed would uncheck the
+        // picker and hand the next edit a pre-write baseline that counts a membership twice.
+        const protectedEnvelopeIds = new Set(detailIds.filter((id) => recentCollectionEnvelopes.isProtected(id)));
         const existingTtl = refreshGuard ? await PostTtlModel.findByIds(detailIds) : [];
         const ttlById = new Map(existingTtl.map((record) => [record.id, record.lastUpdatedAt]));
+        const protectedCounts =
+          protectedCountIds.size > 0 ? await PostCountsModel.findByIds(Array.from(protectedCountIds)) : [];
+        // Rows persisted before the field existed carry no local value to keep.
+        const localCollectionsById = new Map(protectedCounts.map((record) => [record.id, record.collections]));
 
         const tombstonedIds = new Set<string>();
         const locallyNewerIds = new Set<string>();
         existingDetails.forEach((existing, index) => {
           const incoming = postDetails[index];
-          if (existing?.content === DELETED) {
+          // Cache freshness and a local write have different meanings to collection
+          // refresh. A Nexus read must not erase or extend the last local write.
+          if (incoming.kind === 'collection' && existing?.localUpdatedAt !== undefined) {
+            incoming.localUpdatedAt = existing.localUpdatedAt;
+          }
+          if (isPostDeleted(existing)) {
             tombstonedIds.add(incoming.id);
             return;
           }
-          if (!refreshGuard || !existing) return;
+          if (!existing) return;
+          if (protectedEnvelopeIds.has(incoming.id)) {
+            locallyNewerIds.add(incoming.id);
+            return;
+          }
+          if (!refreshGuard) return;
           const writtenSinceFetch = (ttlById.get(incoming.id) ?? 0) >= refreshGuard.fetchStartedAt;
           const notIndexedAfterLocal = incoming.indexed_at <= existing.indexed_at;
           if (writtenSinceFetch || notIndexedAfterLocal) locallyNewerIds.add(incoming.id);
         });
         if (locallyNewerIds.size > 0) {
-          Logger.debug('LocalStreamPostsService: Kept locally newer post details during refresh', {
+          Logger.debug('LocalStreamPostsService: Kept locally newer post details', {
             ids: Array.from(locallyNewerIds).slice(0, 5),
             count: locallyNewerIds.size,
           });
         }
 
         const liveDetails = postDetails.filter((d) => !tombstonedIds.has(d.id) && !locallyNewerIds.has(d.id));
-        const liveCounts = postCounts.filter(([id]) => !tombstonedIds.has(id));
+        const liveCounts = postCounts
+          .filter(([id]) => !tombstonedIds.has(id))
+          .map(([id, counts]): NexusModelTuple<NexusPostCounts> => {
+            const localCollections = localCollectionsById.get(id);
+            if (localCollections === undefined) {
+              // A mark with no local value behind it (the member was never hydrated when its
+              // collection was deleted, or the row predates the field) stands for nothing:
+              // this response's count is the only one there is, and the next response must
+              // be free to replace it.
+              if (protectedCountIds.has(id)) recentCollectionCounts.clear(id);
+              return [id, counts];
+            }
+            return [id, { ...counts, collections: localCollections }];
+          });
         const liveRelationships = postRelationships.filter(([id]) => !tombstonedIds.has(id));
         const liveTags = postTags.filter(([id]) => !tombstonedIds.has(id));
-        const liveTtl = postTtl.filter(([id]) => !tombstonedIds.has(id));
-        const liveBookmarks = postBookmarks.filter((b) => !tombstonedIds.has(b.id));
+        // The freshness record is the one row a tombstone still refreshes:
+        // `TtlApplication.findStalePostsByIds` returns every id whose TTL is
+        // missing or expired, and `deferOmittedIds` cannot hold back an id
+        // Nexus returned, so a tombstone left without one is force-refetched
+        // on every refresh tick. Content and auxiliary rows stay protected.
+        const liveTtl = postTtl;
+        // A bookmark the viewer removed locally while Nexus was still indexing
+        // the removal must not come back (see `recentUnbookmarks`).
+        const liveBookmarks = postBookmarks.filter(
+          (b) => !tombstonedIds.has(b.id) && !recentUnbookmarks.isProtected(tagGuard.viewerId, b.id),
+        );
         const liveModerations = postModerations.filter((m) => !tombstonedIds.has(m.id));
 
         if (tagGuard.isCurrent && !tagGuard.isCurrent()) return;

@@ -1,37 +1,49 @@
+import type { Session as LocksSdkSession } from '@synonymdev/locks-sdk';
 import { postUriBuilder } from 'pubky-app-specs';
 import { LocksApplication } from '@/application/locks/locks';
 import type {
   TCreateLockContentParams,
+  TDeleteLockContentParams,
   TFetchOwnContentParams,
+  TFetchPaidContentOptions,
   TFetchReplicatedAttachmentsParams,
   TFetchReplicatedContentParams,
   TFetchUnlockedListParams,
   TPaymentBundleParams,
   TPaymentLockParams,
-  TPurchaseBundleIdParams,
   TReplicateUnlockedContentParams,
+  TResolvedPurchase,
   TStartPaymentParams,
   TStartPaymentResult,
 } from '@/application/locks/locks.types';
+import { captureViewerSession } from '@/controllers/tag/tag-cache.utils';
+import { AuthErrorCode } from '@/libs/error/error.codes';
+import { Err } from '@/libs/error/error.factories';
+import { ErrorService } from '@/libs/error/error.types';
 import { isAppError, isAuthError } from '@/libs/error/error.utils';
-import { sleep } from '@/libs/utils/utils';
+import { sleep, stripPubkyPrefix } from '@/libs/utils/utils';
 import { parseCompositeId } from '@/models/models.utils';
 import { LockContentParser, LockFileParser } from '@/pipes/locks/locks.parser';
 import type {
   LockPostContent,
+  ReplicatedPost,
   TCreateContentLockResult,
   TExchangeSessionCodeParams,
   TFetchLockFileParams,
   TFetchLockFileResult,
   TGetConnectUrlParams,
   TGetPaykitSetupUrlParams,
+  TLockPriceAsset,
+  TLocksPollReport,
   TLocksSessionResult,
   TPaykitConnectionState,
+  TPaykitSetupStatus,
   TUnlockedAttachment,
   TUnlockedContent,
   TUnlockedListItem,
-  TVerificationStatus,
+  TVerificationTask,
 } from '@/services/locks/locks.types';
+import { useAuthStore } from '@/stores/auth/auth.store';
 import { useLocksAuthStore } from '@/stores/locksAuth/locksAuth.store';
 
 /** How long logout waits for the Lock Server before it gives up and clears the device anyway. */
@@ -43,6 +55,25 @@ const SIGNOUT_TIMEOUT_MS = 3000;
  */
 export class LocksController {
   private constructor() {} // Prevent instantiation
+  /** Bumped before sign-in and when cleared, so older awaits cannot overwrite the latest attempt. */
+  private static sessionEpoch = 0;
+
+  /** Setup checks can overlap across dialogs and publishing; only the latest may clear shared readiness. */
+  private static paykitSetupGeneration = 0;
+
+  /** An awaited Locks operation belongs to both its app account and its original Locks session. */
+  private static captureSessionOwner(): () => boolean {
+    const { generation, currentUserPubky } = useAuthStore.getState();
+    const epoch = this.sessionEpoch;
+    return () => {
+      const current = useAuthStore.getState();
+      return (
+        epoch === this.sessionEpoch &&
+        current.generation === generation &&
+        current.currentUserPubky === currentUserPubky
+      );
+    };
+  }
 
   /**
    * Builds the `/connect` URL to load in the iframe auth modal.
@@ -77,11 +108,27 @@ export class LocksController {
 
   /**
    * Completes auth from a validated callback: exchanges the one-time code for a session and
-   * persists it (bearer secret) to the store.
+   * persists it (bearer secret) to the store. Null when a logout or a later sign-in discarded it.
    */
-  static async completeAuthFromCallback(params: TExchangeSessionCodeParams): Promise<TLocksSessionResult> {
+  static async completeAuthFromCallback(params: TExchangeSessionCodeParams): Promise<TLocksSessionResult | null> {
+    this.sessionEpoch++;
+    const isCurrent = this.captureSessionOwner();
     const result = await LocksApplication.exchangeSessionCode(params);
-    useLocksAuthStore.getState().init({ session: result.session, secret: result.secret });
+    // TODO:[Locks] #2283 — for now the Locks account must be the signed-in pubky.app account (a == b).
+    // The final plan allows a different account (a != b); remove this check then.
+    const creator = stripPubkyPrefix(result.session.creatorPubky() ?? '');
+    if (!isCurrent() || creator !== useAuthStore.getState().currentUserPubky) {
+      // The secret is dropped here, so close the session now instead of leaving it open until it expires.
+      void LocksApplication.signout(result.session).catch(() => {});
+      if (!isCurrent()) return null;
+      throw Err.auth(AuthErrorCode.FORBIDDEN, 'Approve with the account you are signed in with.', {
+        service: ErrorService.Locks,
+        operation: 'LocksController.completeAuthFromCallback',
+      });
+    }
+    // Also invalidate requests that began on the old session while this exchange was in flight.
+    this.sessionEpoch++;
+    useLocksAuthStore.getState().init({ session: result.session, secret: result.secret, creatorPubky: creator });
     // Register the creator's default Lock Server pointer in the background on every auth, mirroring
     // the homeserver's post-auth write. Fire-and-forget: a failure (already reported to Sentry by the
     // service Err factory) must not drop the established session — the write is idempotent and
@@ -92,36 +139,102 @@ export class LocksController {
 
   /**
    * Tears down the Locks session as part of unified pubky.app logout: revokes the frontend session on
-   * the Lock Server (best-effort) then clears the local store. Invoked from `AuthController` cleanup so
+   * the Lock Server (best-effort) after detaching the local session. Invoked from `AuthController` cleanup so
    * one logout drops both the homeserver and Locks sessions.
    */
-  static async logout(): Promise<void> {
+  static async logout(persist = true): Promise<void> {
+    const { generation, currentUserPubky } = useAuthStore.getState();
     const store = useLocksAuthStore.getState();
-    if (store.selectLocksSession()) {
+    const session = store.selectLocksSession();
+    const secret = store.selectLocksSessionSecret();
+    // Detach before awaiting the server, so completion cannot erase a later login.
+    this.clearLocalSession(persist);
+    if (session || secret) {
       try {
         // A server that accepts the connection but never answers would otherwise hold logout for as
         // long as the OS takes to give up, leaving cookies and the local database in place.
-        await Promise.race([LocksApplication.signout(), sleep(SIGNOUT_TIMEOUT_MS)]);
+        await Promise.race([this.revokeOnServer(session, secret), sleep(SIGNOUT_TIMEOUT_MS)]);
       } catch {
         // Already reported to Sentry by the service Err factory; swallow so local teardown runs.
       }
     }
-    store.reset();
+    // Invalidate a Locks sign-in started during signout, but preserve a newer pubky.app login.
+    const current = useAuthStore.getState();
+    if (current.generation === generation && current.currentUserPubky === currentUserPubky) {
+      this.clearLocalSession(persist);
+    }
+  }
+
+  /**
+   * Signs the session out on the Lock Server. On a fresh load the persisted secret is back before
+   * `restorePersistedLocksSession` has rebuilt the live session, so a logout in that window rebuilds
+   * it from the captured secret (offline) first: the SDK has no revoke-by-secret call (#2712).
+   */
+  private static async revokeOnServer(session: LocksSdkSession | null, secret: string | null): Promise<void> {
+    const live = session ?? (secret ? await LocksApplication.restoreSession(secret) : null);
+    if (live) await LocksApplication.signout(live);
+  }
+
+  /** Detach this tab without overwriting another account's shared secret. */
+  static clearLocalSession(persist = false): void {
+    this.sessionEpoch++;
+    if (persist) {
+      try {
+        useLocksAuthStore.getState().reset();
+        return;
+      } catch {
+        // Continue with an in-memory reset if localStorage is blocked.
+      }
+    }
+    const { storage } = useLocksAuthStore.persist.getOptions();
+    if (!storage) {
+      useLocksAuthStore.getState().reset();
+      return;
+    }
+    useLocksAuthStore.persist.setOptions({ storage: { ...storage, setItem: () => {}, removeItem: () => {} } });
+    try {
+      useLocksAuthStore.getState().reset();
+    } finally {
+      useLocksAuthStore.persist.setOptions({ storage });
+    }
   }
 
   /**
    * Clears the Locks session locally. Does not call the Lock Server.
    *
-   * Call this when the server rejects the session (HTTP 401) — `signout` would be rejected too.
-   * Restoring a session makes no network call, so a stale secret keeps the UI looking signed in until
-   * the next creator call fails.
+   * Invalidates pending sign-ins too. Request failures must check their captured owner first,
+   * so a late rejection of an old session cannot discard its replacement.
    */
   static clearSession(): void {
-    useLocksAuthStore.getState().reset();
+    this.clearLocalSession(true);
   }
 
   static markPaykitConnected(): void {
     useLocksAuthStore.getState().setPaykitConnected(true);
+  }
+
+  /**
+   * Asks the Lock Server whether this creator's Paykit payout account is already set up. A rejected
+   * session (401 → Auth) is cleared, as on restore, so the creator signs in again instead of retrying.
+   */
+  static async fetchPaykitSetupStatus(asset: TLockPriceAsset): Promise<TPaykitSetupStatus> {
+    const isCurrentSession = this.captureSessionOwner();
+    const session = useLocksAuthStore.getState().selectLocksSession();
+    const generation = ++this.paykitSetupGeneration;
+    const isCurrent = () => isCurrentSession() && useLocksAuthStore.getState().selectLocksSession() === session;
+    try {
+      const status = await LocksApplication.fetchPaykitSetupStatus(asset);
+      if (!isCurrent()) return 'unavailable';
+      if (generation === this.paykitSetupGeneration && status === 'setup_required') {
+        useLocksAuthStore.getState().setPaykitConnected(false);
+      }
+      return status;
+    } catch (error) {
+      if (isCurrent() && generation === this.paykitSetupGeneration && isAppError(error) && isAuthError(error)) {
+        this.clearSession();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -136,30 +249,76 @@ export class LocksController {
    */
   static async restorePersistedLocksSession(): Promise<void> {
     const store = useLocksAuthStore.getState();
-    if (!store.selectLocksSessionSecret() || store.selectLocksSession() !== null) return;
+    const { currentUserPubky } = useAuthStore.getState();
+    const secret = store.selectLocksSessionSecret();
+    if (!currentUserPubky || !secret || store.selectLocksSession() !== null) return;
+    // TODO:[Locks] #2283 — a == b check. Change it together with the a == b check in `completeAuthFromCallback`.
+    if (store.selectLocksCreatorPubky() !== currentUserPubky) {
+      this.clearLocalSession();
+      return;
+    }
+    const ownsAccount = this.captureSessionOwner();
+    const isCurrent = () => ownsAccount() && useLocksAuthStore.getState().selectLocksSessionSecret() === secret;
 
     try {
-      store.setSession(await LocksApplication.restoreSession());
+      const session = await LocksApplication.restoreSession();
+      if (!isCurrent()) return;
+      store.setSession(session);
     } catch {
       // Malformed/stale secret — already reported by the service Err factory; clear it so the UI
       // shows unauthenticated rather than a broken session.
-      this.clearSession();
+      if (isCurrent()) this.clearSession();
       return;
     }
 
     try {
       await LocksApplication.setLockServiceConfig();
     } catch (error) {
-      if (isAppError(error) && isAuthError(error)) this.clearSession();
+      if (isCurrent() && isAppError(error) && isAuthError(error)) this.clearSession();
     }
   }
 
   /**
    * Publishes one content lock from the composer's files. The upload/bundle workflow lives in
-   * `LocksApplication.createLockContent`.
+   * `LocksApplication.createLockContent`. A rejected session is cleared only if no logout or newer
+   * sign-in has superseded the request; the caller still receives the original error.
    */
-  static createLockContent(params: TCreateLockContentParams): Promise<TCreateContentLockResult> {
-    return LocksApplication.createLockContent(params);
+  static async createLockContent(params: TCreateLockContentParams): Promise<TCreateContentLockResult> {
+    const isCurrent = this.captureSessionOwner();
+    try {
+      return await LocksApplication.createLockContent({ ...params, isCurrent: captureViewerSession() });
+    } catch (error) {
+      // A homeserver auth failure cannot be fixed by signing in to the Lock Server.
+      if (isCurrent() && isAppError(error) && isAuthError(error) && error.service === ErrorService.Locks) {
+        this.clearSession();
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Deletes the lock behind an announcement. Same session-owner rule as `createLockContent`: a
+   * rejected session is cleared only while this request still owns it.
+   */
+  static async deleteLockContent(params: TDeleteLockContentParams): Promise<void> {
+    const isCurrent = this.captureSessionOwner();
+    // With no session there is nothing to invalidate; clearing would also drop the stored secret a
+    // restore still in flight is about to use.
+    const hadSession = useLocksAuthStore.getState().selectLocksSession() !== null;
+    try {
+      await LocksApplication.deleteLockContent({ ...params, isCurrent: captureViewerSession() });
+    } catch (error) {
+      if (
+        hadSession &&
+        isCurrent() &&
+        isAppError(error) &&
+        isAuthError(error) &&
+        error.service === ErrorService.Locks
+      ) {
+        this.clearSession();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -167,11 +326,31 @@ export class LocksController {
    * its content is gated. Delegates to the application, which validates the URL and performs the read.
    */
   static async fetchLockFile(params: TFetchLockFileParams): Promise<TFetchLockFileResult> {
-    const lockFile = await LocksApplication.fetchLockFile(params);
+    const lockFile = await LocksApplication.fetchLockFile({ ...params, isCurrent: captureViewerSession() });
     return {
       lockFile,
-      priceSats: LockFileParser.resolvePriceSats(lockFile),
+      price: LockFileParser.resolvePrice(lockFile),
     };
+  }
+
+  static async getOrFetchLockFile(params: TFetchLockFileParams): Promise<TFetchLockFileResult> {
+    const lockFile = await LocksApplication.getOrFetchLockFile({ ...params, isCurrent: captureViewerSession() });
+    return {
+      lockFile,
+      price: LockFileParser.resolvePrice(lockFile),
+    };
+  }
+
+  static getUnlockedPost(params: TFetchLockFileParams): Promise<ReplicatedPost | null> {
+    return LocksApplication.getUnlockedPost(params);
+  }
+
+  static getOwnPost(params: TFetchLockFileParams): Promise<ReplicatedPost | null> {
+    return LocksApplication.getOwnPost(params);
+  }
+
+  static getUnlockedList(): Promise<TUnlockedListItem[]> {
+    return LocksApplication.getUnlockedList();
   }
 
   /** Announcement content of a lock post; null when the post's `content` isn't valid announcement JSON. */
@@ -184,24 +363,36 @@ export class LocksController {
     return LocksApplication.hasPaykitReceiver(readerPubky);
   }
 
-  /** The bundle id saved on the reader's own homeserver for this lock, or null; an unreadable file throws. */
-  static fetchPurchaseBundleId(params: TPurchaseBundleIdParams): Promise<string | null> {
-    return LocksApplication.fetchPurchaseBundleId(params);
+  /** The saved bundle id to continue this lock's payment with, by the server's view of each; null when none is saved. */
+  static fetchResolvedPurchase(params: TPaymentLockParams): Promise<TResolvedPurchase | null> {
+    return LocksApplication.fetchResolvedPurchase(params);
   }
 
-  /** Saves a bundle id on the reader's homeserver and submits the payment proof to the Lock Server. */
+  /**
+   * Reuses or saves a bundle id on the reader's homeserver and submits the payment proof to the Lock Server;
+   * an automatic start that finds every saved id ended only reports that status.
+   */
   static startPayment(params: TStartPaymentParams): Promise<TStartPaymentResult> {
     return LocksApplication.startPayment(params);
   }
 
-  /** One read of the Paykit link for a submitted payment. Needs the task the submission created. */
-  static fetchPaykitConnectionState(params: TPaymentBundleParams): Promise<TPaykitConnectionState> {
-    return LocksApplication.fetchPaykitConnectionState(params);
+  /**
+   * One read of the Paykit link for a submitted payment. Needs the task the submission created.
+   * A polling loop passes `report` to tag its errors; see `TLocksPollReport`.
+   */
+  static fetchPaykitConnectionState(
+    params: TPaymentBundleParams,
+    report?: TLocksPollReport,
+  ): Promise<TPaykitConnectionState> {
+    return LocksApplication.fetchPaykitConnectionState(params, report);
   }
 
-  /** One read of the payment's verification status, or null when the submission never reached the server. */
-  static fetchPaymentStatus(params: TPaymentBundleParams): Promise<TVerificationStatus | null> {
-    return LocksApplication.fetchPaymentStatus(params);
+  /** One read of the payment's verification task, or null when the submission never reached the server. */
+  static fetchPaymentStatus(
+    params: TPaymentBundleParams,
+    report?: TLocksPollReport,
+  ): Promise<TVerificationTask | null> {
+    return LocksApplication.fetchPaymentStatus(params, report);
   }
 
   /** Lock ids the reader has started a payment for (pending and failed included) — one listing serves every lock post on screen. */
@@ -209,14 +400,12 @@ export class LocksController {
     return LocksApplication.fetchPurchasedLockIds(params);
   }
 
-  /** Gets an access credential for a paid bundle id from the Lock Server, then downloads the post + attachments with it. */
-  static fetchPaidContent(params: TPaymentBundleParams): Promise<TUnlockedContent> {
-    return LocksApplication.fetchPaidContent(params);
-  }
-
-  /** `fetchPaidContent` for the background recovery, which knows neither the bundle id nor the status; null unless `completed`. */
-  static fetchPaidContentIfCompleted(params: TPaymentLockParams): Promise<TUnlockedContent | null> {
-    return LocksApplication.fetchPaidContentIfCompleted(params);
+  /**
+   * Gets an access credential for a paid bundle id from the Lock Server, then downloads the post + attachments with it.
+   * Concurrent callers share one download; `fresh` (Check again) starts a new one in its place.
+   */
+  static fetchPaidContent(params: TPaymentBundleParams, options?: TFetchPaidContentOptions): Promise<TUnlockedContent> {
+    return LocksApplication.fetchPaidContent(params, options);
   }
 
   /** Copies unlocked content into the reader's own `/priv`, so later reads need no credential. */
@@ -228,12 +417,13 @@ export class LocksController {
     return LocksApplication.replicateUnlockedContent({
       ...params,
       announcementUri: postUriBuilder(authorId, rawPostId),
+      isCurrent: captureViewerSession(),
     });
   }
 
   /** Loads already-unlocked content from the reader's `/priv`, or null if this lock isn't unlocked yet. */
   static fetchReplicatedContent(params: TFetchReplicatedContentParams): Promise<TUnlockedContent | null> {
-    return LocksApplication.fetchReplicatedContent(params);
+    return LocksApplication.fetchReplicatedContent({ ...params, isCurrent: captureViewerSession() });
   }
 
   /** Loads the media bytes for one already-listed unlocked post. */
@@ -243,11 +433,11 @@ export class LocksController {
 
   /** Lists the reader's unlocked content (newest first) from their own `/priv/social/unlocked/`. */
   static fetchUnlockedList(params: TFetchUnlockedListParams): Promise<TUnlockedListItem[]> {
-    return LocksApplication.fetchUnlockedList(params);
+    return LocksApplication.fetchUnlockedList({ ...params, isCurrent: captureViewerSession() });
   }
 
   /** Creator reads their own locked content directly from the guarded original (owner == signed-in). */
   static fetchOwnContent(params: TFetchOwnContentParams): Promise<TUnlockedContent> {
-    return LocksApplication.fetchOwnContent(params);
+    return LocksApplication.fetchOwnContent({ ...params, isCurrent: captureViewerSession() });
   }
 }

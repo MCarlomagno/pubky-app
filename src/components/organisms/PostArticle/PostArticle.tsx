@@ -3,10 +3,13 @@
 import { Newspaper } from 'lucide-react';
 import { Container } from '@/atoms/Container/Container';
 import { Image } from '@/atoms/Image/Image';
+import { Skeleton } from '@/atoms/Skeleton/Skeleton';
 import { Typography } from '@/atoms/Typography/Typography';
+import { useAttachmentsMetadata } from '@/hooks/useAttachmentsMetadata/useAttachmentsMetadata';
 import { POST_CONTENT_PENDING_PROPS } from '@/hooks/useCardsLayout/useCardsLayout.utils';
 import { useLinkConfirmation } from '@/hooks/useLinkConfirmation/useLinkConfirmation';
 import { usePostArticle } from '@/hooks/usePostArticle/usePostArticle';
+import { collectAttachmentRefIndexes, isAuthorFileUri } from '@/libs/post/articleInlineMedia';
 import { getAttachmentAtSlot } from '@/libs/utils/unlockedMedia';
 import { cn } from '@/libs/utils/utils';
 import { parseCompositeId } from '@/models/models.utils';
@@ -14,7 +17,7 @@ import type { PostDetailsModel } from '@/models/post/details/postDetails';
 import { PostText } from '@/molecules/PostText/PostText';
 import { FileVariant } from '@/services/nexus/file/file.types';
 import { DialogCheckLink } from '../DialogCheckLink/DialogCheckLink';
-import type { AttachmentConstructed } from '../PostAttachments/PostAttachments.types';
+import type { AttachmentConstructed, PendingAttachment } from '../PostAttachments/PostAttachments.types';
 
 interface PostArticleProps {
   content: string;
@@ -23,10 +26,17 @@ interface PostArticleProps {
   attachments: PostDetailsModel['attachments'];
   localAttachments: AttachmentConstructed[] | undefined;
   className?: string;
+  textClassName?: string;
   /** 'full' reads the whole article, as the post page does; 'preview' clamps it to a card. */
   variant?: 'preview' | 'full';
   presentation?: 'default' | 'cards';
+  /** Unlocked content whose bytes are still downloading: a skeleton stands in for the cover and each body image. */
+  pendingAttachments?: PendingAttachment[];
 }
+
+/** The preview card's cover beside the text; the skeleton takes the same box. */
+const PREVIEW_COVER_CLASS =
+  'aspect-video h-auto w-full rounded-md object-cover object-center lg:aspect-auto lg:h-25 lg:w-45 @max-xl/grid:aspect-video! @max-xl/grid:h-auto! @max-xl/grid:w-full!';
 
 export const PostArticle = ({
   content,
@@ -34,16 +44,31 @@ export const PostArticle = ({
   attachments,
   localAttachments,
   className,
+  textClassName,
   variant = 'preview',
   presentation = 'default',
+  pendingAttachments = [],
 }: PostArticleProps) => {
   const isFull = variant === 'full';
   const { title, body, coverImage, hasCover, isCoverLoading } = usePostArticle({
     content,
     attachments,
     coverImageVariant: FileVariant.FEED,
-    localAttachmentCount: localAttachments?.length,
+    // While the bytes download the local list is still empty; the pending list says what it will hold.
+    localAttachmentCount: pendingAttachments.length || localAttachments?.length,
+    // A pending slot 0 already knows its type too: a video there vetoes the cover before its bytes land
+    localCoverType: (getAttachmentAtSlot(localAttachments, 0) ?? getAttachmentAtSlot(pendingAttachments, 0))?.type,
   });
+
+  const articleAuthorId = postId ? parseCompositeId(postId).pubky : '';
+  const inlineSlotIndexes = collectAttachmentRefIndexes(body);
+  const inlineSlotUris =
+    isFull && postId
+      ? (attachments ?? []).filter(
+          (uri, index) => inlineSlotIndexes.has(index) && isAuthorFileUri(uri, articleAuthorId),
+        )
+      : [];
+  const { files: inlineFiles, isLoading: inlineFilesLoading } = useAttachmentsMetadata({ fileUris: inlineSlotUris });
 
   const { dialogOpen, setDialogOpen, clickedLink, handleLinkClick } = useLinkConfirmation();
 
@@ -58,6 +83,9 @@ export const PostArticle = ({
       : null;
 
   const finalCoverImage = localCoverImage || coverImage;
+  // Same image-only rule as `localCoverImage`: a video in slot 0 never becomes a cover, so no skeleton for it.
+  const isCoverPending =
+    hasCover && !finalCoverImage && Boolean(getAttachmentAtSlot(pendingAttachments, 0)?.type.startsWith('image'));
 
   return (
     <>
@@ -73,6 +101,7 @@ export const PostArticle = ({
         )}
         {/* A full read puts the cover above the title, the way the article page does; the preview
             card keeps it beside the text. */}
+        {isFull && isCoverPending && <Skeleton className="mb-2 aspect-video w-full rounded-md" />}
         {isFull && finalCoverImage && (
           <Image
             src={finalCoverImage.src}
@@ -92,20 +121,29 @@ export const PostArticle = ({
             content={body}
             isArticle
             fullArticle={isFull}
-            articleImages={
+            articleMedia={
               !isFull
                 ? undefined
                 : postId
-                  ? { attachments: attachments ?? [], authorId: parseCompositeId(postId).pubky, postId }
+                  ? {
+                      attachments: attachments ?? [],
+                      authorId: articleAuthorId,
+                      postId,
+                      files: inlineFiles,
+                      metadataSettled: !inlineFilesLoading,
+                    }
                   : localAttachments
-                    ? { localAttachments }
+                    ? { localAttachments, pendingAttachments }
                     : undefined
             }
             onLinkClick={handleLinkClick}
-            className={isFull ? undefined : 'line-clamp-3'}
+            className={cn(!isFull && 'line-clamp-3', textClassName)}
           />
         </Container>
 
+        {!isFull && presentation !== 'cards' && isCoverPending && (
+          <Skeleton className={cn(PREVIEW_COVER_CLASS, 'shrink-0')} />
+        )}
         {!isFull && finalCoverImage && (
           <Image
             src={finalCoverImage.src}
@@ -113,7 +151,7 @@ export const PostArticle = ({
             className={
               presentation === 'cards'
                 ? 'order-first -mx-6 h-auto max-h-160 w-auto max-w-none object-contain'
-                : 'aspect-video h-auto w-full rounded-md object-cover object-center lg:aspect-auto lg:h-25 lg:w-45 @max-xl/grid:aspect-video! @max-xl/grid:h-auto! @max-xl/grid:w-full!'
+                : PREVIEW_COVER_CLASS
             }
             width={presentation === 'cards' ? finalCoverImage.width : 180}
             height={presentation === 'cards' ? finalCoverImage.height : 100}

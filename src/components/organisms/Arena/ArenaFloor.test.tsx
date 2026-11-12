@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { rankArenaIdeas } from '@/libs/arena/arena';
 import styles from './Arena.module.css';
 import { ArenaFloor } from './ArenaFloor';
+import { ArenaPostCard } from './ArenaPostCard';
 import { ArenaStat } from './ArenaStats';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/arena' }));
+vi.mock('@/hooks/useAwards/useAwards', () => ({ useAwards: () => ({ state: null }) }));
 
 vi.mock('@/molecules/PostHeaderTimestamp/PostHeaderTimestamp', () => ({
   PostHeaderTimestamp: ({ timeAgo }: { timeAgo: string }) => <span>{timeAgo}</span>,
@@ -158,7 +162,9 @@ describe('Arena floor', () => {
     expect(screen.getByLabelText('Rank 1')).toHaveClass(styles.rankStat);
     expect(screen.getByLabelText('Rank 1').parentElement?.firstElementChild).toBe(screen.getByLabelText('Rank 1'));
     expect(screen.queryByText(/All Posts/)).not.toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Idea standings' })).toHaveStyle({ '--arena-topic-color': 'var(--brand)' });
+    expect(screen.getByRole('list', { name: 'Idea standings' }).style.getPropertyValue('--arena-topic-color')).toBe(
+      'var(--brand)',
+    );
   });
 
   it('varies rotations on filter changes while selection and the center card stay stable', async () => {
@@ -277,4 +283,40 @@ describe('Arena floor', () => {
     expect(screen.getByRole('button', { name: /Position 1, Jules/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Position 2, Mira/ })).toBeInTheDocument();
   });
+});
+
+it('opens a full post from its text without intercepting links, controls or text selection', () => {
+  const onOpen = vi.fn();
+  render(
+    <ArenaPostCard
+      idea={ideas[0]}
+      metric="tags"
+      presentation="summary"
+      onOpen={onOpen}
+      content={
+        <>
+          <p>Full post text</p>
+          <a href="#source" onClick={(event) => event.preventDefault()}>
+            Source
+          </a>
+          <button type="button">Play media</button>
+        </>
+      }
+    />,
+  );
+  fireEvent.click(screen.getByRole('link', { name: 'Source' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Play media' }));
+  expect(onOpen).not.toHaveBeenCalled();
+
+  const text = screen.getByText('Full post text');
+  const selection = window.getSelection()!;
+  const selectedText = vi.spyOn(selection, 'toString').mockReturnValue('Full post text');
+  fireEvent.click(text);
+  expect(onOpen).not.toHaveBeenCalled();
+  selectedText.mockRestore();
+
+  fireEvent.click(text);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(ideas[0].id);
+  fireEvent.click(screen.getByRole('button', { name: /^Rank/ }));
+  expect(onOpen).toHaveBeenCalledTimes(2);
 });

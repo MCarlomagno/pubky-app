@@ -38,7 +38,7 @@ export function PostContent({
       />
 
       {/* Show original post preview for reposts */}
-      {shouldRenderRepostPreview && <PostPreviewCard postId={originalPostId} className="bg-muted" />}
+      {shouldRenderRepostPreview && <PostPreviewCard postId={originalPostId} className="bg-embed" />}
     </>
   );
 }

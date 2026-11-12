@@ -23,7 +23,9 @@ import {
 } from '../support/collections';
 import { searchForProfileByPubky } from '../support/contacts';
 import { goToCollectionsPage, goToHomePage } from '../support/header';
+import { isMobile } from '../support/mobile';
 import { createQuickPost, replyToPost, waitForFeedToLoad } from '../support/posts';
+import { openProfileTab } from '../support/profile';
 import { defaultMs } from '../support/slow-down';
 import { BackupType, CheckForNewPosts, HasBackedUp, WaitForNewPosts } from '../support/types/enums';
 
@@ -98,9 +100,13 @@ describe('collections', () => {
     createCollection(originalName, originalDescription);
     addTagsToCollectionHero(tags);
 
-    // * edit the collection name and description; the hero updates and survives a reload
+    // * edit the collection name and description; the hero updates and survives a reload.
+    // The hero is painted from the local cache while the session is still restoring,
+    // and Add Post ignores that click until then. The new-post button mounts only
+    // once the session is ready.
     editCollectionFromHero(editedName, editedDescription);
     cy.reload();
+    cy.get('[data-cy="new-post-btn"]').should('be.visible');
     cy.get('[data-cy="collection-hero"]').should('contain.text', editedName);
     cy.get('[data-cy="collection-hero"]').should('contain.text', editedDescription);
     tags.forEach((tag) => {
@@ -118,6 +124,10 @@ describe('collections', () => {
     openCollectionFromMyCollections(editedName);
     // todo: remove reload workaround for bug https://github.com/pubky/pubky-app/issues/2235
     cy.reload();
+    // The hero is painted from the local cache while the session is still restoring,
+    // and Add Post ignores that click until then. The new-post button mounts only
+    // once the session is ready.
+    cy.get('[data-cy="new-post-btn"]').should('be.visible');
     cy.get('[data-cy="timeline-posts-cards"]').should('contain.text', curator.postText1);
     collectionCounterEq(1);
 
@@ -160,6 +170,10 @@ describe('collections', () => {
     openCollectionFromMyCollections(editedName);
     // todo: remove reload workaround for bug https://github.com/pubky/pubky-app/issues/2235
     cy.reload();
+    // The hero is painted from the local cache while the session is still restoring,
+    // and Delete ignores that click until then. The new-post button mounts only
+    // once the session is ready.
+    cy.get('[data-cy="new-post-btn"]').should('be.visible');
     cy.get('[data-cy="timeline-posts-cards"]').should('not.contain.text', curator.postText1);
     cy.get('[data-cy="timeline-posts-cards"]').find('[data-cy="post-card"]').should('have.length', 2);
     collectionCounterEq(2);
@@ -212,13 +226,16 @@ describe('collections', () => {
     cy.get(`@${curator.pubkyAlias}`).then((pubky) => {
       searchForProfileByPubky(String(pubky), curator.username);
     });
-    cy.get('[data-cy="profile-filter-item-collections"]').click();
+    openProfileTab('collections');
     cy.location('pathname').should('match', /^\/profile\/[^/]+\/collections$/);
-    cy.get('[data-cy="profile-filter-item-collections-count"]')
-      .invoke('text')
-      .then((text) => {
-        expect(Number(text), 'profile collections count').to.be.at.least(1);
-      });
+    // phones show no per-tab counts
+    if (!isMobile()) {
+      cy.get('[data-cy="profile-filter-item-collections-count"]')
+        .invoke('text')
+        .then((text) => {
+          expect(Number(text), 'profile collections count').to.be.at.least(1);
+        });
+    }
     cy.contains('[data-cy="collection-card"]', collectionName).should('be.visible');
 
     // * unfollowing from the dedicated page header returns the collection to Discover Collections
@@ -230,8 +247,6 @@ describe('collections', () => {
     cy.wait('@unfollowCollection').its('response.statusCode').should('eq', 204);
     goToCollectionsPage();
     sectionDoesNotContainCollection(FOLLOWED_SECTION, collectionName);
-    // todo: remove reload workaround for bug https://github.com/pubky/pubky-app/issues/2237
-    cy.reload();
     findCollectionCardInSection(DISCOVER_SECTION, collectionName).should('be.visible');
 
     cy.signOut(HasBackedUp.Yes);
@@ -267,6 +282,7 @@ describe('collections', () => {
     cy.signOut(HasBackedUp.Yes);
   });
 
+  // Sets the Home layout through the layout filter, which the phone filters drawer does not offer.
   it('list layout: creator default, hidden replies, home post layout, temporary viewer override', () => {
     const collectionName = `List collection ${Date.now()}`;
     const postContent = `A post in List layout ${Date.now()}`;

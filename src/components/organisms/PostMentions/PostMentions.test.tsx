@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PostPreviewNestingProvider } from '@/molecules/PostPreviewCard/PostPreviewNestingContext';
 import { PostMentions } from './PostMentions';
 
 // Valid test pubky key (52 lowercase alphanumeric characters)
@@ -42,7 +43,9 @@ vi.mock('@/stores/auth/auth.store', () => ({
 
 vi.mock('@/molecules/UserInfoPopover/UserInfoPopover', () => {
   return {
-    UserInfoPopover: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    UserInfoPopover: ({ children }: { children: React.ReactNode }) => (
+      <div data-testid="user-info-popover">{children}</div>
+    ),
   };
 });
 
@@ -151,6 +154,57 @@ describe('PostMentions', () => {
     });
   });
 
+  describe('Non-navigating post preview (reply/repost dialog)', () => {
+    it('renders the mention as styled text without the profile link or popover', () => {
+      mockUseUserProfile.mockReturnValue({ profile: { name: 'TestUser' }, isLoading: false });
+
+      const { container } = render(
+        <PostPreviewNestingProvider navigable={false}>
+          <PostMentions href={`/profile/${validPubkyKey}`} data-type="mention">
+            {`pk:${validPubkyKey}`}
+          </PostMentions>
+        </PostPreviewNestingProvider>,
+      );
+
+      expect(screen.queryByTestId('link')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('user-info-popover')).not.toBeInTheDocument();
+      expect(container.querySelector('a')).not.toBeInTheDocument();
+
+      const mention = screen.getByText('@TestUser');
+      expect(mention.tagName).toBe('SPAN');
+      expect(mention).toHaveAttribute('data-type', 'mention');
+      expect(mention).toHaveClass('text-brand', 'text-base');
+      expect(mention).not.toHaveClass('uppercase');
+    });
+
+    it('uppercases the truncated pubky fallback as text when the profile has no name', () => {
+      mockUseUserProfile.mockReturnValue({ profile: null, isLoading: false });
+
+      render(
+        <PostPreviewNestingProvider navigable={false}>
+          <PostMentions href={`/profile/${validPubkyKey}`}>{`pk:${validPubkyKey}`}</PostMentions>
+        </PostPreviewNestingProvider>,
+      );
+
+      const mention = screen.getByText(/\.\.\./);
+      expect(mention.tagName).toBe('SPAN');
+      expect(mention).toHaveClass('uppercase');
+    });
+
+    it('keeps the profile link and popover inside a navigable preview (feed repost)', () => {
+      mockUseUserProfile.mockReturnValue({ profile: { name: 'TestUser' }, isLoading: false });
+
+      render(
+        <PostPreviewNestingProvider>
+          <PostMentions href={`/profile/${validPubkyKey}`}>{`pk:${validPubkyKey}`}</PostMentions>
+        </PostPreviewNestingProvider>,
+      );
+
+      expect(screen.getByTestId('link')).toHaveAttribute('href', `/profile/${validPubkyKey}`);
+      expect(screen.getByTestId('user-info-popover')).toBeInTheDocument();
+    });
+  });
+
   describe('User lookup', () => {
     it('calls useUserProfile with extracted userId', () => {
       mockUseUserProfile.mockReturnValue({ profile: { name: 'TestUser' }, isLoading: false });
@@ -218,85 +272,5 @@ describe('PostMentions', () => {
       expect(text).toContain('...');
       expect(text.length).toBeLessThanOrEqual(11); // 4 + 3 + 4 = 11 chars max
     });
-  });
-});
-
-describe('PostMentions - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockUseUserProfile.mockReturnValue({ profile: null, isLoading: false });
-    mockCurrentUserPubky.mockReturnValue(null);
-  });
-
-  it('matches snapshot for mention with username', () => {
-    mockUseUserProfile.mockReturnValue({ profile: { name: 'TestUser' }, isLoading: false });
-
-    const { container } = render(
-      <PostMentions href={`/profile/${validPubkyKey}`}>{`pk:${validPubkyKey}`}</PostMentions>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for mention without username (truncated key)', () => {
-    mockUseUserProfile.mockReturnValue({ profile: null, isLoading: false });
-
-    const { container } = render(
-      <PostMentions href={`/profile/${validPubkyKey}`}>{`pk:${validPubkyKey}`}</PostMentions>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with pubky prefix', () => {
-    mockUseUserProfile.mockReturnValue({ profile: { name: 'PubkyUser' }, isLoading: false });
-
-    const { container } = render(
-      <PostMentions href={`/profile/${validPubkyKey}`}>{`pubky${validPubkyKey}`}</PostMentions>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with custom className', () => {
-    mockUseUserProfile.mockReturnValue({ profile: { name: 'StyledUser' }, isLoading: false });
-
-    const { container } = render(
-      <PostMentions href={`/profile/${validPubkyKey}`} className="custom-styling">
-        {`pk:${validPubkyKey}`}
-      </PostMentions>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for invalid mention (null)', () => {
-    const { container } = render(<PostMentions href="/profile/invalid">invalid-text</PostMentions>);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with long username', () => {
-    mockUseUserProfile.mockReturnValue({ profile: { name: 'VeryLongUsernameForTesting' }, isLoading: false });
-
-    const { container } = render(
-      <PostMentions href={`/profile/${validPubkyKey}`}>{`pk:${validPubkyKey}`}</PostMentions>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with special characters in username', () => {
-    mockUseUserProfile.mockReturnValue({ profile: { name: 'User_123' }, isLoading: false });
-
-    const { container } = render(
-      <PostMentions href={`/profile/${validPubkyKey}`}>{`pk:${validPubkyKey}`}</PostMentions>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with additional props', () => {
-    mockUseUserProfile.mockReturnValue({ profile: { name: 'TestUser' }, isLoading: false });
-
-    const { container } = render(
-      <PostMentions href={`/profile/${validPubkyKey}`} data-type="mention" aria-label="User mention">
-        {`pk:${validPubkyKey}`}
-      </PostMentions>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

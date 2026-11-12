@@ -1,17 +1,17 @@
 'use client';
-import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { Button } from '@/atoms/Button/Button';
 import { useAwards } from '@/hooks/useAwards/useAwards';
 import { useUserProfile } from '@/hooks/useUserProfile/useUserProfile';
 import { PubkyIcon } from '@/icons';
-import { type AwardReceipt, badgeById } from '@/libs/awards/awards';
+import { getAwardsUrl } from '@/libs/arena/url';
+import { badgeById } from '@/libs/awards/awards';
 import { isAwardNew, isNotificationVisible } from '@/libs/awards/visibility';
 import { AvatarWithFallback } from '@/organisms/AvatarWithFallback/AvatarWithFallback';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { AwardArt } from './AwardArt';
 import { AwardActions, AwardIssuer } from './AwardDetails';
-import { AwardsDialog } from './AwardsDialog';
 import { AwardSeen } from './AwardSeen';
 
 function AwardUserAvatar({ user }: { user: string }) {
@@ -30,7 +30,7 @@ function AwardUserAvatar({ user }: { user: string }) {
 export function AwardNotifications() {
   const user = useAuthStore((state) => state.currentUserPubky);
   const awards = useAwards(user ?? undefined);
-  const [selected, setSelected] = useState<AwardReceipt>();
+  const router = useRouter();
   const pending = awards.state?.awards.filter((award) => isNotificationVisible(award, awards.state)) ?? [];
   if (!user || (!pending.length && !awards.pending)) return null;
   return (
@@ -69,20 +69,21 @@ export function AwardNotifications() {
             </div>
             <button
               className="relative col-start-3 row-start-1 w-20 self-stretch rounded-lg outline-none focus-visible:bg-accent sm:row-span-2 sm:w-36"
-              onClick={() => setSelected(award)}
+              onClick={() => router.push(getAwardsUrl({ user, awardId: award.id }))}
               aria-label={`View ${badgeById(award.badge).name}`}
             >
               <AwardArt badge={award.badge} size={144} className="absolute inset-0 size-full" />
             </button>
             <div className="col-span-3 row-start-2 mt-1 min-w-0 sm:col-span-1 sm:col-start-2">
-              <AwardActions award={award} awards={awards} details={() => setSelected(award)} />
+              <AwardActions
+                award={award}
+                awards={awards}
+                details={() => router.push(getAwardsUrl({ user, awardId: award.id }))}
+              />
             </div>
           </article>
         </AwardSeen>
       ))}
-      {selected && (
-        <AwardsDialog open onOpenChange={() => setSelected(undefined)} user={user} initialAward={selected} />
-      )}
     </section>
   );
 }

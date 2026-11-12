@@ -2,6 +2,7 @@
 
 import { Container } from '@/atoms/Container/Container';
 import { Skeleton } from '@/atoms/Skeleton/Skeleton';
+import { cn } from '@/libs/utils/utils';
 import {
   VISUAL_GRID_MAX_WIDTH_PX,
   VISUAL_TILE_ASPECT_RATIOS,
@@ -16,7 +17,7 @@ const VISUAL_SKELETON_ROW_PATTERNS = [
   ['square', 'square', 'square'],
 ] satisfies VisualTileSize[][];
 
-function VisualTimelineSkeletonTile({ size }: { size: VisualTileSize }) {
+function VisualTimelineSkeletonTile({ size, compact }: { size: VisualTileSize; compact: boolean }) {
   return (
     <Container
       overrideDefaults
@@ -27,19 +28,19 @@ function VisualTimelineSkeletonTile({ size }: { size: VisualTileSize }) {
     >
       <Skeleton
         data-testid="visual-feed-skeleton-tile"
-        className="h-full w-full rounded-md border border-white/10 bg-white/8"
+        className={cn('h-full w-full rounded-md bg-white/8', !compact && 'border border-white/10')}
         style={{ aspectRatio: VISUAL_TILE_ASPECT_RATIOS[size] }}
       />
     </Container>
   );
 }
 
-export function VisualTimelinePostsSkeleton() {
+export function VisualTimelinePostsSkeleton({ compact = false }: { compact?: boolean }) {
   return (
     <Container data-cy="visual-feed-skeleton-container" data-testid="visual-feed-skeleton">
       <Container
         overrideDefaults
-        className="mx-auto flex w-full flex-col gap-6"
+        className={cn('mx-auto flex w-full flex-col', compact ? 'gap-2' : 'gap-6')}
         style={{ maxWidth: `${VISUAL_GRID_MAX_WIDTH_PX}px` }}
       >
         {Array.from({ length: VISUAL_INITIAL_SKELETON_ROW_COUNT }).map((_, rowIndex) => {
@@ -49,11 +50,11 @@ export function VisualTimelinePostsSkeleton() {
             <Container
               key={`visual-feed-skeleton-row-${rowIndex}`}
               overrideDefaults
-              className="grid grid-cols-12 gap-6"
+              className={cn('grid grid-cols-12', compact ? 'gap-2' : 'gap-6')}
               data-testid="visual-feed-skeleton-row"
             >
               {pattern.map((size, tileIndex) => (
-                <VisualTimelineSkeletonTile key={`${size}-${tileIndex}`} size={size} />
+                <VisualTimelineSkeletonTile key={`${size}-${tileIndex}`} size={size} compact={compact} />
               ))}
             </Container>
           );

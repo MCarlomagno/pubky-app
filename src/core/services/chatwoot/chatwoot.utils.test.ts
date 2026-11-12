@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asInvalid } from '@/test-utils/type-assertions';
 import type { TChatwootContact } from './chatwoot.types';
-import { buildChatwootEmail, CHATWOOT_EMAIL_DOMAIN, extractSourceId } from './chatwoot.utils';
+import { buildAnonymousChatwootIdentity, extractSourceId } from './chatwoot.utils';
 
 const testData = {
   pubky: 'o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo',
@@ -11,7 +11,7 @@ const testData = {
 
 const createMockContact = (overrides: Partial<TChatwootContact> = {}): TChatwootContact => ({
   id: testData.contactId,
-  email: `${testData.pubky}@${CHATWOOT_EMAIL_DOMAIN}`,
+  email: 'contact@example.com',
   name: 'Test User',
   contact_inboxes: [
     {
@@ -22,29 +22,18 @@ const createMockContact = (overrides: Partial<TChatwootContact> = {}): TChatwoot
 });
 
 describe('chatwoot.utils', () => {
-  describe('buildChatwootEmail', () => {
-    it('should build email with pubky.app domain', () => {
-      const email = buildChatwootEmail(testData.pubky);
-
-      expect(email).toBe(`${testData.pubky}@${CHATWOOT_EMAIL_DOMAIN}`);
-    });
-
-    it('should handle different pubky values', () => {
-      const shortPubky = 'abc123';
-      const email = buildChatwootEmail(shortPubky);
-
-      expect(email).toBe(`${shortPubky}@${CHATWOOT_EMAIL_DOMAIN}`);
-    });
-
-    it('should use the correct email domain constant', () => {
-      expect(CHATWOOT_EMAIL_DOMAIN).toBe('pubky.app');
-    });
+  it('creates a distinct anonymous identity for every unauthenticated submission', () => {
+    const first = buildAnonymousChatwootIdentity();
+    const second = buildAnonymousChatwootIdentity();
+    expect(first.email).toMatch(/^anonymous-[a-f0-9-]+@arena\.invalid$/);
+    expect(second.email).not.toBe(first.email);
+    expect(first.name).toBe('Anonymous Arena submission');
   });
 
   describe('extractSourceId', () => {
     it('should extract source ID from contact with inbox associations', () => {
       const contact = createMockContact();
-      const email = `${testData.pubky}@${CHATWOOT_EMAIL_DOMAIN}`;
+      const email = 'contact@example.com';
 
       const sourceId = extractSourceId(contact, email);
 
@@ -56,7 +45,7 @@ describe('chatwoot.utils', () => {
       const contact = createMockContact({
         contact_inboxes: [{ source_id: firstSourceId }, { source_id: 'second-source' }],
       });
-      const email = `${testData.pubky}@${CHATWOOT_EMAIL_DOMAIN}`;
+      const email = 'contact@example.com';
 
       const sourceId = extractSourceId(contact, email);
 
@@ -65,7 +54,7 @@ describe('chatwoot.utils', () => {
 
     it('should throw AppError when contact has empty inbox associations', () => {
       const contact = createMockContact({ contact_inboxes: [] });
-      const email = `${testData.pubky}@${CHATWOOT_EMAIL_DOMAIN}`;
+      const email = 'contact@example.com';
 
       expect(() => extractSourceId(contact, email)).toThrow('Contact has no inbox associations');
     });
@@ -73,18 +62,18 @@ describe('chatwoot.utils', () => {
     it('should throw AppError when contact has undefined inbox associations', () => {
       const contact = asInvalid<TChatwootContact>({
         id: testData.contactId,
-        email: `${testData.pubky}@${CHATWOOT_EMAIL_DOMAIN}`,
+        email: 'contact@example.com',
         name: 'Test User',
         contact_inboxes: undefined,
       });
-      const email = `${testData.pubky}@${CHATWOOT_EMAIL_DOMAIN}`;
+      const email = 'contact@example.com';
 
       expect(() => extractSourceId(contact, email)).toThrow('Contact has no inbox associations');
     });
 
     it('should include contactId and email in error context', () => {
       const contact = createMockContact({ contact_inboxes: [] });
-      const email = `${testData.pubky}@${CHATWOOT_EMAIL_DOMAIN}`;
+      const email = 'contact@example.com';
 
       try {
         extractSourceId(contact, email);

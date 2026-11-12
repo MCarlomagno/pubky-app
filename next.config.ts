@@ -1,6 +1,7 @@
 import type { NextConfig } from 'next';
+import { z } from 'zod';
 import withSerwistInit from '@serwist/next';
-import { withSentryConfig } from '@sentry/nextjs';
+import { withSentryConfig } from '@sentry/nextjs/config';
 import packageJson from './package.json';
 
 const nextConfig: NextConfig = {
@@ -21,6 +22,26 @@ const nextConfig: NextConfig = {
   },
   // Only use standalone output when building for Docker (set NEXT_STANDALONE=true)
   ...(process.env.NEXT_STANDALONE === 'true' && { output: 'standalone' }),
+  async rewrites() {
+    // Development convenience only. Deployed containers use their reverse proxy so the
+    // Shop upstream can change at deploy time without rebuilding the App image.
+    if (process.env.NODE_ENV !== 'development' || !process.env.SHOP_EMBED_PROXY_ORIGIN) return [];
+    const origin = z
+      .url()
+      .refine((value) => {
+        const url = new URL(value);
+        return (
+          ['http:', 'https:'].includes(url.protocol) &&
+          !url.username &&
+          !url.password &&
+          url.pathname === '/' &&
+          !url.search &&
+          !url.hash
+        );
+      })
+      .parse(process.env.SHOP_EMBED_PROXY_ORIGIN);
+    return [{ source: '/shop-embed/:path*', destination: `${new URL(origin).origin}/shop-embed/:path*` }];
+  },
   async redirects() {
     return [
       {
@@ -35,6 +56,12 @@ const nextConfig: NextConfig = {
       {
         source: '/profile/:pubky/posts',
         destination: '/profile/:pubky',
+        permanent: true,
+      },
+      // The Terms of Service give the Privacy Policy's address as https://pubky.app/privacy.
+      {
+        source: '/privacy',
+        destination: '/privacy-policy',
         permanent: true,
       },
     ];
@@ -94,7 +121,12 @@ const composedConfig = withSerwist(nextConfig);
 
 export default withSentryConfig(composedConfig, {
   silent: !process.env.CI,
-  disableLogger: true,
+  // SDK v11: `disableLogger` moved to webpack.treeshake.removeDebugLogging.
+  webpack: {
+    treeshake: {
+      removeDebugLogging: true,
+    },
+  },
   // Disable the Sentry plugin upload. Docker builds handle Debug-ID injection and optional
   // source-map upload via sentry-cli, while public builds without Sentry credentials skip upload.
   sourcemaps: {

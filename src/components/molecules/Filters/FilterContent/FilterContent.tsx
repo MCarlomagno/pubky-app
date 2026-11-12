@@ -26,6 +26,7 @@ export function FilterContent({
       selectedValue={selectedTab}
       defaultValue={defaultSelectedTab}
       onChange={onTabChange}
+      dataCy="filter-content-radiogroup"
     />
   );
 }

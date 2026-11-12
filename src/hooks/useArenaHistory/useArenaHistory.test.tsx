@@ -19,6 +19,19 @@ describe('Arena history', () => {
   beforeEach(() => window.history.replaceState(null, '', '/arena'));
   afterEach(() => window.history.replaceState(null, '', '/'));
 
+  it('restores the Undiscovered drilldown with its tag, reach and period', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/arena?view=arena&ranking=gems&content=all&reach=friends&timeframe=this_month&tag=art',
+    );
+    const restore = vi.fn();
+    renderHook(() => useArenaHistory(initial, restore, (state) => state.reach));
+    expect(restore).toHaveBeenCalledWith(
+      expect.objectContaining({ metric: 'gems', topic: 'art', reach: REACH.FRIENDS, timeframe: TIMEFRAME.THIS_MONTH }),
+    );
+  });
+
   it('serializes the displayed audience so reload preserves it', () => {
     const restore = vi.fn();
     const { result, unmount } = renderHook(() => useArenaHistory(initial, restore, () => REACH.ALL));
@@ -39,7 +52,8 @@ describe('Arena history', () => {
     const selected = { ...initial, view: 'list' as const, topic: 'pubky', timeframe: TIMEFRAME.TODAY };
     window.history.replaceState({ arenaState: selected }, '', '/arena?view=list&tag=pubky');
     act(() => window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state })));
-    expect(restore).toHaveBeenLastCalledWith(selected);
+    expect(restore).toHaveBeenLastCalledWith({ ...selected, view: 'arena' });
+    expect(window.location.search).toContain('view=arena');
   });
 
   it('does not push another entry for an unchanged selection', () => {
@@ -48,6 +62,17 @@ describe('Arena history', () => {
     const length = window.history.length;
     act(() => result.current({ view: 'arena' }));
     expect(window.history.length).toBe(length);
+    expect(restore).not.toHaveBeenCalled();
+  });
+
+  it('does not rewrite Leaderboard or Awards when navigating back out of exploration', () => {
+    const restore = vi.fn();
+    renderHook(() => useArenaHistory(initial, restore, (state) => state.reach));
+    for (const tab of ['dashboard', 'awards']) {
+      window.history.replaceState({ arenaState: initial }, '', `/arena?tab=${tab}`);
+      act(() => window.dispatchEvent(new PopStateEvent('popstate')));
+      expect(window.location.search).toBe(`?tab=${tab}`);
+    }
     expect(restore).not.toHaveBeenCalled();
   });
 });

@@ -135,6 +135,49 @@ async function renderGraph(ui: ReactElement, options?: RenderOptions) {
 }
 
 describe('Arena graph interaction', () => {
+  it('shows follower ranks and shared profile tags for only five people in an embedded graph', async () => {
+    const users = Array.from({ length: 6 }, (_, index) => ({
+      id: `person${index}`,
+      name: `Person ${index}`,
+      bio: '',
+      image: null,
+      avatarUrl: null,
+      status: null,
+      counts: { followers: 100 - index, following: 0, posts: 0, tags: 0 },
+    }));
+    mocks.metadata().metadata.profileTags = new Map([
+      ['person0', ['design']],
+      ['person1', ['design']],
+    ]);
+    mocks.metadata().error = true;
+    await renderGraph(
+      <ArenaPeopleGraph
+        users={users}
+        metric="popular"
+        topic={null}
+        embedded
+        renderLimit={5}
+        onSelect={vi.fn()}
+        onTopic={vi.fn()}
+      />,
+    );
+    expect(mocks.metadata).toHaveBeenCalledWith(
+      [],
+      users.slice(0, 5).map((user) => user.id),
+      true,
+    );
+    const graph = mocks.graph.mock.lastCall![0] as SocialGraphProps;
+    expect(graph.nodes.filter((node) => node.kind === 'user')).toHaveLength(5);
+    expect(graph.nodes.find((node) => node.id === 'tag:design')).toMatchObject({ count: 2 });
+    expect(graph.edges).toHaveLength(2);
+    expect(graph.annotations?.get('user:person0')).toMatchObject({
+      rank: 1,
+      stats: [{ kind: 'followers', value: '100' }],
+    });
+    expect(screen.queryByRole('group', { name: 'Graph controls' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry connections' }));
+    expect(mocks.metadata().retry).toHaveBeenCalledOnce();
+  });
   it('renders only the top three posts and menu entries for the mobile limit', async () => {
     await renderGraph(
       <ArenaPostGraph
@@ -246,6 +289,26 @@ describe('Arena graph interaction', () => {
     const tenthTag = within(standings).getByRole('listitem', { name: 'Rank 10: topic9' });
     fireEvent.click(within(tenthTag).getByRole('button', { name: 'topic9 tag (21 posts)' }));
     expect(screen.getByRole('dialog', { name: 'Rank 10 details' })).toHaveTextContent("Top 10 posts for 'topic9'");
+  });
+
+  it('opens an embedded topic through its scoped Arena link', async () => {
+    const onTopic = vi.fn();
+    await renderGraph(
+      <ArenaTagsGraph
+        embedded
+        topics={[{ label: 'pubky', tagged_count: 14, taggers_count: 0, taggers_id: [] }]}
+        topic={null}
+        onSelect={vi.fn()}
+        onTopic={onTopic}
+      />,
+    );
+    expect(screen.queryByRole('group', { name: 'Graph controls' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Top / })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ranking summary' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'tag:pubky' }));
+    expect(onTopic).toHaveBeenCalledWith('pubky');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mocks.stream).not.toHaveBeenCalled();
   });
 
   it('opens top-tag posts in an overlay without changing filters or fitting the graph', async () => {
@@ -514,8 +577,7 @@ describe('Arena graph interaction', () => {
     expect(screen.getByText('Feed profile Alice')).toBeInTheDocument();
     expect(mocks.profile).toHaveBeenCalledWith(expect.objectContaining({ userId: 'person', userName: 'Alice' }));
     expect(screen.queryByText('Lines: shared profile tags')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Ranking summary' }));
-    expect(screen.getByText('Ranks follow the selected sorting option.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ranking summary' })).not.toBeInTheDocument();
     expect(screen.getByText('Some connections unavailable.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry connections' }));
     expect(mocks.metadata().retry).toHaveBeenCalledOnce();

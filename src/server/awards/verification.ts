@@ -10,7 +10,9 @@ import {
   commandSchema,
   explorerEvidence,
 } from '@/libs/awards/awards';
+import { readResponseBody } from '@/services/nextjs/nextjs.utils';
 import { type NexusPost, type NexusUserCounts } from '@/services/nexus/nexus.types';
+import { isPostDeleted } from '@/libs/utils/utils';
 import { awardConflict, type AwardStore } from './store';
 
 let pubky: Pubky | undefined;
@@ -19,17 +21,35 @@ export async function readCommand(user: string, id: string): Promise<AwardComman
     ? await Pubky.testnet()
     : Pubky.withClient(new Client({ pkarr: { relays: getPkarrRelays() } }));
   // Only a validated key + UUID enter this URL; never follow a caller-supplied URL.
+  const deadline = Date.now() + 15000;
+  let expired = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const response = await Promise.race([
-    pubky.publicStorage.get(`pubky://${user}${AWARD_ROOT}/commands/${id}.json`),
+    pubky.publicStorage.get(`pubky://${user}${AWARD_ROOT}/commands/${id}.json`).then((response) => {
+      // The SDK has no AbortSignal parameter. Cancel a response that arrives after our deadline.
+      if (expired) void response.body?.cancel().catch(() => {});
+      return response;
+    }),
     new Promise<never>((_, reject) => {
-      timeout = setTimeout(() => reject(awardConflict('Your homeserver is taking too long. Please retry.')), 15000);
+      timeout = setTimeout(() => {
+        expired = true;
+        reject(awardConflict('Your homeserver is taking too long. Please retry.'));
+      }, 15000);
     }),
   ]).finally(() => clearTimeout(timeout));
-  if (!response.ok) throw awardConflict('Your homeserver record is not available yet. Retry in a moment.');
-  const text = await response.text();
-  if (text.length > 8192) throw awardConflict('The award record is too large.');
-  const command = commandSchema.parse(JSON.parse(text));
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    throw awardConflict('Your homeserver record is not available yet. Retry in a moment.');
+  }
+  const result = await readResponseBody(response, { maxBytes: 8192, timeoutMs: Math.max(0, deadline - Date.now()) });
+  if (!result.ok) {
+    throw awardConflict(
+      result.reason === 'body_too_large'
+        ? 'The award record is too large.'
+        : 'Your homeserver record could not be read in time. Please retry.',
+    );
+  }
+  const command = commandSchema.parse(JSON.parse(result.body));
   if (command.id !== id) throw awardConflict('The award record does not match.');
   if (Math.abs(Date.now() - command.createdAt) > 10 * 60_000)
     throw awardConflict('This request expired. Please try again.');
@@ -71,7 +91,11 @@ export async function verifyRecognition(
   const [recipient, postId] = command.postId.split(':');
   if (recipient === user) throw awardConflict('You cannot recognize your own contribution.');
   const post = await nexus<NexusPost>(`v0/post/${recipient}/${postId}`);
-  if (post.details.author !== recipient || post.details.uri !== `pubky://${recipient}/pub/pubky.app/posts/${postId}`)
+  if (
+    isPostDeleted(post.details) ||
+    post.details.author !== recipient ||
+    post.details.uri !== `pubky://${recipient}/pub/pubky.app/posts/${postId}`
+  )
     throw awardConflict('The contribution is no longer available.');
   return [
     {
@@ -106,11 +130,14 @@ export async function verifyAutomatic(user: string, ledger: AwardStore): Promise
   const originals = allViews.filter(
     (post) =>
       post.details.author === user &&
+      !isPostDeleted(post.details) &&
       post.details.kind !== 'collection' &&
       !post.relationships.replied &&
       !post.relationships.reposted,
   );
-  const replies = allViews.filter((post) => post.details.author === user && !!post.relationships.replied);
+  const replies = allViews.filter(
+    (post) => post.details.author === user && !isPostDeleted(post.details) && !!post.relationships.replied,
+  );
   const receipts: AwardReceipt[] = [];
   function add(badge: 'contender' | 'conversation-starter' | 'explorer', evidence: string[]) {
     if (earned.has(badge)) return;
@@ -165,6 +192,7 @@ export async function verifyAutomatic(user: string, ledger: AwardStore): Promise
           root = await nexus<NexusPost>(`v0/post/${author}/${post}`, { signal });
           cache.set(id, root);
         }
+        if (isPostDeleted(root.details)) break;
         if (!root.relationships.replied) {
           conversations.set(
             id,

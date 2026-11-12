@@ -7,9 +7,23 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/atoms/Popover/Popover
 import { SidebarButton } from '@/atoms/SidebarButton/SidebarButton';
 import { Typography } from '@/atoms/Typography/Typography';
 import { useRadiogroupKeyboard } from '@/hooks/useRadiogroupKeyboard/useRadiogroupKeyboard';
+import { ARENA_REACH_OPTIONS } from '@/libs/arena/reach';
 import { cn } from '@/libs/utils/utils';
 import { REACH_FILTER_META } from '@/molecules/Filters/FilterReach/FilterReach';
 import { REACH, type ReachType } from '@/stores/home/home.types';
+
+const REACH_MENU_LABELS: Record<ReachType, string> = {
+  [REACH.ALL]: 'Everyone',
+  [REACH.NETWORK]: 'My network',
+  [REACH.FOLLOWING]: 'People I follow',
+  [REACH.FRIENDS]: 'Friends',
+  [REACH.ME]: 'Me',
+};
+export const ARENA_REACH_MENU_OPTIONS = ARENA_REACH_OPTIONS.map(({ value }) => ({
+  value,
+  ...REACH_FILTER_META[value],
+  label: REACH_MENU_LABELS[value],
+}));
 
 const REACH_RINGS = [
   { value: REACH.ALL, radius: 89.5, size: 'size-45' },
@@ -22,10 +36,11 @@ interface ArenaReachPickerProps {
   value: ReachType;
   options: { value: ReachType; label: string; icon: ComponentType<{ className?: string }> }[];
   onChange: (value: ReachType) => void;
+  lowercase?: boolean;
 }
 
 /** Reach rings adapted from pubky-app's visual reach selector experiment (#2261). */
-export function ArenaReachPicker({ value, options, onChange }: ArenaReachPickerProps) {
+export function ArenaReachPicker({ value, options, onChange, lowercase = true }: ArenaReachPickerProps) {
   const [open, setOpen] = useState(false);
   const active = options.find((option) => option.value === value) ?? options[0];
 
@@ -43,7 +58,7 @@ export function ArenaReachPicker({ value, options, onChange }: ArenaReachPickerP
           aria-label={`Reach: ${active.label}`}
         >
           <Typography as="span" overrideDefaults>
-            {active.label.toLowerCase()}
+            {lowercase ? active.label.toLowerCase() : active.label}
           </Typography>
           <ChevronDown className="size-3.5" aria-hidden="true" />
         </SidebarButton>

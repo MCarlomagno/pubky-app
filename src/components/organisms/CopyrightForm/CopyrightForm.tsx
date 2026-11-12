@@ -7,10 +7,12 @@ import { Card } from '@/atoms/Card/Card';
 import { Container } from '@/atoms/Container/Container';
 import { RadioGroup, RadioGroupItem } from '@/atoms/RadioGroup/RadioGroup';
 import { Typography } from '@/atoms/Typography/Typography';
-import { PAGE_GUTTER_CLASS } from '@/config/layoutClasses';
+import { CONTENT_GUTTER_CLASS } from '@/config/layoutClasses';
+import { LEGAL_ENTITY_NAME } from '@/config/legal';
 import { useCopyrightForm } from '@/hooks/useCopyrightForm/useCopyrightForm';
 import { COPYRIGHT_FORM_FIELDS, COPYRIGHT_ROLES } from '@/hooks/useCopyrightForm/useCopyrightForm.constants';
 import type { CopyrightFormData } from '@/hooks/useCopyrightForm/useCopyrightForm.types';
+import { useIsHydrated } from '@/hooks/useIsHydrated/useIsHydrated';
 import { formatUSDate } from '@/libs/utils/utils';
 import { cn } from '@/libs/utils/utils';
 import { ControlledInputField } from '@/molecules/ControlledInputField/ControlledInputField';
@@ -20,10 +22,14 @@ export function CopyrightForm() {
   const { form, onSubmit } = useCopyrightForm();
   const { isSubmitting, errors } = form.formState;
   const roleError = errors.role?.message;
-  const currentDate = formatUSDate();
+  // The page is server-rendered: the server's time zone is not the visitor's, so the date waits for hydration, and so
+  // does submitting, because until then the browser would submit the form natively instead of through `onSubmit`.
+  const isHydrated = useIsHydrated();
+  const currentDate = isHydrated ? formatUSDate() : '';
   return (
-    <Container size="container" className={cn('pb-12 xl:px-0', PAGE_GUTTER_CLASS)}>
-      <form onSubmit={onSubmit}>
+    <Container size="container" className={cn('pb-12', CONTENT_GUTTER_CLASS)}>
+      {/* POST keeps the personal details out of the URL should the browser ever submit natively. */}
+      <form method="post" onSubmit={onSubmit}>
         <Card className="rounded-t-lg rounded-b-none border border-border p-8 md:p-12">
           <Container className="gap-6">
             <Typography as="h1" size="lg">
@@ -35,7 +41,7 @@ export function CopyrightForm() {
             </Typography>
 
             <Typography size="sm" className="font-medium text-muted-foreground">
-              {'Synonym Software, S.A. de C.V. ("Synonym")'}
+              {`${LEGAL_ENTITY_NAME} ("Synonym")`}
               <br />
               87 avenida norte, calle El Mirador, edificio Torre Futura, oficina 06, nivel 11, colonia Escalón, del
               municipio de San Salvador, departamento de San Salvador. Código postal 01101, República de El Salvador.
@@ -288,7 +294,7 @@ export function CopyrightForm() {
           <Container className="flex-row justify-end">
             <Button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !isHydrated}
               size="lg"
               className="w-auto"
               aria-label={isSubmitting ? 'Submitting...' : 'Submit Form'}

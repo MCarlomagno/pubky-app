@@ -11,6 +11,7 @@
 
 import { COLORS } from '@/config/theme';
 import type { NexusGraphPostNode } from '@/libs/graph/graph.types';
+import { paintSurfaceLighting } from './SocialGraph.depth';
 import type { GraphStatKind } from './SocialGraph.types';
 
 /** Design px -> device px supersampling for crisp sprites when zoomed in. */
@@ -105,9 +106,15 @@ export function chipMetrics(label: string, count: number | null, ranked = false)
  * the design's dark overlay. Insertion-order LRU keeps memory bounded on
  * long exploration sessions.
  */
-export function chipSprite(label: string, count: number | null, accent: string, ranked = false): ChipSprite | null {
+export function chipSprite(
+  label: string,
+  count: number | null,
+  accent: string,
+  ranked = false,
+  light?: string,
+): ChipSprite | null {
   if (typeof document === 'undefined') return null;
-  const key = `${label}|${count ?? ''}|${accent}|${ranked}`;
+  const key = `${label}|${count ?? ''}|${accent}|${ranked}|${light ?? ''}`;
   const cached = chipCache.get(key);
   if (cached) {
     // Refresh LRU position
@@ -129,6 +136,8 @@ export function chipSprite(label: string, count: number | null, accent: string, 
   ctx.roundRect(0, 0, w, h, ranked ? [0, CHIP_RADIUS, CHIP_RADIUS, 0] : CHIP_RADIUS);
   ctx.fillStyle = chipFill(accent);
   ctx.fill();
+  if (light)
+    paintSurfaceLighting(ctx, 0, 0, w, h, ranked ? [0, CHIP_RADIUS, CHIP_RADIUS, 0] : CHIP_RADIUS, light, 'chip');
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';

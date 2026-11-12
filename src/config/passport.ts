@@ -1,7 +1,7 @@
 /**
  * Pubky Passport ("Continue with Google") integration constants.
  *
- * Passport is a hosted signer: franky starts a normal `pubkyauth://` cookie flow, opens
+ * Passport is a hosted signer: franky starts a `pubkyauth://` grant flow, opens
  * `<passportUrl>/authorize#d=<encoded authorization URL>` in a popup and keeps polling the HTTP
  * relay. Only the SDK `Session` returned by the relay authenticates the user; every message or
  * callback described here is a UI signal.
@@ -32,8 +32,9 @@ export const PASSPORT_RETURN_QUERY = {
   outcome: 'outcome',
 } as const;
 
-/** Window features for the Passport popup. `noopener`/`noreferrer` must not be used: Passport needs `window.opener`. */
-export const PASSPORT_POPUP_FEATURES = 'popup,width=520,height=760';
+/** Preferred Passport popup size in CSS pixels; the hook caps it to the available screen. */
+export const PASSPORT_POPUP_WIDTH = 375;
+export const PASSPORT_POPUP_HEIGHT = 812;
 
 /** Prefix of the popup window name; the attempt id is appended so each attempt targets its own window. */
 export const PASSPORT_POPUP_NAME_PREFIX = 'pubky-passport-';

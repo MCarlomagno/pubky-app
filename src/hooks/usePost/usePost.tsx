@@ -1,20 +1,21 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ARTICLE_ATTACHMENT_MAX_FILES } from '@/config/posts';
 import { FileController } from '@/controllers/file/file';
 import { PostController } from '@/controllers/post/post';
 import type { TEditPostAttachments } from '@/controllers/post/post.types';
-import { useInlineImageUpload } from '@/hooks/useInlineImageUpload/useInlineImageUpload';
-import type { InlineImageLocalEntry } from '@/hooks/useInlineImageUpload/useInlineImageUpload.types';
+import { useInlineMediaUpload } from '@/hooks/useInlineMediaUpload/useInlineMediaUpload';
+import type { InlineMediaLocalEntry } from '@/hooks/useInlineMediaUpload/useInlineMediaUpload.types';
+import { useRequireAuth } from '@/hooks/useRequireAuth/useRequireAuth';
 import { isAppError, requiresLogin } from '@/libs/error/error.utils';
 import { getImageUploadSizeLimitToastMessage } from '@/libs/image/imageUploadSizeLimit';
 import { Logger } from '@/libs/logger/logger';
 import {
-  countInlineImageUris,
+  countInlineMediaUris,
   serializeArticleBody,
   type SerializeArticleBodyError,
-} from '@/libs/post/articleInlineImages';
+} from '@/libs/post/articleInlineMedia';
 import { buildLockTeaserContent } from '@/libs/post/lockTeaser';
 import { getStorageQuotaToastMessage } from '@/libs/storage/storageQuota';
 import { toast } from '@/molecules/Toaster/toast';
@@ -22,8 +23,9 @@ import { FileVariant } from '@/services/nexus/file/file.types';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { useLocalFilesStore } from '@/stores/localFiles/localFiles.store';
 import type {
+  ComposerDraft,
   ExistingAttachment,
-  SerializedArticle,
+  LatestArticle,
   UsePostEditOptions,
   UsePostOptions,
   UsePostPostOptions,
@@ -36,22 +38,22 @@ import type {
 function serializeArticleErrorMessage(error: SerializeArticleBodyError): string {
   switch (error.code) {
     case 'HAND_TYPED_ATTACHMENT_REF':
-      return 'Articles cannot link images as attachment references directly. Remove them or insert the image again.';
+      return 'Articles cannot link files as attachment references directly. Remove them or insert the file again.';
     case 'BLOB_URI':
-      return 'Articles cannot reference blob URLs. Insert the image through the editor instead.';
+      return 'Articles cannot reference blob URLs. Insert the file through the editor instead.';
     case 'TOO_MANY_INLINE_IMAGES':
-      return `Too many images. Articles support up to ${ARTICLE_ATTACHMENT_MAX_FILES} images including the cover.`;
+      return `Too many files. Articles support up to ${ARTICLE_ATTACHMENT_MAX_FILES} attachments including the cover.`;
     case 'RAW_HTML_FILE_URI':
-      return 'Uploaded images cannot be used inside raw HTML. Use image markdown instead.';
+      return 'Uploaded files cannot be used inside raw HTML. Use the editor to insert them instead.';
     case 'REFERENCE_STYLE_FILE_URI':
-      return 'Uploaded images cannot use reference-style links. Use inline image syntax instead.';
+      return 'Uploaded files cannot use reference-style links. Use inline image syntax instead.';
     case 'UNPROCESSABLE_IMAGE':
-      return 'An image in the article could not be processed. Remove it and insert it again.';
+      return 'A file in the article could not be processed. Remove it and insert it again.';
   }
 }
 
 /** Maps a File to a local-store attachment entry backed by a fresh object URL. */
-function fileToLocalAttachment(file: File): InlineImageLocalEntry {
+function fileToLocalAttachment(file: File): InlineMediaLocalEntry {
   const url = URL.createObjectURL(file);
   const isImage = file.type.startsWith('image');
   return { type: file.type, name: file.name, urls: { main: url, feed: isImage ? url : undefined } };
@@ -79,19 +81,11 @@ function fileToLocalAttachment(file: File): InlineImageLocalEntry {
  * const handleSubmit = edit({ editPostId: 'post-123', onSuccess: () => {} });
  * ```
  */
-/**
- * Copy for a write the homeserver rejected as unauthenticated (`UNAUTHORIZED` or
- * `SESSION_EXPIRED`): retrying cannot help until the session is re-established, so
- * the user is asked to sign in instead of retrying a write that keeps failing
- * (issue #2555). Mirrors the profile form's copy.
- */
-const showSessionExpiredToast = () =>
-  toast({
-    variant: 'error',
-    description: 'Session expired. Please sign in.',
-  });
+/** Copy for a body that references a file this composer session does not hold (and, on an edit, the post does not own). */
+const FOREIGN_INLINE_FILES_MESSAGE =
+  'Some attachments reference files from outside this article. Remove them, or insert the files again so they upload fresh.';
 
-export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UsePostReturn {
+export function usePost({ keepInlineMedia = false, active = true }: UsePostOptions = {}): UsePostReturn {
   const [content, setContent] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<File[]>([]);
@@ -100,24 +94,25 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
   const [articleTitle, setArticleTitle] = useState('');
   const [lockTitle, setLockTitle] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const inFlight = useRef(false);
+  const { waitForAuth } = useRequireAuth(active);
   // selectCurrentUserPubky() throws an error when user is not authenticated;
   // access currentUserPubky directly to get null instead (post actions return early if null)
   const currentUserId = useAuthStore((state) => state.currentUserPubky);
 
-  // Article inline images: uploaded at insert time, tracked per composer
-  // session for previews and best-effort orphan cleanup. The insert-time
-  // budget counts the cover plus the unique inline images already in the
-  // body; `content` lags the editor by its 500ms debounce and in-flight
-  // uploads aren't in the body yet, so `serializeArticleBody` at publish
-  // remains the authoritative cap enforcement.
-  const inlineImageSession = useInlineImageUpload({
-    enabled: isArticle,
-    keepSession: keepInlineImages,
+  // Article inline media: staged at insert time and uploaded at publish,
+  // tracked per composer session for previews and best-effort cleanup. The
+  // insert-time budget counts the cover plus the unique inline files already
+  // in the body; `content` lags the editor by its 500ms debounce, so
+  // `serializeArticleBody` at publish remains the authoritative cap enforcement.
+  const inlineMediaSession = useInlineMediaUpload({
+    enabled: isArticle && active,
+    keepSession: keepInlineMedia,
     authorPubky: currentUserId,
     getInlineBudget: () =>
       ARTICLE_ATTACHMENT_MAX_FILES -
       Math.min(attachments.length + existingAttachments.length, 1) -
-      (currentUserId ? countInlineImageUris(content, currentUserId) : 0),
+      (currentUserId ? countInlineMediaUris(content, currentUserId) : 0),
   });
 
   /**
@@ -132,12 +127,13 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
       return;
     }
 
-    // A write the homeserver rejected as unauthenticated cannot succeed by retrying:
-    // the session has to be re-established first, so point at sign-in instead of
-    // asking for a retry that keeps failing (issue #2555). Nothing here signs the
-    // user out or retries the write; the caller's draft is left untouched.
+    // A write the homeserver rejected as unauthenticated (`UNAUTHORIZED` or `SESSION_EXPIRED`)
+    // cannot succeed by retrying: the session has to be re-established first, so point at
+    // sign-in instead of asking for a retry that keeps failing (issue #2555; mirrors the profile
+    // form's copy). Nothing here signs the user out or retries the write; the caller's draft is
+    // left untouched.
     if (isAppError(error) && requiresLogin(error)) {
-      showSessionExpiredToast();
+      toast({ variant: 'error', description: 'Session expired. Please sign in.' });
       return;
     }
 
@@ -161,7 +157,7 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
       body,
       coverPresent,
       authorPubky: currentUserId,
-      maxInlineImages: ARTICLE_ATTACHMENT_MAX_FILES - (coverPresent ? 1 : 0),
+      maxInlineMedia: ARTICLE_ATTACHMENT_MAX_FILES - (coverPresent ? 1 : 0),
     });
     if (serialized.errors.length > 0) {
       toast({ variant: 'error', description: serializeArticleErrorMessage(serialized.errors[0]) });
@@ -171,35 +167,42 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
   };
 
   /**
-   * Blocks (with a toast) inline images whose files this article may not
+   * Blocks (with a toast) an edit whose inline files this article may not
    * manage: every attachment slot is subject to hard deletion when a later
    * edit drops it, so a file shared with another post would break that post
-   * permanently. Only files uploaded this composer session — or, for edits,
-   * the post's own original attachments — may become attachment slots.
+   * permanently. Only files staged this composer session, or the post's own
+   * original attachments, may become attachment slots.
    */
-  const rejectForeignInlineUris = (inlineUris: string[], originalUris: readonly string[] = []): boolean => {
+  const rejectForeignInlineUris = (inlineUris: string[], originalUris: readonly string[]): boolean => {
     const originalSet = new Set(originalUris);
     const hasForeign = inlineUris.some(
-      (uri) => inlineImageSession.getPreviewUrl(uri) === null && !originalSet.has(uri),
+      (uri) => inlineMediaSession.getSessionFile(uri) === null && !originalSet.has(uri),
     );
     if (!hasForeign) return false;
 
-    toast({
-      variant: 'error',
-      description:
-        'Some images reference files from outside this article. Remove them, or insert the images again so they upload fresh.',
-    });
+    toast({ variant: 'error', description: FOREIGN_INLINE_FILES_MESSAGE });
     return true;
   };
 
-  const serializeArticleForLock = (body: string): SerializedArticle | null => {
+  /**
+   * An article body in published form with the session files its inline slots
+   * carry, for a create or a lock capture: every file goes up with the post, so
+   * every inline URI must be a file staged this session. Null, after a toast,
+   * when the body cannot be published or references another file — a file from
+   * another post would break that post when a later edit drops its slot, and a
+   * skipped file would shift every slot after it onto the wrong file.
+   */
+  const serializeArticleWithSessionFiles = (
+    body: string,
+  ): { body: string; inlineUris: string[]; inlineFiles: File[] } | null => {
     const serialized = serializeArticleForPublish(attachments.length > 0, body.trim());
-    if (!serialized || rejectForeignInlineUris(serialized.inlineUris)) return null;
+    if (!serialized) return null;
 
-    const inlineFiles = serialized.inlineUris.map((uri) => inlineImageSession.getSessionFile(uri));
-    // A skipped file would shift every slot after it onto the wrong image.
-    if (!inlineFiles.every((file) => file !== null)) return null;
-    return { body: serialized.body, inlineFiles };
+    const inlineFiles = serialized.inlineUris.map((uri) => inlineMediaSession.getSessionFile(uri));
+    if (inlineFiles.every((file) => file !== null)) return { ...serialized, inlineFiles };
+
+    toast({ variant: 'error', description: FOREIGN_INLINE_FILES_MESSAGE });
+    return null;
   };
 
   /**
@@ -210,15 +213,15 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
    * session), the entry is cleared and the Dexie/CDN path takes over.
    */
   /**
-   * Completes inline seed entries: URIs uploaded this session keep their
-   * object URLs; URIs kept from previous sessions fall back to locally cached
+   * Completes inline seed entries: this session's files keep their object
+   * URLs; URIs kept from previous sessions fall back to locally cached
    * metadata + CDN URLs (long since generated for old files). Without this,
    * one kept file would void the whole seed — stripping fresh uploads
    * (including a brand-new cover) of their object URLs and exposing them to
    * the CDN variant-readiness window, where fresh variants 404 for a while.
    */
-  const completeInlineSeedEntries = async (inlineUris: string[]): Promise<(InlineImageLocalEntry | null)[]> => {
-    const sessionEntries = inlineImageSession.buildLocalAttachmentEntries(inlineUris);
+  const completeInlineSeedEntries = async (inlineUris: string[]): Promise<(InlineMediaLocalEntry | null)[]> => {
+    const sessionEntries = inlineMediaSession.buildLocalAttachmentEntries(inlineUris);
     const missingUris = inlineUris.filter((_, index) => sessionEntries[index] === null);
     if (missingUris.length === 0) return sessionEntries;
 
@@ -252,18 +255,21 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
     }
   };
 
-  const seedArticleLocalFiles = (postId: string, entries: (InlineImageLocalEntry | null)[]) => {
+  const seedArticleLocalFiles = (postId: string, entries: (InlineMediaLocalEntry | null)[]) => {
     const complete = entries.every((entry) => entry !== null);
-    useLocalFilesStore.getState().setPostAttachments(postId, complete ? (entries as InlineImageLocalEntry[]) : []);
+    useLocalFilesStore.getState().setPostAttachments(postId, complete ? (entries as InlineMediaLocalEntry[]) : []);
   };
 
   const reply = async ({ postId, onSuccess }: UsePostReplyOptions) => {
     // allow empty content and attachments
     if ((!content.trim() && attachments.length === 0) || !postId || !currentUserId) return;
 
+    if (inFlight.current) return;
+    inFlight.current = true;
     setIsSubmitting(true);
 
     try {
+      if (!(await waitForAuth())) return;
       const createdPostId = await PostController.commitCreate({
         parentPostId: postId,
         content: content.trim(),
@@ -283,52 +289,56 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
       Logger.error('[usePost] Failed to submit reply:', err);
       showCommitErrorToast(err, 'Could not post reply. Try again.');
     } finally {
+      inFlight.current = false;
       setIsSubmitting(false);
     }
   };
 
-  const post = async ({ onSuccess }: UsePostPostOptions) => {
+  // The inputs run ahead of the debounced state: a publish takes what the editor holds, not what
+  // the state last caught up with, or an image inserted in the last half second is dropped and its
+  // staged file released as unreferenced. A plain post has no article and reads the state.
+  const latestOf = (article?: LatestArticle) => ({
+    title: article?.title ?? articleTitle,
+    body: article?.body ?? content,
+  });
+
+  const post = async ({ article, onSuccess }: UsePostPostOptions) => {
+    const { title: latestTitle, body: latestBody } = latestOf(article);
+    const hasBody = Boolean(latestBody.trim());
     // allow empty content and attachments if not article
-    if (
-      (!content.trim() && attachments.length === 0) ||
-      (isArticle && (!content.trim() || !articleTitle.trim())) ||
-      !currentUserId
-    )
+    if ((!hasBody && attachments.length === 0) || (isArticle && (!hasBody || !latestTitle.trim())) || !currentUserId)
       return;
 
+    if (inFlight.current) return;
+    inFlight.current = true;
     setIsSubmitting(true);
-    // From here until finally, discarding the session must not delete files:
-    // the commit may succeed and the published article would reference them
-    inlineImageSession.setCommitting(true);
-
     try {
-      let articleBody = '';
-      let inlineUris: string[] = [];
-      if (isArticle) {
-        const serialized = serializeArticleForPublish(attachments.length > 0);
-        if (!serialized) return;
-        if (rejectForeignInlineUris(serialized.inlineUris)) return;
-        articleBody = serialized.body;
-        inlineUris = serialized.inlineUris;
-      }
+      if (!(await waitForAuth())) return;
+      // Only protect files once the commit can start; closing during restore may discard them.
+      inlineMediaSession.setCommitting(true);
+      const article = isArticle ? serializeArticleWithSessionFiles(latestBody) : null;
+      if (isArticle && !article) return;
 
+      // An article's inline files go up with the cover, in slot order (`[cover?, ...inline]`, the
+      // order the serialized body references), through the controller: a failed publish rolls
+      // every upload back, so nothing of an unpublished article ever stays on the homeserver.
+      const uploads = [...attachments, ...(article?.inlineFiles ?? [])];
       const createdPostId = await PostController.commitCreate({
-        content: isArticle ? JSON.stringify({ title: articleTitle.trim(), body: articleBody }) : content.trim(),
+        content: article ? JSON.stringify({ title: latestTitle.trim(), body: article.body }) : content.trim(),
         authorId: currentUserId,
         tags: tags.length > 0 ? tags : undefined,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        attachmentUris: inlineUris.length > 0 ? inlineUris : undefined,
+        attachments: uploads.length > 0 ? uploads : undefined,
         isArticle,
       });
 
-      if (isArticle) {
+      if (article) {
         // Build entries before finalizeSession clears the session map; the
         // referenced object URLs' ownership moves to the store.
         seedArticleLocalFiles(createdPostId, [
           ...attachments.map(fileToLocalAttachment),
-          ...(await completeInlineSeedEntries(inlineUris)),
+          ...(await completeInlineSeedEntries(article.inlineUris)),
         ]);
-        void inlineImageSession.finalizeSession(inlineUris);
+        void inlineMediaSession.finalizeSession(article.inlineUris);
       }
 
       setContent('');
@@ -344,7 +354,8 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
       Logger.error('[usePost] Failed to create post:', err);
       showCommitErrorToast(err, 'Could not create post. Try again.');
     } finally {
-      inlineImageSession.setCommitting(false);
+      inlineMediaSession.setCommitting(false);
+      inFlight.current = false;
       setIsSubmitting(false);
     }
   };
@@ -352,9 +363,12 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
   const repost = async ({ originalPostId, successToastTitle, onSuccess, onUndo }: UsePostRepostOptions) => {
     if (!originalPostId || !currentUserId) return;
 
+    if (inFlight.current) return;
+    inFlight.current = true;
     setIsSubmitting(true);
 
     try {
+      if (!(await waitForAuth())) return;
       const createdPostId = await PostController.commitCreate({
         originalPostId,
         content: content.trim(),
@@ -376,6 +390,7 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
       Logger.error('[usePost] Failed to repost:', err);
       showCommitErrorToast(err, 'Could not repost. Try again.');
     } finally {
+      inFlight.current = false;
       setIsSubmitting(false);
     }
   };
@@ -383,29 +398,34 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
   const edit = async ({
     editPostId,
     isLockAnnouncement,
+    lockContentKind,
     originalAttachmentUris,
     preservedAttachmentUris,
+    article,
     onSuccess,
   }: UsePostEditOptions) => {
+    const { title: latestTitle, body: latestBody } = latestOf(article);
+    const hasBody = Boolean(latestBody.trim());
     // allow empty content when attachments remain; articles require content and title
     const totalAttachments = existingAttachments.length + attachments.length;
     if (
-      (!content.trim() && totalAttachments === 0) ||
-      (isArticle && (!content.trim() || !articleTitle.trim())) ||
+      (!hasBody && totalAttachments === 0) ||
+      (isArticle && (!hasBody || !latestTitle.trim())) ||
       !editPostId ||
       !currentUserId
     )
       return;
 
+    if (inFlight.current) return;
+    inFlight.current = true;
     setIsSubmitting(true);
-    // From here until finally, discarding the session must not delete files:
-    // the commit may succeed and the edited article would reference them
-    inlineImageSession.setCommitting(true);
-
     try {
+      if (!(await waitForAuth())) return;
+      // Only protect files once the commit can start; closing during restore may discard them.
+      inlineMediaSession.setCommitting(true);
       let editContentPayload: string;
       let editAttachments: TEditPostAttachments | undefined;
-      let articleSeedEntries: (InlineImageLocalEntry | null)[] | undefined;
+      let articleSeedEntries: (InlineMediaLocalEntry | null)[] | undefined;
       let articleNextOrder: string[] | undefined;
 
       if (isArticle) {
@@ -417,7 +437,7 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
 
         // Validate the body before uploading a replacement cover, so a blocked
         // publish uploads nothing.
-        const serialized = serializeArticleForPublish(Boolean(newCoverFile ?? keptCover));
+        const serialized = serializeArticleForPublish(Boolean(newCoverFile ?? keptCover), latestBody.trim());
         if (!serialized) return;
 
         // Removal is diffed against the seeded snapshot, never the live row.
@@ -425,40 +445,46 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
         const originalSet = new Set(originalUris);
         if (rejectForeignInlineUris(serialized.inlineUris, originalUris)) return;
 
-        let coverUri = keptCover?.uri;
-        if (newCoverFile) {
-          coverUri = await FileController.commitCreate({ file: newCoverFile, pubky: currentUserId });
-          // Joining the session means a failed commit below leaves cleanup to
-          // the session's discard sweep.
-          inlineImageSession.registerSessionUpload(coverUri, newCoverFile);
-        }
-        const referencedOrder = [...(coverUri ? [coverUri] : []), ...serialized.inlineUris];
         // Original attachments the user was never shown (not the cover, not
         // referenced by the body at open) ride at the tail so an unrelated
         // edit never deletes files the user did not see and remove. Slots of
-        // referenced images are unaffected by the tail.
-        const referencedOrderSet = new Set(referencedOrder);
-        const nextOrder = [
-          ...referencedOrder,
-          ...(preservedAttachmentUris ?? []).filter((uri) => originalSet.has(uri) && !referencedOrderSet.has(uri)),
-        ];
+        // referenced files are unaffected by the tail.
+        const keptCoverUri = newCoverFile ? undefined : keptCover?.uri;
+        const referencedSet = new Set([...(keptCoverUri ? [keptCoverUri] : []), ...serialized.inlineUris]);
+        const preservedTail = (preservedAttachmentUris ?? []).filter(
+          (uri) => originalSet.has(uri) && !referencedSet.has(uri),
+        );
 
         // The serialize cap covers cover + inline only; the preserved tail
         // can push the total past the spec limit, which would otherwise
-        // surface as an opaque spec error from `builder.editPost`
-        if (nextOrder.length > ARTICLE_ATTACHMENT_MAX_FILES) {
+        // surface as an opaque spec error from `builder.editPost`. Checked
+        // before anything goes up, so a blocked save uploads nothing.
+        const coverSlots = newCoverFile || keptCover ? 1 : 0;
+        if (coverSlots + serialized.inlineUris.length + preservedTail.length > ARTICLE_ATTACHMENT_MAX_FILES) {
           toast({
             variant: 'error',
             description: `Articles support up to ${ARTICLE_ATTACHMENT_MAX_FILES} attachments, including the cover and attachments kept from previous versions. Remove some images to save.`,
           });
           return;
         }
+
+        // Nothing is uploaded before this point. The replacement cover and the files staged this
+        // session go up now, under their homeserver URIs: the slot-ordered `nextOrder` contract
+        // takes URIs only. They stay in the session if the commit fails — reused by a retry,
+        // deleted by the discard sweep.
+        let coverUri = keptCover?.uri;
+        if (newCoverFile) {
+          coverUri = await FileController.commitCreate({ file: newCoverFile, pubky: currentUserId });
+          inlineMediaSession.registerSessionUpload(coverUri, newCoverFile);
+        }
+        const inlineUris = await inlineMediaSession.uploadStaged(serialized.inlineUris);
+        const nextOrder = [...(coverUri ? [coverUri] : []), ...inlineUris, ...preservedTail];
         const kept = [...new Set(nextOrder.filter((uri) => originalSet.has(uri)))];
         const addedUris = [...new Set(nextOrder.filter((uri) => !originalSet.has(uri)))];
         const orderChanged =
           nextOrder.length !== originalUris.length || nextOrder.some((uri, index) => uri !== originalUris[index]);
 
-        editContentPayload = JSON.stringify({ title: articleTitle.trim(), body: serialized.body });
+        editContentPayload = JSON.stringify({ title: latestTitle.trim(), body: serialized.body });
         editAttachments = orderChanged ? { original: originalUris, kept, added: [], addedUris, nextOrder } : undefined;
         articleNextOrder = nextOrder;
 
@@ -483,7 +509,11 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
         const originalUris = originalAttachmentUris ?? keptUris;
         const attachmentsChanged = attachments.length > 0 || keptUris.length !== originalUris.length;
         editContentPayload = isLockAnnouncement
-          ? buildLockTeaserContent({ lock_title: lockTitle, teaser_description: content })
+          ? buildLockTeaserContent({
+              lock_title: lockTitle,
+              teaser_description: content,
+              content_kind: lockContentKind,
+            })
           : content.trim();
         editAttachments = attachmentsChanged
           ? { original: originalUris, kept: keptUris, added: attachments }
@@ -498,7 +528,7 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
 
       if (isArticle && articleSeedEntries && articleNextOrder) {
         seedArticleLocalFiles(editPostId, articleSeedEntries);
-        void inlineImageSession.finalizeSession(articleNextOrder);
+        void inlineMediaSession.finalizeSession(articleNextOrder);
       }
 
       setContent('');
@@ -513,22 +543,31 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
       onSuccess?.(editPostId);
     } catch (err) {
       Logger.error('[usePost] Failed to edit post:', err);
-
-      // Same session-expiry handling as `showCommitErrorToast`: an unauthenticated
-      // edit cannot succeed by retrying (issue #2555).
-      if (isAppError(err) && requiresLogin(err)) {
-        showSessionExpiredToast();
-        return;
-      }
-
-      toast({
-        variant: 'error',
-        description: getImageUploadSizeLimitToastMessage(err) ?? 'Could not update post. Try again.',
-      });
+      showCommitErrorToast(err, 'Could not update post. Try again.');
     } finally {
-      inlineImageSession.setCommitting(false);
+      inlineMediaSession.setCommitting(false);
+      inFlight.current = false;
       setIsSubmitting(false);
     }
+  };
+
+  // Set when a composer draft is restored whole (an abandoned lock): the restored article mode and
+  // its cover land in the same commit, which the clearing effect below must not read as a switch.
+  const restoringDraftRef = useRef(false);
+
+  /**
+   * Puts a captured composer draft back as it was. Setting the fields one by one would trip the
+   * article-mode effect below: it sees `isArticle` flip true next to a non-empty `attachments` and
+   * clears the cover with the "one cover image" warning (the lock-abandon regression).
+   */
+  const restoreComposerDraft = (draft: ComposerDraft) => {
+    // Armed only when the restore flips the mode: a draft put back over an uncleared composer runs
+    // no effect, and a latched flag would skip the next real switch into article mode
+    restoringDraftRef.current = draft.isArticle && !isArticle && draft.attachments.length > 0;
+    setContent(draft.content);
+    setAttachments(draft.attachments);
+    setIsArticle(draft.isArticle);
+    setArticleTitle(draft.articleTitle);
   };
 
   // Clear attachments when switching to article mode.
@@ -538,6 +577,11 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
   // seeded cover on mount. The article button is hidden in edit mode, so a
   // user-initiated switch can never happen with `existingAttachments` set.
   useEffect(() => {
+    if (restoringDraftRef.current) {
+      // A restored draft brings its cover back on purpose
+      restoringDraftRef.current = false;
+      return;
+    }
     if (isArticle && attachments.length > 0) {
       toast({
         variant: 'warning',
@@ -563,16 +607,18 @@ export function usePost({ keepInlineImages = false }: UsePostOptions = {}): UseP
     setArticleTitle,
     lockTitle,
     setLockTitle,
+    restoreComposerDraft,
     reply,
     post,
     repost,
     edit,
     isSubmitting,
-    inlineImages: {
-      upload: inlineImageSession.uploadInlineImage,
-      getPreviewUrl: inlineImageSession.getPreviewUrl,
+    inlineMedia: {
+      upload: inlineMediaSession.stageInlineMedia,
+      getPreviewUrl: inlineMediaSession.getPreviewUrl,
+      getMediaType: inlineMediaSession.getMediaType,
+      getMediaName: inlineMediaSession.getMediaName,
     },
-    uploadingCount: inlineImageSession.uploadingCount,
-    serializeArticleForLock,
+    serializeArticleForLock: serializeArticleWithSessionFiles,
   };
 }

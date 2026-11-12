@@ -281,34 +281,6 @@ describe('PostNormalizer', () => {
 
           expect(mockBuilder.createPost).toHaveBeenCalledWith(post.content, post.kind, null, null, null, null);
         });
-
-        it('should append pre-uploaded attachment URIs after uploaded file URLs', async () => {
-          const inlineUris = [
-            buildPubkyUri(TEST_PUBKY.USER_1, 'files/inlineA'),
-            buildPubkyUri(TEST_PUBKY.USER_1, 'files/inlineB'),
-          ];
-          const post = createBasicPost({ attachments: [createMockAttachment('cover')], attachmentUris: inlineUris });
-
-          await PostNormalizer.to(post, TEST_PUBKY.USER_1);
-
-          expect(mockBuilder.createPost).toHaveBeenCalledWith(
-            post.content,
-            post.kind,
-            null,
-            null,
-            [buildPubkyUri(TEST_PUBKY.USER_1, 'files/cover'), ...inlineUris],
-            null,
-          );
-        });
-
-        it('should pass attachment URIs alone when there are no uploaded files', async () => {
-          const inlineUris = [buildPubkyUri(TEST_PUBKY.USER_1, 'files/inlineA')];
-          const post = createBasicPost({ attachmentUris: inlineUris });
-
-          await PostNormalizer.to(post, TEST_PUBKY.USER_1);
-
-          expect(mockBuilder.createPost).toHaveBeenCalledWith(post.content, post.kind, null, null, inlineUris, null);
-        });
       });
 
       describe('all options combined', () => {
@@ -788,6 +760,20 @@ describe('PostNormalizer', () => {
         // the `[DELETED]` sentinel.
         vi.spyOn(PostDetailsModel, 'findById').mockResolvedValue(
           asOpaque<PostDetailsModel>({ ...createMockPostDetails(compositePostId), content: '[DELETED]' }),
+        );
+
+        await expect(
+          PostNormalizer.toEdit({
+            compositePostId,
+            content: 'New content',
+            currentUserPubky: TEST_PUBKY.USER_1,
+          }),
+        ).rejects.toThrow('Post not found');
+      });
+
+      it('should throw POST_NOT_FOUND when the post is a Nexus tombstone (empty content, flag set)', async () => {
+        vi.spyOn(PostDetailsModel, 'findById').mockResolvedValue(
+          asOpaque<PostDetailsModel>({ ...createMockPostDetails(compositePostId), content: '', deleted: true }),
         );
 
         await expect(

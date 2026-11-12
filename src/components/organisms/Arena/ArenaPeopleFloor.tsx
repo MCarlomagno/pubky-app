@@ -113,40 +113,42 @@ export function ArenaPeopleFloor({
                       ))}
                     </span>
                   </Button>
-                  <AwardTrophy
-                    user={user.id}
-                    className={cn(styles.awardIcon, styles.personAwardsButton, styles.personAction)}
-                  />
-                  <Button
-                    overrideDefaults
-                    type="button"
-                    className={cn(styles.awardIcon, styles.personPost, styles.personAction)}
-                    aria-label={`Open most popular post by ${name}`}
-                    title="See most popular post"
-                    onClick={() => onExpand(user.id)}
-                  >
-                    <StickyNote className="size-4" aria-hidden="true" />
-                  </Button>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        asChild
-                        overrideDefaults
-                        className={cn(styles.awardIcon, styles.personProfile, styles.personAction)}
-                      >
-                        <Link
-                          href={`https://pubky.app${getUserProfileUrl(user.id)}`}
+                  <div className={styles.personActions}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          asChild
                           overrideDefaults
-                          aria-label={`View ${name}'s profile`}
+                          className={cn(styles.awardIcon, styles.personProfile, styles.personAction)}
                         >
-                          <SquareUserRound className="size-4" aria-hidden="true" />
-                        </Link>
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipPortal>
-                      <TooltipContent variant="accent">View profile</TooltipContent>
-                    </TooltipPortal>
-                  </Tooltip>
+                          <Link
+                            href={`https://pubky.app${getUserProfileUrl(user.id)}`}
+                            overrideDefaults
+                            aria-label={`View ${name}'s profile`}
+                          >
+                            <SquareUserRound className="size-4" aria-hidden="true" />
+                          </Link>
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipPortal>
+                        <TooltipContent variant="accent">View profile</TooltipContent>
+                      </TooltipPortal>
+                    </Tooltip>
+                    <Button
+                      overrideDefaults
+                      type="button"
+                      className={cn(styles.awardIcon, styles.personPost, styles.personAction)}
+                      aria-label={`Open most popular post by ${name}`}
+                      title="See most popular post"
+                      onClick={() => onExpand(user.id)}
+                    >
+                      <StickyNote className="size-4" aria-hidden="true" />
+                    </Button>
+                    <AwardTrophy
+                      user={user.id}
+                      className={cn(styles.awardIcon, styles.personAwardsButton, styles.personAction)}
+                    />
+                  </div>
                 </>
               ) : (
                 <div className={styles.person} aria-hidden="true">

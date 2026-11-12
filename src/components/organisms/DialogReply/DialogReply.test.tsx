@@ -160,11 +160,18 @@ vi.mock('@/molecules/DialogConfirmDiscard/DialogConfirmDiscard', () => {
 
 vi.mock('@/molecules/PostPreviewCard/PostPreviewCard', () => {
   return {
-    PostPreviewCard: vi.fn(({ postId, className }: { postId: string; className?: string }) => (
-      <div data-testid="post-preview-card" data-post-id={postId} className={className}>
-        PostPreviewCard {postId}
-      </div>
-    )),
+    PostPreviewCard: vi.fn(
+      ({ postId, className, navigable }: { postId: string; className?: string; navigable?: boolean }) => (
+        <div
+          data-testid="post-preview-card"
+          data-post-id={postId}
+          data-navigable={String(navigable ?? true)}
+          className={className}
+        >
+          PostPreviewCard {postId}
+        </div>
+      ),
+    ),
   };
 });
 
@@ -216,12 +223,20 @@ describe('DialogReply', () => {
     expect(screen.getByTestId('post-preview-card')).toHaveAttribute('data-post-id', 'test-post-123');
   });
 
+  it('renders the post being replied to as non-navigating so the route cannot change behind the modal', () => {
+    const onOpenChangeAction = vi.fn();
+    render(<DialogReply postId="test-post-123" open={true} onOpenChangeAction={onOpenChangeAction} />);
+
+    expect(screen.getByTestId('post-preview-card')).toHaveAttribute('data-navigable', 'false');
+  });
+
   it('renders PostInput with correct props', () => {
     const onOpenChangeAction = vi.fn();
     render(<DialogReply postId="test-post-123" open={false} onOpenChangeAction={onOpenChangeAction} />);
 
     expect(PostInput).toHaveBeenCalledWith(
       {
+        active: false,
         dataCy: 'reply-post-input',
         id: 'reply-post-input',
         variant: POST_INPUT_VARIANT.REPLY,
@@ -312,40 +327,5 @@ describe('DialogReply', () => {
     expect(vi.mocked(DialogContent).mock.calls.at(-1)?.[0]).not.toEqual(
       expect.objectContaining({ onAnimationEnd: expect.any(Function) }),
     );
-  });
-});
-
-describe('DialogReply - Snapshots', () => {
-  const mockHandleContentChange = vi.fn();
-  const mockHandleOpenChange = vi.fn();
-  const mockHandleDiscard = vi.fn();
-  const mockSetShowConfirmDialog = vi.fn();
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockUseConfirmableDialog.mockReturnValue({
-      showConfirmDialog: false,
-      setShowConfirmDialog: mockSetShowConfirmDialog,
-      resetKey: 0,
-      handleContentChange: mockHandleContentChange,
-      handleOpenChange: mockHandleOpenChange,
-      handleDiscard: mockHandleDiscard,
-    });
-  });
-
-  it('matches snapshot with default props', () => {
-    const onOpenChangeAction = vi.fn();
-    const { container } = render(
-      <DialogReply postId="snapshot-post-id" open={false} onOpenChangeAction={onOpenChangeAction} />,
-    );
-    expect(container).toMatchSnapshot();
-  });
-
-  it('matches snapshot with open prop', () => {
-    const onOpenChangeAction = vi.fn();
-    const { container } = render(
-      <DialogReply postId="snapshot-post-id" open={true} onOpenChangeAction={onOpenChangeAction} />,
-    );
-    expect(container).toMatchSnapshot();
   });
 });

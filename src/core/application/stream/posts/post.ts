@@ -22,13 +22,15 @@ import type {
   TMarkUnreadPostsAsReadParams,
   TStreamIdParams,
 } from '@/controllers/stream/posts/posts.types';
+import { ErrorService } from '@/libs/error/error.types';
+import { toAppError } from '@/libs/error/error.utils';
 import { Logger } from '@/libs/logger/logger';
 import { parseCollectionContent } from '@/libs/post/collectionContent';
+import { isPostDeleted } from '@/libs/utils/utils';
 import { BookmarkModel } from '@/models/bookmark/bookmark';
 import { CompositeIdDomain, type Pubky } from '@/models/models.types';
 import { buildCompositeId, buildCompositeIdFromPubkyUri, parseCompositeId } from '@/models/models.utils';
 import { PostDetailsModel } from '@/models/post/details/postDetails';
-import { DELETED } from '@/models/post/details/postDetails.constants';
 import type { PostRelationshipsModelSchema } from '@/models/post/relationships/postRelationships.schema';
 import {
   isAuthorScopedContentSearchStream,
@@ -37,6 +39,7 @@ import {
   isContentSearchStream,
   isDeletedRetainingStream,
   isDiscoverCollectionsStream,
+  isPostCollectionsStream,
   isSkipPaginatedStream,
   parseContentSearchStreamId,
   type PostStreamId,
@@ -439,7 +442,7 @@ export class PostStreamApplication {
    * initial load still rebuilds a row whose head has no details.
    */
   private static async getResolvableMainStreamHeadTimestamp({ streamId }: TStreamIdParams): Promise<number> {
-    const postStream = await PostStreamModel.findById(streamId);
+    const postStream = await this.getLocalStream({ streamId });
     if (!postStream || postStream.stream.length === 0) {
       return FORCE_FETCH_NEW_POSTS;
     }
@@ -737,6 +740,7 @@ export class PostStreamApplication {
     viewerId,
     isCurrent,
     force,
+    throwOnFailure = false,
   }: TMissingPostsParams): Promise<boolean> {
     try {
       if (isCurrent && !isCurrent()) return false;
@@ -762,8 +766,12 @@ export class PostStreamApplication {
         .map((post) => post.relationships.reposted)
         .filter((uri): uri is string => uri !== null);
       await this.fetchOriginalPostsByUris({ repostedUris, viewerId, isCurrent });
-      return true;
+      // Authors and repost originals stop early on a session change too.
+      return !isCurrent || isCurrent();
     } catch (error) {
+      if (throwOnFailure) {
+        throw toAppError(error, ErrorService.Local, 'PostStreamApplication.fetchMissingPostsFromNexus');
+      }
       Logger.warn('Failed to fetch missing posts from Nexus', { cacheMissPostIds, viewerId, error });
       return false;
     }
@@ -1025,7 +1033,7 @@ export class PostStreamApplication {
     // for good: re-fetching can never classify it, and the deleted filter drops it
     // anyway, so flagging it would issue a futile by_ids request on every page load.
     const missingRelationshipsIds = postIds.filter(
-      (_postId, index) => !relationships[index] && details[index]?.content !== DELETED,
+      (_postId, index) => !relationships[index] && !isPostDeleted(details[index]),
     );
     return Array.from(new Set([...missingDetailsIds, ...missingRelationshipsIds]));
   }
@@ -1050,6 +1058,11 @@ export class PostStreamApplication {
     // Profile search inherits the Posts tab contract: collections have their own tab.
     if (isAuthorScopedContentSearchStream(streamId)) {
       return true;
+    }
+
+    // Every post in a post-collections stream is a collection; its third segment is a post id, not a kind.
+    if (isPostCollectionsStream(streamId)) {
+      return false;
     }
 
     // Content search is the one family where `kind=all` means "including

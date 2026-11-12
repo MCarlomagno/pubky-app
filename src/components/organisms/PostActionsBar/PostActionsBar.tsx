@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { cva } from 'class-variance-authority';
 import { Ellipsis, MessageCircle, Repeat, Tag, Trophy } from 'lucide-react';
 import { Button } from '@/atoms/Button/Button';
 import { Container } from '@/atoms/Container/Container';
@@ -10,37 +9,15 @@ import { usePostCounts } from '@/hooks/usePostCounts/usePostCounts';
 import { usePostDetails } from '@/hooks/usePostDetails/usePostDetails';
 import { useRequireAuth } from '@/hooks/useRequireAuth/useRequireAuth';
 import { cn } from '@/libs/utils/utils';
-import { RecognizeDialog } from '@/organisms/Awards/RecognizeDialog';
 import { useAuthStore } from '@/stores/auth/auth.store';
+import { RecognizeDialog } from '../Awards/RecognizeDialog';
 import { PostMenuActions } from '../PostMenuActions/PostMenuActions';
 import { PostSavePicker } from '../PostSavePicker/PostSavePicker';
-import { POST_ACTION_COUNT_TYPOGRAPHY_CLASS } from './PostActionsBar.constants';
 import { PostActionsBarSkeleton } from './PostActionsBar.skeleton';
 import type { ActionButtonConfig, PostActionsBarProps } from './PostActionsBar.types';
+import { postActionsButtonVariants, postActionsCountVariants } from './PostActionsBar.variants';
 import { usePostTagCountMode } from './PostTagCountContext';
 
-const postActionsButtonVariants = cva('', {
-  variants: {
-    variant: {
-      default: 'border-none shadow-xs',
-      visual: 'border-white/10 bg-black/40 text-white shadow-none hover:border-white/30 hover:bg-black/70',
-    },
-  },
-  defaultVariants: {
-    variant: 'default',
-  },
-});
-const postActionsCountVariants = cva(POST_ACTION_COUNT_TYPOGRAPHY_CLASS, {
-  variants: {
-    variant: {
-      default: 'text-muted-foreground',
-      visual: 'text-white/80',
-    },
-  },
-  defaultVariants: {
-    variant: 'default',
-  },
-});
 export function PostActionsBar({
   postId,
   savePostId = postId,
@@ -123,7 +100,9 @@ export function PostActionsBar({
           </Button>
         ),
       )}
-      {!isCollection && <PostSavePicker postId={savePostId} buttonClassName={buttonClassName} />}
+      {!isCollection && (
+        <PostSavePicker postId={savePostId} buttonClassName={buttonClassName} countClassName={countClassName} />
+      )}
       {!isOwnPost && (
         <Button
           {...commonButtonProps}
@@ -138,7 +117,9 @@ export function PostActionsBar({
         </Button>
       )}
       <PostMenuActions postId={postId} trigger={moreButton} />
-      {recognizeOpen && <RecognizeDialog postId={postId} open onOpenChange={setRecognizeOpen} />}
+      {recognizeOpen && (
+        <RecognizeDialog postId={postId} open onOpenChange={setRecognizeOpen} />
+      )}
     </Container>
   );
 }

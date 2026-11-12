@@ -1,17 +1,19 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { PubkyAppPost } from 'pubky-app-specs';
 import { LocksController } from '@/controllers/locks/locks';
 import { PostController } from '@/controllers/post/post';
+import { useRequireAuth } from '@/hooks/useRequireAuth/useRequireAuth';
 import type { AppError } from '@/libs/error/error';
-import { AuthErrorCode, ValidationErrorCode } from '@/libs/error/error.codes';
+import { AuthErrorCode, ServerErrorCode, ValidationErrorCode } from '@/libs/error/error.codes';
 import { Err } from '@/libs/error/error.factories';
 import { ErrorCategory, ErrorService } from '@/libs/error/error.types';
 import { isAppError, toAppError } from '@/libs/error/error.utils';
+import { getImageUploadSizeLimitToastMessage } from '@/libs/image/imageUploadSizeLimit';
 import { buildLockTeaserContent, isLockTeaserWithinLimit } from '@/libs/post/lockTeaser';
-import { isPositiveIntegerString, stripPubkyPrefix } from '@/libs/utils/utils';
-import type { TGuardedResource } from '@/services/locks/locks.types';
+import { stripPubkyPrefix } from '@/libs/utils/utils';
+import { lockPriceSchema, type TGuardedResource } from '@/services/locks/locks.types';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import type {
   TPublishResult,
@@ -31,19 +33,25 @@ const POST_CONTENT_TYPE = 'application/octet-stream';
  * that lock's URL is posted like any other post.
  */
 export function useCreateLockContent({
+  active = true,
   lockedPost,
   announcement,
   lockConfig,
 }: TUseCreateLockContentParams): TUseCreateLockContentReturn {
+  const { waitForAuth } = useRequireAuth(active);
+  const inFlight = useRef(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const pubky = useAuthStore((state) => state.currentUserPubky);
 
   const publish = async (): Promise<TPublishResult> => {
+    if (inFlight.current) return { status: 'canceled' };
+    inFlight.current = true;
     setError(null);
     setIsPublishing(true);
 
     try {
+      if (!(await waitForAuth())) return { status: 'canceled' };
       // The composer is only reachable when signed in, so a missing pubky is a programming error.
       if (!pubky)
         throw Err.auth(AuthErrorCode.UNAUTHORIZED, 'No pubky.app session', {
@@ -59,8 +67,8 @@ export function useCreateLockContent({
         });
 
       // The price and teaser checks run before the lock is created, so a rejected input cannot orphan one.
-      if (!isPositiveIntegerString(lockConfig.amountSats)) {
-        throw Err.validation(ValidationErrorCode.INVALID_INPUT, 'Lock price is not a positive whole number of sats', {
+      if (!lockPriceSchema.safeParse(lockConfig).success) {
+        throw Err.validation(ValidationErrorCode.INVALID_INPUT, 'Lock price is invalid', {
           service: ErrorService.Local,
           operation: 'useCreateLockContent.publish',
         });
@@ -69,6 +77,15 @@ export function useCreateLockContent({
       if (!isLockTeaserWithinLimit(announcement.teaser)) {
         throw Err.validation(ValidationErrorCode.INVALID_INPUT, 'Lock announcement exceeds the post length limit', {
           service: ErrorService.Local,
+          operation: 'useCreateLockContent.publish',
+        });
+      }
+
+      const setup = await LocksController.fetchPaykitSetupStatus(lockConfig.asset);
+      if (setup === 'setup_required') return { status: 'setup-required' };
+      if (setup !== 'ready') {
+        throw Err.server(ServerErrorCode.SERVICE_UNAVAILABLE, 'Payments are unavailable right now', {
+          service: ErrorService.Locks,
           operation: 'useCreateLockContent.publish',
         });
       }
@@ -92,15 +109,12 @@ export function useCreateLockContent({
         return { contentType: POST_CONTENT_TYPE, bytes: new TextEncoder().encode(JSON.stringify(post.toJson())) };
       };
 
-      // TODO:[Locks] #2685 — the files go up as the author picked them. A normal upload first removes
-      // image metadata, which can hold the GPS position, and compresses the image.
-      const files = await Promise.all(
-        lockedPost.attachments.map(async (file) => ({
-          contentType: file.type,
-          bytes: new Uint8Array(await file.arrayBuffer()),
-        })),
-      );
-      const lock = await LocksController.createLockContent({ attachments: files, buildPost, lockConfig });
+      // The application cleans each locked file like a normal upload before any of them goes up (#2685).
+      const lock = await LocksController.createLockContent({
+        attachments: lockedPost.attachments,
+        buildPost,
+        lockConfig,
+      });
       // The lock lives on the Lock-Server-authenticated pubky's homeserver, which may differ from the
       // pubky.app account. Build the URL from `lock.creator`, stripping its `pubky` prefix to the raw
       // z32 host the `pubky://` scheme expects.
@@ -108,16 +122,25 @@ export function useCreateLockContent({
       // path already does; the publish path does not, and the announcement below cannot be undone.
       const lockUrl = `pubky://${stripPubkyPrefix(lock.creator)}${lock.content_lock_path}`;
 
-      // TODO:[Locks] #2181 — the lock and its public lock file already exist. If the announcement below
-      // fails, nothing references them: the lock is undiscoverable and cannot be cleaned up by the
-      // creator. The error reaches Sentry through the `Err.*` factory, but the lock is left behind.
-      const announcementPostId = await PostController.commitCreate({
-        authorId: pubky,
-        content: buildLockTeaserContent(announcement.teaser),
-        attachments: announcement.attachments,
-        tags: announcement.tags,
-        lock: lockUrl,
-      });
+      let announcementPostId: string;
+      let isAnnouncementSynced = false;
+      try {
+        announcementPostId = await PostController.commitCreate({
+          authorId: pubky,
+          content: buildLockTeaserContent(announcement.teaser),
+          attachments: announcement.attachments,
+          tags: announcement.tags,
+          lock: lockUrl,
+          onPostSynced: () => {
+            isAnnouncementSynced = true;
+          },
+        });
+      } catch (announcementError) {
+        // A live announcement (only its tags failed) keeps its lock. Awaited so closing the tab on the
+        // error toast cannot cancel the delete (#2039).
+        if (!isAnnouncementSynced) await LocksController.deleteLockContent({ lockUrl }).catch(() => undefined);
+        throw announcementError;
+      }
 
       return { status: 'published', postId: announcementPostId };
     } catch (caught) {
@@ -126,16 +149,18 @@ export function useCreateLockContent({
         ? caught
         : toAppError(caught, ErrorService.Locks, 'useCreateLockContent.publish');
       setError(appError);
-      // The Lock Server rejected the session. Restore is offline, so a stale secret would keep the UI
-      // looking authenticated — drop it here and tell the caller to reopen the sign-in modal.
+      // The controller clears the rejected Locks session only while this request still owns it.
+      // Tell the caller to reopen sign-in without invalidating a newer exchange here.
       // `service` too — an expired homeserver session also throws Auth here, and Lock Server sign-in
       // cannot fix that.
       if (appError.category === ErrorCategory.Auth && appError.service === ErrorService.Locks) {
-        LocksController.clearSession();
         return { status: 'auth-expired' };
       }
-      return { status: 'failed' };
+      // An image the clean-up cannot bring under the upload cap: retrying cannot help, so say why.
+      const description = getImageUploadSizeLimitToastMessage(appError);
+      return description ? { status: 'failed', description } : { status: 'failed' };
     } finally {
+      inFlight.current = false;
       setIsPublishing(false);
     }
   };

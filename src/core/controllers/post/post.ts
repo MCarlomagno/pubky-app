@@ -2,7 +2,12 @@ import { postUriBuilder, PubkyAppPostKind } from 'pubky-app-specs';
 import { FileApplication } from '@/application/file/file';
 import type { EnrichedPostDetails } from '@/application/moderation/moderation.types';
 import { PostApplication } from '@/application/post/post';
-import type { TGetDetailsByIdsParams, TGetOrFetchPostParams, TPostSnapshot } from '@/application/post/post.types';
+import type {
+  TGetDetailsByIdsParams,
+  TGetOrFetchPostParams,
+  TGetRelationshipsByIdsParams,
+  TPostSnapshot,
+} from '@/application/post/post.types';
 import { TagKind, type TCreateTagInput } from '@/application/tag/tag.types';
 import { POST_MAX_TAGS } from '@/config/posts';
 import type {
@@ -26,7 +31,7 @@ import { isAppError, requiresLogin, toAppError } from '@/libs/error/error.utils'
 import { isHomeserverFileUri } from '@/libs/file/homeserverFileUri';
 import { Logger } from '@/libs/logger/logger';
 import { parseArticleContent } from '@/libs/post/articleContent';
-import { isAuthorFileUri } from '@/libs/post/articleInlineImages';
+import { isAuthorFileUri } from '@/libs/post/articleInlineMedia';
 import { extractHashtagLabelsFromMarkdown, mergeTagLabels } from '@/libs/post/hashtags';
 import { isPostDeleted } from '@/libs/utils/utils';
 import { buildCompositeId, parseCompositeId } from '@/models/models.utils';
@@ -97,6 +102,18 @@ export class PostController {
    */
   static async getRelationships({ compositeId }: TCompositeId): Promise<PostRelationshipsModelSchema | null> {
     return await PostApplication.getRelationships({ compositeId });
+  }
+
+  /**
+   * Bulk read post relationships for multiple posts from the local database, preserving input order.
+   * @param params - Parameters object
+   * @param params.compositeIds - Composite post IDs in format "authorId:postId"
+   * @returns Array of post relationships aligned to `compositeIds` (undefined for missing posts)
+   */
+  static async getRelationshipsByIds({
+    compositeIds,
+  }: TGetRelationshipsByIdsParams): Promise<(PostRelationshipsModelSchema | undefined)[]> {
+    return await PostApplication.getRelationshipsByIds({ compositeIds });
   }
 
   /**
@@ -176,10 +193,10 @@ export class PostController {
     isArticle,
     tags,
     attachments,
-    attachmentUris,
     parentPostId,
     originalPostId,
     lock,
+    onPostSynced,
   }: TCreatePostParams): Promise<string> {
     const isCurrent = captureViewerSession();
     let parentUri: string | undefined = undefined;
@@ -192,21 +209,6 @@ export class PostController {
     }
     if (originalPostId) {
       repostedUri = await PostValidators.validatePostId({ postId: originalPostId, message: 'Original post' });
-    }
-
-    // Ownership invariant: pre-uploaded attachment URIs must be homeserver
-    // files owned by the author. These URIs are not uploaded or rolled back
-    // here — the composer session that uploaded them owns their cleanup.
-    if (attachmentUris && !attachmentUris.every((uri) => isAuthorFileUri(uri, authorId))) {
-      throw Err.validation(
-        ValidationErrorCode.INVALID_INPUT,
-        'Attachment URIs must be homeserver files owned by the author',
-        {
-          service: ErrorService.Local,
-          operation: 'commitCreate',
-          context: { authorId },
-        },
-      );
     }
 
     // A `lock` marks this post as the public announcement of locked content, which may never be a
@@ -226,7 +228,6 @@ export class PostController {
         embed: repostedUri,
         attachments: fileAttachments,
         lock,
-        attachmentUris,
       },
       authorId,
     );
@@ -269,6 +270,7 @@ export class PostController {
       fileAttachments,
       tags: tagList,
       isCurrent,
+      onPostSynced,
     });
 
     return compositePostId;
@@ -370,11 +372,12 @@ export class PostController {
 
     const collection = await PostApplication.getDetails({ compositeId: compositeCollectionId });
 
-    // Tombstoned collections (`content === '[DELETED]'`) are treated as
-    // not-found here. Pre-tombstone refactor `!collection` caught hard-deleted
-    // rows; now they stick around as tombstones, and falling through would
-    // surface a misleading "Collection content is invalid" error.
-    if (!collection || isPostDeleted(collection.content)) {
+    // Tombstoned collections (the Nexus `deleted` flag, or the legacy
+    // `[DELETED]` content) are treated as not-found here. Pre-tombstone
+    // refactor `!collection` caught hard-deleted rows; now they stick around
+    // as tombstones, and falling through would surface a misleading
+    // "Collection content is invalid" error.
+    if (!collection || isPostDeleted(collection)) {
       throw Err.client(ClientErrorCode.NOT_FOUND, 'Collection not found', {
         service: ErrorService.Local,
         operation: 'commitEditCollection',
@@ -473,7 +476,7 @@ export class PostController {
 
     // Tombstoned collections are not-found. See `commitEditCollection` above
     // for the rationale.
-    if (!collection || isPostDeleted(collection.content)) {
+    if (!collection || isPostDeleted(collection)) {
       throw Err.client(ClientErrorCode.NOT_FOUND, 'Collection not found', {
         service: ErrorService.Local,
         operation: 'commitUpdateCollectionItem',
@@ -517,7 +520,7 @@ export class PostController {
 
     // Tombstoned collections are not-found. See `commitEditCollection` above
     // for the rationale.
-    if (!collection || isPostDeleted(collection.content)) {
+    if (!collection || isPostDeleted(collection)) {
       throw Err.client(ClientErrorCode.NOT_FOUND, 'Collection not found', {
         service: ErrorService.Local,
         operation: 'commitReorderCollectionItems',
@@ -604,7 +607,7 @@ export class PostController {
     }
 
     const current = await PostApplication.getDetails({ compositeId: compositePostId });
-    if (!current || isPostDeleted(current.content)) {
+    if (!current || isPostDeleted(current)) {
       throw Err.client(ClientErrorCode.NOT_FOUND, 'Post not found', {
         service: ErrorService.Local,
         operation: 'commitEdit',

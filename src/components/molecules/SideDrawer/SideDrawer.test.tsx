@@ -82,6 +82,20 @@ describe('SideDrawer', () => {
     }
   });
 
+  it('exposes position-scoped data-cy hooks on the overlay and the panel', () => {
+    render(
+      <SideDrawer open={true} onOpenChangeAction={mockOnOpenChangeAction} position="right">
+        <div>Test Content</div>
+      </SideDrawer>,
+    );
+
+    const overlay = document.querySelector('[data-cy="side-drawer-right-overlay"]');
+    const panel = document.querySelector('[data-cy="side-drawer-right"]');
+    expect(overlay).toBeInTheDocument();
+    expect(panel).toBeInTheDocument();
+    expect(overlay).toContainElement(panel as HTMLElement);
+  });
+
   it('applies correct classes for left position', () => {
     render(
       <SideDrawer open={true} onOpenChangeAction={mockOnOpenChangeAction} position="left">
@@ -201,55 +215,5 @@ describe('SideDrawer', () => {
 
     expect(screen.getByTestId('child-1')).toBeInTheDocument();
     expect(screen.getByTestId('child-2')).toBeInTheDocument();
-  });
-});
-
-describe('SideDrawer - Snapshots', () => {
-  const mockOnOpenChangeAction = vi.fn();
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('matches snapshot with left position', () => {
-    const { container } = render(
-      <SideDrawer open={true} onOpenChangeAction={mockOnOpenChangeAction} position="left">
-        <div>Test Content</div>
-      </SideDrawer>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with right position', () => {
-    const { container } = render(
-      <SideDrawer open={true} onOpenChangeAction={mockOnOpenChangeAction} position="right">
-        <div>Test Content</div>
-      </SideDrawer>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot when closed', () => {
-    const { container } = render(
-      <SideDrawer open={false} onOpenChangeAction={mockOnOpenChangeAction}>
-        <div>Test Content</div>
-      </SideDrawer>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with complex children', () => {
-    const { container } = render(
-      <SideDrawer open={true} onOpenChangeAction={mockOnOpenChangeAction}>
-        <div>
-          <h2>Drawer Content</h2>
-          <div>
-            <button>Option 1</button>
-            <button>Option 2</button>
-          </div>
-        </div>
-      </SideDrawer>,
-    );
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

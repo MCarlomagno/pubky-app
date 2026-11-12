@@ -18,7 +18,6 @@ import { PostTagAddButton } from '@/molecules/PostTagAddButton/PostTagAddButton'
 import { PostTagPopoverWrapper } from '@/molecules/PostTagPopoverWrapper/PostTagPopoverWrapper';
 import { TagInput } from '@/molecules/TagInput/TagInput';
 import { TagInputToggle } from '@/molecules/TagInputToggle/TagInputToggle';
-import { useAuthStore } from '@/stores/auth/auth.store';
 import type { ClickableTagsListProps } from './ClickableTagsList.types';
 
 /**
@@ -43,6 +42,7 @@ import type { ClickableTagsListProps } from './ClickableTagsList.types';
 export function ClickableTagsList({
   taggedId,
   taggedKind,
+  mergeTaggedId,
   tags: providedTags,
   maxTags,
   maxVisibleTags,
@@ -65,7 +65,6 @@ export function ClickableTagsList({
 
   // Auth requirement for tag actions
   const { isAuthenticated, requireAuth } = useRequireAuth();
-  const setShowSignInDialog = useAuthStore((state) => state.setShowSignInDialog);
 
   // Use unified entity tags hook
   const {
@@ -73,7 +72,7 @@ export function ClickableTagsList({
     isViewerTagger,
     handleTagToggle,
     handleTagAdd,
-  } = useEntityTags(taggedId, taggedKind, { providedTags });
+  } = useEntityTags(taggedId, taggedKind, { providedTags, mergeEntityId: mergeTaggedId });
 
   // Enrich tags with user details for proper avatar fallbacks
   const { enrichedTags } = useEnrichedTags(fetchedTags);
@@ -87,16 +86,14 @@ export function ClickableTagsList({
   // This allows adding a tag that others have used but the viewer hasn't
   const viewerTags = enrichedTags.filter((t) => isViewerTagger(t));
 
-  // Handle tag add from input
+  // Handle tag add from input. The result goes back to TagInput, which clears the typed
+  // label only when the add went through (issue #2890).
   const handleTagAddFromInput = (label: string) => {
-    if (onTagAdd) {
-      onTagAdd(label);
-    } else {
-      void handleTagAdd(label);
-    }
+    const result = onTagAdd ? onTagAdd(label) : handleTagAdd(label);
     if (!addMode) {
       setIsAdding(false);
     }
+    return result;
   };
 
   // Handle tag click with auth requirement (toggle or custom handler)
@@ -106,13 +103,11 @@ export function ClickableTagsList({
       e.stopPropagation();
       return;
     }
-    requireAuth(() => {
-      if (onTagClick) {
-        onTagClick(tag, index, e);
-      } else {
-        void handleTagToggle(tag);
-      }
-    });
+    if (onTagClick) {
+      onTagClick(tag, index, e);
+    } else {
+      void handleTagToggle(tag);
+    }
   };
 
   // Handle input blur - close input in addMode when empty
@@ -148,7 +143,7 @@ export function ClickableTagsList({
   };
 
   // For unauthenticated users, clicking input opens sign-in dialog
-  const handleInputClick = !isAuthenticated ? () => setShowSignInDialog(true) : undefined;
+  const handleInputClick = !isAuthenticated ? () => requireAuth(() => undefined) : undefined;
 
   return (
     <Container overrideDefaults className="flex flex-col gap-1">

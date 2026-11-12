@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { getModerationId } from '@/config/moderation';
 import { useArenaProfileTag } from '@/hooks/useArenaProfileTag/useArenaProfileTag';
 import { useMutedUsers } from '@/hooks/useMutedUsers/useMutedUsers';
 import { useUserStream } from '@/hooks/useUserStream/useUserStream';
@@ -20,22 +21,31 @@ export function useArenaPeople({
   reach,
   topic,
   metric,
+  includeRelationships = false,
 }: {
   timeframe: TimeframeType;
   reach: ReachType;
   topic: string | null;
   metric: Exclude<ArenaPeopleMetric, 'newest'>;
+  includeRelationships?: boolean;
 }) {
   const stream = useUserStream({
     streamId: getArenaPeopleStreamId(timeframe, reach, metric),
     limit: ARENA_PEOPLE_PAGE_SIZE,
     paginated: true,
     includeCounts: true,
+    includeRelationships,
   });
   const { isMuted } = useMutedUsers();
+  const moderationId = getModerationId();
   const { matchingIds, loading: loadingTags, error: tagError, retry: retryTags } = useArenaProfileTag(topic);
   const users = rankArenaPeople(
-    stream.users.filter((user) => !isMuted(user.id) && (topic === null || matchingIds?.has(user.id))),
+    stream.users.filter(
+      (user) =>
+        !isMuted(user.id) &&
+        (metric !== 'popular' || user.id !== moderationId) &&
+        (topic === null || matchingIds?.has(user.id)),
+    ),
     metric,
   );
   const error = tagError || stream.error;

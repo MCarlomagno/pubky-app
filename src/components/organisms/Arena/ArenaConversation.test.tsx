@@ -8,6 +8,7 @@ import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { ArenaConversation } from './ArenaConversation';
 
 vi.mock('@/hooks/useArenaIdeas/useArenaIdeas', () => ({ useArenaIdeas: vi.fn() }));
+vi.mock('@/organisms/Awards/PostAwards', () => ({ PostAwards: () => null }));
 vi.mock('@/hooks/useStreamPagination/useStreamPagination', () => ({ useStreamPagination: vi.fn() }));
 vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
   usePostDetails: () => ({ postDetails: { content: 'Original post' }, isLoading: false }),

@@ -4,21 +4,6 @@ import { ErrorService } from '@/libs/error/error.types';
 import type { TChatwootContact } from './chatwoot.types';
 
 /**
- * Email domain for Chatwoot contacts
- */
-export const CHATWOOT_EMAIL_DOMAIN = 'pubky.app';
-
-/**
- * Build email address from pubky for Chatwoot contact
- *
- * @param pubky - User's public key
- * @returns Email address in format pubky@pubky.app
- */
-export function buildChatwootEmail(pubky: string): string {
-  return `${pubky}@${CHATWOOT_EMAIL_DOMAIN}`;
-}
-
-/**
  * Extract source ID from contact, validating inbox associations exist
  *
  * Validates that the contact has at least one inbox association and
@@ -38,4 +23,9 @@ export function extractSourceId(contact: TChatwootContact, email: string): strin
     });
   }
   return contact.contact_inboxes[0].source_id;
+}
+
+/** Unauthenticated submissions must never reuse a real user's support contact. */
+export function buildAnonymousChatwootIdentity(): { email: string; name: string } {
+  return { email: `anonymous-${crypto.randomUUID()}@arena.invalid`, name: 'Anonymous Arena submission' };
 }

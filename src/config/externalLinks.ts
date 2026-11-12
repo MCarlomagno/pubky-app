@@ -4,7 +4,7 @@ import {
   getGithubUrl,
   getNexusScoutUrl,
   getPlayStoreUrl,
-  getPubkyCoreUrl,
+  getPubkyProtocolUrl,
   getPubkyRingUrl,
   getTelegramUrl,
   getTwitterGetpubkyUrl,
@@ -19,12 +19,18 @@ import { APP_VERSION } from './app';
  * URLs can be overridden using environment variables for different environments.
  */
 
-// App release URL (version injected from package.json via next.config.ts)
-export const APP_RELEASE_URL = `https://github.com/pubky/pubky-app/releases/tag/${APP_VERSION}`;
+// App release URL (version injected from package.json via next.config.ts).
+// GitHub release tags are `vX.Y.Z`; APP_VERSION is the bare package version.
+export function buildAppReleaseUrl(version: string): string {
+  const tag = version.startsWith('v') ? version : `v${version}`;
+  return `https://github.com/pubky/pubky-app/releases/tag/${tag}`;
+}
+
+export const APP_RELEASE_URL = buildAppReleaseUrl(APP_VERSION);
 
 // Pubky ecosystem links
 export const getPubkyRingLink = getPubkyRingUrl;
-export const getPubkyCoreLink = getPubkyCoreUrl;
+export const getPubkyProtocolLink = getPubkyProtocolUrl;
 
 // Public, read-only Cypher gateway to the Pubky social graph — surfaced to AI agents via
 // StructuredData in the root layout so they know where to query it.

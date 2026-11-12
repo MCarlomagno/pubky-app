@@ -95,7 +95,12 @@ export function ArenaTagConnectors({ stageRef, topic }: { stageRef: RefObject<HT
 
       const next: Connection[] = [];
       // Tablet grids omit connections; phones use the vertical Arena.
-      if (tag && floor && window.matchMedia('(min-width: 901px), (max-width: 639px)').matches) {
+      if (
+        tag &&
+        floor &&
+        (stage.hasAttribute('data-arena-compact') ||
+          window.matchMedia('(min-width: 901px), (max-width: 639px)').matches)
+      ) {
         const source = tag.getBoundingClientRect();
         const floorBox = floor.getBoundingClientRect();
         if (source.width && source.height && floorBox.width) {

@@ -8,14 +8,21 @@
  *  2. Enable Locks   — iframe loads the Lock Server `/connect` page. On approval it posts the code
  *                      to the parent and `useLocksAuthFlow` exchanges it.
  *  2b. Enable Locks  — only for a session from before the app requested `/priv` (#2373): Pubky Ring
- *                      approves a session with today's capability list and it replaces the stored one.
+ *                      or Bitkit approves a session with today's capability list and it replaces the
+ *                      stored one.
  *                      Steps 2 and 2b are numbered (1/2) and (2/2) when both are pending at open.
  *  3. Enable Payments — iframe loads Paykit's `/setup` page, where the creator connects the account
- *                      that receives payments.
+ *                      that receives payments. The Lock Server is asked first whether this creator's
+ *                      Paykit setup is already done (#2627): `ready` skips the step, and `unavailable`
+ *                      offers a retry instead of the page.
  *  4. Enabled        — success; "Continue" notifies the caller via `onSuccess` and closes.
  *
- * Which step shows is derived from the stores, so a creator who is already signed in but has not
- * connected Bitkit in this browser session opens straight at Enable Payments.
+ * Which step shows is derived from the stores, so a creator who is already signed in, but whose
+ * Paykit setup this Locks session has not confirmed yet, opens straight at Enable Payments.
+ *
+ * `mode="signin"` stops after the Lock Server step (no session or Paykit step, no Paykit check): a
+ * fresh Locks session resets `paykitConnected`, and a caller that only needs the Lock Server (such
+ * as deleting a lock announcement) must not be held up by Paykit.
  */
 import { type ReactNode, useEffect, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
@@ -36,8 +43,6 @@ import {
   BITKIT_APP_STORE_URL,
   BITKIT_PLAY_STORE_URL,
   BITKIT_WEBSITE_URL,
-  getAppStoreLink,
-  getPlayStoreLink,
   getPubkyRingLink,
 } from '@/config/externalLinks';
 import { useLocksAuthFlow } from '@/hooks/useLocksAuthFlow/useLocksAuthFlow';
@@ -48,6 +53,7 @@ import { useSessionNeedsUpgrade } from '@/hooks/useSessionNeedsUpgrade/useSessio
 import { cn } from '@/libs/utils/utils';
 import { AppDownload } from '@/molecules/AppDownload/AppDownload';
 import { SessionUpgradeDescription, SessionUpgradePanel } from '@/organisms/SessionUpgradePanel/SessionUpgradePanel';
+import type { TLockPriceAsset } from '@/services/locks/locks.types';
 import { isLocksAuthenticated as isLocksAuthenticatedState } from '@/stores/locksAuth/locksAuth.selectors';
 import { useLocksAuthStore } from '@/stores/locksAuth/locksAuth.store';
 import {
@@ -57,9 +63,12 @@ import {
 } from './DialogLocksAuth.constants';
 
 type DialogLocksAuthProps = {
+  asset?: TLockPriceAsset;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess: () => void;
+  /** 'signin' asks for the Lock Server sign-in only; 'setup' (default) also runs the session and Paykit steps. */
+  mode?: 'setup' | 'signin';
 };
 
 // Frames the 192px step illustration.
@@ -71,12 +80,19 @@ function StepImage({ src, alt }: { src: string; alt: string }) {
   );
 }
 
-export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAuthProps) {
+export function DialogLocksAuth({
+  open,
+  onOpenChange,
+  onSuccess,
+  asset = 'BTC',
+  mode = 'setup',
+}: DialogLocksAuthProps) {
   const {
     status: locksStatus,
     connectUrl,
-    error: locksError,
     iframeRef: locksIframeRef,
+    isConnectReady,
+    onConnectLoad,
     prepare,
     start: startLocks,
     reset: resetLocks,
@@ -84,46 +100,53 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
   const {
     status: paykitStatus,
     setupUrl,
-    error: paykitError,
     iframeRef: paykitIframeRef,
-    start: startPaykit,
+    check: checkPaykit,
     reset: resetPaykit,
-  } = usePaykitSetupFlow();
+  } = usePaykitSetupFlow(asset);
   const isLocksAuthenticated = isLocksAuthenticatedState(useLocksAuthStore((state) => state.session));
   const isPaykitConnected = useLocksAuthStore((state) => state.paykitConnected);
   const needsSessionUpgrade = useSessionNeedsUpgrade();
 
   let step: 'locks' | 'session' | 'bitkit' | 'done' = 'done';
   if (!isLocksAuthenticated) step = 'locks';
+  else if (mode === 'signin') step = 'done';
   else if (needsSessionUpgrade) step = 'session';
   else if (!isPaykitConnected) step = 'bitkit';
 
   // Fixed when the dialog opens (adjusted during render, so the first frame already carries it):
   // once the Lock Server step completes only the session step is left, and a count taken then
   // would never show "(2/2)".
-  const [isNumbered, setIsNumbered] = useState(() => open && !isLocksAuthenticated && needsSessionUpgrade);
+  const hasSessionStep = mode === 'setup' && needsSessionUpgrade;
+  const [isNumbered, setIsNumbered] = useState(() => open && !isLocksAuthenticated && hasSessionStep);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setIsNumbered(!isLocksAuthenticated && needsSessionUpgrade);
+    if (open) setIsNumbered(!isLocksAuthenticated && hasSessionStep);
   }
 
   // Probe the Lock Server's readiness when the modal opens; reset when it closes. "Continue" only
-  // starts the auth flow once the probe says the server is ready. Read the store here rather than
-  // depending on `step`, so opening straight at a later step skips the probe entirely.
+  // starts the auth flow once the probe says the server is ready. Authentication changes reset the
+  // wallet step so a renewed session cannot reuse an old approval.
   useEffect(() => {
     if (!open) {
       resetLocks();
       resetPaykit();
       return;
     }
-    if (!isLocksAuthenticatedState(useLocksAuthStore.getState().session)) prepare();
-  }, [open, prepare, resetLocks, resetPaykit]);
+    if (!isLocksAuthenticated) {
+      resetPaykit();
+      prepare();
+    }
+  }, [open, isLocksAuthenticated, prepare, resetLocks, resetPaykit]);
 
-  // The Paykit page is the whole step, so open it on arrival rather than behind another "Continue".
+  // The Paykit page is the whole step, so it opens on arrival rather than behind another "Continue",
+  // once the setup-status check says it is required.
   useEffect(() => {
-    if (open && step === 'bitkit' && paykitStatus === PaykitSetupFlowStatus.IDLE) startPaykit();
-  }, [open, step, paykitStatus, startPaykit]);
+    if (open && step === 'bitkit' && paykitStatus === PaykitSetupFlowStatus.IDLE) {
+      void checkPaykit();
+    }
+  }, [open, step, paykitStatus, checkPaykit]);
 
   const close = () => onOpenChange(false);
   const isSuccess = step === 'done';
@@ -131,7 +154,8 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
   const isServerUnavailable = locksStatus === LocksAuthFlowStatus.SERVER_UNAVAILABLE;
   const isLocksError = step === 'locks' && locksStatus === LocksAuthFlowStatus.ERROR;
   const isPaykitError = step === 'bitkit' && paykitStatus === PaykitSetupFlowStatus.ERROR;
-  const isError = isLocksError || isPaykitError;
+  const isPaykitUnavailable = step === 'bitkit' && paykitStatus === PaykitSetupFlowStatus.UNAVAILABLE;
+  const isError = isLocksError || isPaykitError || isPaykitUnavailable;
   // Intro step: the readiness probe (checking / ready / unavailable), before the auth iframe.
   const isIntroPhase =
     step === 'locks' && (isCheckingServer || isServerUnavailable || locksStatus === LocksAuthFlowStatus.IDLE);
@@ -140,8 +164,9 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
     (locksStatus === LocksAuthFlowStatus.CONNECTING ||
       locksStatus === LocksAuthFlowStatus.AWAITING_APPROVAL ||
       locksStatus === LocksAuthFlowStatus.EXCHANGING);
+  const mountedConnectUrl = locksStatus === LocksAuthFlowStatus.AWAITING_APPROVAL ? connectUrl : null;
   const isSessionStep = step === 'session';
-  const isBitkitStep = step === 'bitkit' && !isPaykitError;
+  const isBitkitStep = step === 'bitkit' && !isPaykitError && !isPaykitUnavailable;
 
   let title = 'Lock Content';
   let description: ReactNode = 'Pubky Locks allows you to lock content with payments.';
@@ -150,13 +175,19 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
     description = 'You authorized the Locks server to manage your Locks data.';
   } else if (isEnableStep) {
     title = isNumbered ? 'Enable Locks (1/2)' : 'Enable Locks';
+    // Same `pointer-coarse` switch as the iframe box: the shell shows the QR, or the app buttons on touch.
     description = (
       <>
-        {'Use '}
+        <span className="pointer-coarse:hidden">{'Scan this QR with '}</span>
+        <span className="hidden pointer-coarse:inline">{'Use '}</span>
         <Link href={getPubkyRingLink()} className="text-base font-bold">
           {'Pubky Ring'}
         </Link>
-        {' to authorize Locks server to manage your Locks data.'}
+        {' or '}
+        <Link href={BITKIT_WEBSITE_URL} className="text-base font-bold">
+          {'Bitkit'}
+        </Link>
+        {' to authorize Locks server to manage your data. Use the same pubky you signed in with.'}
       </>
     );
   } else if (isSessionStep) {
@@ -164,7 +195,8 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
     description = <SessionUpgradeDescription />;
   } else if (isBitkitStep) {
     title = 'Enable Payments';
-    description = (
+    // No setup URL yet: the setup-status check is running, and there is no QR to scan.
+    description = setupUrl ? (
       <>
         {'Scan this QR with your '}
         <Link href={BITKIT_WEBSITE_URL} className="text-base font-bold">
@@ -172,10 +204,15 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
         </Link>
         {' wallet to enable payments.'}
       </>
+    ) : (
+      'Checking whether your Bitkit wallet is connected.'
     );
   } else if (isPaykitError) {
     title = 'Enable Payments';
     description = 'Something went wrong while connecting your Bitkit wallet.';
+  } else if (isPaykitUnavailable) {
+    title = 'Enable Payments';
+    description = 'Something went wrong while checking your Bitkit wallet.';
   } else if (isLocksError) {
     title = 'Enable Locks';
     description = 'Something went wrong while authorizing the Lock Server.';
@@ -208,32 +245,45 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
           // min-h reserves the iframe's height so the loader states (spinner) don't collapse and
           // then jump when the iframe mounts.
           <Container className="flex flex-col items-center justify-center gap-6 py-3">
-            {/* The shell's embed layout is the 192px QR panel, or the deep-link button on touch.
-                It also posts a `locks-auth-resize` height we could adopt instead, but a fixed box
-                keeps the loader from collapsing before the iframe mounts. */}
-            <Container className="flex min-h-[192px] w-full items-center justify-center pointer-coarse:min-h-[60px]">
-              {locksStatus === LocksAuthFlowStatus.AWAITING_APPROVAL && connectUrl ? (
+            {/* The shell's embed layout is the 192px QR panel, or two stacked 60px deep-link buttons
+                on touch. It also posts a `locks-auth-resize` height we could adopt instead, but a
+                fixed box keeps the loader from collapsing before the iframe mounts. */}
+            <Container className="relative flex min-h-48 w-full items-center justify-center pointer-coarse:min-h-33">
+              {/* Mounted but invisible until the shell's first `locks-auth-resize` report: a page that
+                  failed to render (a JSON error body) never sends one and is never shown (#3027). */}
+              {mountedConnectUrl && (
                 <iframe
                   ref={locksIframeRef}
-                  src={connectUrl}
+                  src={mountedConnectUrl}
                   title={'Lock Server authorization'}
                   // The parent accepts the auth code only from the configured Lock Server origin.
                   // Without allow-same-origin, sandboxed postMessage uses origin "null" and gets rejected.
-                  // The other flags let /connect run JS, submit its approval form, and open Pubky Ring.
+                  // The other flags let /connect run JS, submit its approval form, and open the signer apps.
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-                  className="h-[192px] w-full pointer-coarse:h-[60px]"
+                  // The embedded QR copies its URL on click. Chromium blocks that clipboard write
+                  // from a cross-origin frame unless clipboard-write is allowed.
+                  allow="clipboard-write"
+                  onLoad={onConnectLoad}
+                  className={cn('h-48 w-full pointer-coarse:h-33', !isConnectReady && 'invisible absolute inset-0')}
                 />
-              ) : (
-                <LoaderCircle className="size-8 animate-spin text-brand" />
               )}
+              {!(mountedConnectUrl && isConnectReady) && <LoaderCircle className="size-8 animate-spin text-brand" />}
             </Container>
-            {/* The shell hides its own wordmark on desktop, so the embedder carries it (Figma
-                "Dialog / Lock / EnableLocks"). */}
-            <AppDownload
-              logo={{ src: '/images/logo-pubky-ring.svg', alt: 'Pubky Ring', width: 147 }}
-              appStoreUrl={getAppStoreLink()}
-              playStoreUrl={getPlayStoreLink()}
-            />
+            {/* The embedded shell draws no logos, and on touch its buttons already name each app. */}
+            <Container overrideDefaults className="flex items-center gap-3.5 pointer-coarse:hidden">
+              <Link href={getPubkyRingLink()} overrideDefaults>
+                <Image
+                  src="/images/logo-pubky-ring.svg"
+                  alt="Pubky Ring"
+                  width={101}
+                  height={22}
+                  className="light:invert"
+                />
+              </Link>
+              <Link href={BITKIT_WEBSITE_URL} overrideDefaults>
+                <Image src="/images/bitkit-logo.svg" alt="Bitkit" width={75} height={22} />
+              </Link>
+            </Container>
           </Container>
         )}
 
@@ -241,7 +291,7 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
 
         {isBitkitStep && (
           <Container className="flex flex-col items-center justify-center gap-6 py-3">
-            <Container className="flex min-h-[192px] w-full items-center justify-center pointer-coarse:min-h-[60px]">
+            <Container className="flex min-h-48 w-full items-center justify-center pointer-coarse:min-h-15">
               {setupUrl ? (
                 <iframe
                   ref={paykitIframeRef}
@@ -251,17 +301,21 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
                   // sandboxed postMessage arrives as origin "null" and is rejected. allow-popups is
                   // for the Bitkit deep link Paykit's page opens on touch devices.
                   sandbox="allow-scripts allow-same-origin allow-popups"
-                  className="h-[192px] w-full pointer-coarse:h-[60px]"
+                  // Same reason as the Lock Server iframe above.
+                  allow="clipboard-write"
+                  className="h-48 w-full pointer-coarse:h-15"
                 />
               ) : (
                 <LoaderCircle className="size-8 animate-spin text-brand" />
               )}
             </Container>
-            <AppDownload
-              logo={{ src: '/images/bitkit-logo.svg', alt: 'Bitkit', width: 110 }}
-              appStoreUrl={BITKIT_APP_STORE_URL}
-              playStoreUrl={BITKIT_PLAY_STORE_URL}
-            />
+            {setupUrl && (
+              <AppDownload
+                logo={{ src: '/images/bitkit-logo.svg', alt: 'Bitkit', width: 110 }}
+                appStoreUrl={BITKIT_APP_STORE_URL}
+                playStoreUrl={BITKIT_PLAY_STORE_URL}
+              />
+            )}
           </Container>
         )}
 
@@ -269,7 +323,12 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
 
         {isError && (
           <Typography size="sm" className="text-destructive">
-            {(isPaykitError ? paykitError?.message : locksError?.message) ?? 'Lock authorization failed.'}
+            {/* Raw error messages are diagnostic text that already reaches logs and Sentry, so the dialog shows fixed copy only (#3028). */}
+            {isPaykitUnavailable
+              ? 'Payments are unavailable right now. Please try again later.'
+              : isPaykitError
+                ? "Couldn't connect your Bitkit wallet. Please try again."
+                : "Couldn't authorize the Lock Server. Please try again."}
           </Typography>
         )}
 
@@ -285,6 +344,7 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
               className="flex-1 disabled:pointer-events-auto disabled:cursor-not-allowed"
               disabled={locksStatus !== LocksAuthFlowStatus.IDLE}
               onClick={startLocks}
+              data-cy="locks-auth-intro-continue"
             >
               {isCheckingServer ? <LoaderCircle className="size-5 animate-spin" /> : 'Continue'}
             </Button>
@@ -304,6 +364,7 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
                 onSuccess();
                 close();
               }}
+              data-cy="locks-auth-success-continue"
             >
               {'Continue'}
             </Button>
@@ -315,11 +376,12 @@ export function DialogLocksAuth({ open, onOpenChange, onSuccess }: DialogLocksAu
             <Button variant={ButtonVariant.OUTLINE} size="lg" className="flex-1" onClick={close}>
               {'Cancel'}
             </Button>
+            {/* A failed setup retries through the server check before opening another approval. */}
             <Button
               variant={ButtonVariant.DEFAULT}
               size="lg"
               className="flex-1"
-              onClick={isPaykitError ? startPaykit : startLocks}
+              onClick={isPaykitUnavailable || isPaykitError ? checkPaykit : startLocks}
             >
               {'Try again'}
             </Button>

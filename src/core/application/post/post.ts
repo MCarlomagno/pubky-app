@@ -6,6 +6,7 @@ import type {
   TEditPostInput,
   TGetDetailsByIdsParams,
   TGetOrFetchPostParams,
+  TGetRelationshipsByIdsParams,
   TPostSnapshot,
 } from '@/application/post/post.types';
 import { PostStreamApplication } from '@/application/stream/posts/post';
@@ -28,6 +29,7 @@ import { PostDetailsModel } from '@/models/post/details/postDetails';
 import type { PostDetailsModelSchema } from '@/models/post/details/postDetails.schema';
 import type { PostRelationshipsModelSchema } from '@/models/post/relationships/postRelationships.schema';
 import { buildAuthorCollectionsStreamId } from '@/models/stream/post/postStream.types';
+import type { TFileAttachmentResult } from '@/pipes/file/file.types';
 import { CollectionPostContent } from '@/pipes/post/post.collection';
 import { PostNormalizer } from '@/pipes/post/post.normalizer';
 import { HomeserverService } from '@/services/homeserver/homeserver';
@@ -96,6 +98,17 @@ export class PostApplication {
    */
   static async getRelationships({ compositeId }: TCompositeId): Promise<PostRelationshipsModelSchema | null> {
     return await LocalPostService.readRelationships(compositeId);
+  }
+
+  /**
+   * Bulk reads post relationships from the local database, preserving input order.
+   * @param compositeIds - Array of composite post IDs in format "authorId:postId"
+   * @returns Array of post relationships aligned to `compositeIds` (undefined for missing posts)
+   */
+  static async getRelationshipsByIds({
+    compositeIds,
+  }: TGetRelationshipsByIdsParams): Promise<(PostRelationshipsModelSchema | undefined)[]> {
+    return await LocalPostService.readRelationshipsByIds(compositeIds);
   }
 
   /**
@@ -177,12 +190,13 @@ export class PostApplication {
     return details
       .filter(
         (post): post is PostDetailsModelSchema =>
-          // Drop tombstoned rows explicitly — they would currently be filtered
-          // out downstream by `CollectionPostContent.parse('[DELETED]')`
-          // returning `null`, but that's incidental: it relies on `[DELETED]`
-          // failing JSON parse. The explicit check is self-documenting and
-          // keeps the picker robust against future parser changes.
-          post !== undefined && post.kind === 'collection' && !isPostDeleted(post.content),
+          // Drop tombstoned rows explicitly (the Nexus `deleted` flag, or the
+          // legacy `[DELETED]` content) — they would currently be filtered out
+          // downstream by `CollectionPostContent.parse` returning `null`, but
+          // that's incidental: it relies on the tombstone content failing JSON
+          // parse. The explicit check is self-documenting and keeps the picker
+          // robust against future parser changes.
+          post !== undefined && post.kind === 'collection' && !isPostDeleted(post),
       )
       .map((post) => {
         const content = CollectionPostContent.parse(post.content);
@@ -217,13 +231,65 @@ export class PostApplication {
     return await this.getAuthoredCollections({ authorId, viewerId });
   }
 
-  static async commitCreate({ postUrl, compositePostId, post, fileAttachments, tags, isCurrent }: TCreatePostInput) {
+  /**
+   * Rolls freshly uploaded files back after a failed create or edit: uses the
+   * known record + blob URLs so it also cleans up partial uploads (blob PUT
+   * ok, record PUT failed) that a record-based delete cannot reach.
+   * Best-effort — the triggering error is what the caller rethrows.
+   */
+  private static async rollbackUploadedFiles({
+    fileAttachments,
+    compositePostId,
+    operation,
+  }: {
+    fileAttachments: TFileAttachmentResult[];
+    compositePostId: string;
+    operation: 'commitCreate' | 'commitEdit';
+  }) {
+    if (fileAttachments.length === 0) return;
+    await FileApplication.commitDeleteUploaded(fileAttachments).catch((fileRollbackError) => {
+      Logger.error(`[PostApplication.${operation}] Failed to rollback file attachments`, {
+        compositePostId,
+        fileRollbackError,
+      });
+    });
+  }
+
+  static async commitCreate({
+    postUrl,
+    compositePostId,
+    post,
+    fileAttachments,
+    tags,
+    isCurrent,
+    onPostSynced,
+  }: TCreatePostInput) {
     const hasFiles = fileAttachments != null && fileAttachments.length > 0;
+    const rollbackUploadedFiles = () =>
+      this.rollbackUploadedFiles({
+        fileAttachments: hasFiles ? fileAttachments : [],
+        compositePostId,
+        operation: 'commitCreate',
+      });
 
     if (hasFiles) {
-      await FileApplication.commitCreate({ fileAttachments });
+      try {
+        await FileApplication.commitCreate({ fileAttachments });
+      } catch (error) {
+        // Uploads run in parallel and can partially succeed (an article sends
+        // its cover and body files as one batch); sweep everything before
+        // rethrowing, so nothing of the unpublished post stays behind.
+        await rollbackUploadedFiles();
+        throw error;
+      }
     }
-    await LocalPostService.create({ compositePostId, post });
+
+    try {
+      await LocalPostService.create({ compositePostId, post });
+    } catch (error) {
+      await rollbackUploadedFiles();
+      throw error;
+    }
 
     try {
       await HomeserverService.request({ method: HttpMethod.PUT, url: postUrl, bodyJson: post.toJson() });
@@ -236,22 +302,10 @@ export class PostApplication {
           rollbackError,
         });
       }
-
-      if (hasFiles) {
-        try {
-          // Known record + blob URLs: also cleans up partial uploads (blob PUT
-          // ok, record PUT failed) that a record-based delete cannot reach
-          await FileApplication.commitDeleteUploaded(fileAttachments);
-        } catch (fileRollbackError) {
-          Logger.error('[PostApplication.commitCreate] Failed to rollback file attachments', {
-            compositePostId,
-            fileRollbackError,
-          });
-        }
-      }
-
+      await rollbackUploadedFiles();
       throw error;
     }
+    onPostSynced?.();
 
     if (tags && tags.length > 0) {
       await TagApplication.commitCreate({ tagList: tags, isCurrent });
@@ -336,20 +390,12 @@ export class PostApplication {
     const originalPost = await LocalPostService.readDetails({ postId: compositePostId });
 
     const hasNewFiles = fileAttachments != null && fileAttachments.length > 0;
-
-    // Rollback helper for freshly uploaded files: uses the known record + blob
-    // URLs so it also cleans up partial uploads (blob PUT ok, record PUT failed)
-    // that a record-based delete cannot reach. Best-effort — the triggering
-    // error is what gets rethrown.
-    const rollbackUploadedFiles = async () => {
-      if (!hasNewFiles) return;
-      await FileApplication.commitDeleteUploaded(fileAttachments).catch((cleanupError) => {
-        Logger.error('[PostApplication.commitEdit] Failed to rollback new file attachments', {
-          compositePostId,
-          cleanupError,
-        });
+    const rollbackUploadedFiles = () =>
+      this.rollbackUploadedFiles({
+        fileAttachments: hasNewFiles ? fileAttachments : [],
+        compositePostId,
+        operation: 'commitEdit',
       });
-    };
 
     if (hasNewFiles) {
       try {

@@ -1,6 +1,7 @@
 import type { Pubky } from '@/models/models.types';
 import type { WotDomainDepth } from '@/models/stream/post/postStream.types';
 import type { StreamSorting, TPaginationParams, TPaginationRangeParams } from '@/services/nexus/nexus.types';
+import type { NexusSearchReach } from '@/services/nexus/search/search.types';
 
 export enum STREAM_PREFIX {
   POSTS = 'v0/stream/posts',
@@ -20,6 +21,8 @@ export enum StreamSource {
   AUTHOR = 'author',
   AUTHOR_REPLIES = 'author_replies',
   COLLECTION = 'collection',
+  /** Collection posts that curate one post (`author_id` + `post_id` of that post). */
+  POST_COLLECTIONS = 'post_collections',
   CONTENT_SEARCH = 'content_search',
 }
 
@@ -53,6 +56,8 @@ export type TStreamBase = TPaginationParams &
     viewer_id?: Pubky;
     sorting?: StreamSorting;
     kind?: StreamKind;
+    // Posts with a lock attached, of any kind. Nexus rejects it combined with `kind`.
+    locked?: boolean;
     order?: StreamOrder;
     tags?: string; // Max 5 tags
     depth?: number;
@@ -79,6 +84,12 @@ export type TStreamCollectionParams = TStreamBase &
     post_id: string;
   };
 
+/** Collections that contain the post `author_id:post_id`; `kind` is rejected by Nexus. */
+export type TStreamPostCollectionsParams = TStreamBase &
+  TStreamAuthorId & {
+    post_id: string;
+  };
+
 export type TStreamAllParams = TStreamBase;
 
 // Posts by IDs endpoint
@@ -94,6 +105,7 @@ export type TStreamQueryParams =
   | TStreamAuthorParams
   | TStreamAuthorRepliesParams
   | TStreamCollectionParams
+  | TStreamPostCollectionsParams
   | TStreamAllParams
   | TStreamPostsByIdsParams;
 
@@ -105,6 +117,7 @@ export type TStreamExtraParams = {
   post_id?: string;
   // Full-text query; populated only for StreamSource.CONTENT_SEARCH.
   q?: string;
+  reach?: NexusSearchReach;
 };
 
 export type TPostStreamFetchParams = {
@@ -126,4 +139,5 @@ export type TStreamIdBreakdown = {
   domainTags?: string;
   // Decoded full-text query; only for CONTENT_SEARCH breakdowns (undefined when the id is malformed).
   searchQuery?: string;
+  searchReach?: NexusSearchReach;
 };

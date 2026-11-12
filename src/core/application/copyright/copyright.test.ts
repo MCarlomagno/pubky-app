@@ -54,15 +54,15 @@ describe('CopyrightApplication', () => {
   });
 
   describe('submit', () => {
-    it('should call createOrFindContact with email, name, and inbox ID', async () => {
+    it('keeps unverified claimant details out of the contact identity', async () => {
       const input = createCopyrightInput();
       const spy = vi.spyOn(ChatwootService, 'createOrFindContact');
 
       await CopyrightApplication.submit(input);
 
       expect(spy).toHaveBeenCalledWith(
-        testData.email,
-        `${testData.firstName} ${testData.lastName}`,
+        expect.stringMatching(/^anonymous-[a-f0-9-]+@arena\.invalid$/),
+        'Anonymous Arena submission',
         CHATWOOT_INBOX_IDS.COPYRIGHT,
       );
     });

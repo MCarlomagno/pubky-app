@@ -30,8 +30,8 @@ afterEach(() => {
 });
 
 // Pin fixture coordinates so engine/import timing cannot change the pixel baseline.
-// Real unpinned placement is checked in the live browser; canvas and popup rendering
-// still use the actual Graph Explorer renderer in these tests.
+// Unpinned placement is checked separately below; canvas and popup rendering
+// use the actual Graph Explorer renderer in every case.
 function fixturePositions(entries: [string, number, number][]) {
   return new Map<string, GraphPosition>(entries.map(([id, x, y]) => [id, { x, y, fx: x, fy: y }]));
 }
@@ -69,6 +69,10 @@ vi.mock('@/hooks/useArenaGraphMetadata/useArenaGraphMetadata', () => ({
         ['alice:one', ['pubky', 'design']],
         ['bob:two', ['pubky', 'design']],
         ['alice:three', ['pubky']],
+        ...Array.from({ length: 10 }, (_, index): [string, string[]] => [
+          `writer${index}:post`,
+          index < 3 ? ['pubky', `topic${index}`] : [`topic${index}`, 'extra' + index],
+        ]),
       ]),
       reposts: new Map(),
       profileTags: new Map([
@@ -160,6 +164,102 @@ const ideas = rankArenaIdeas(
 );
 
 describe('Arena graph', () => {
+  it.each([
+    { topic: null, width: 1200, limit: 10, reducedMotion: true },
+    { topic: null, width: 1200, limit: 10, reducedMotion: false },
+    { topic: 'pubky', width: 1200, limit: 10, reducedMotion: true },
+    { topic: null, width: 390, limit: 3, reducedMotion: true },
+  ])(
+    'fits an unpinned content graph ($topic, $width px, reduced motion: $reducedMotion)',
+    async ({ topic, width, limit, reducedMotion }) => {
+      vi.mocked(window.matchMedia).mockImplementation((query) => {
+        const media = realMatchMedia(query);
+        if (query === '(prefers-reduced-motion: reduce)')
+          Object.defineProperty(media, 'matches', { value: reducedMotion });
+        return media;
+      });
+      const positions = new Map<string, GraphPosition>();
+      const titles = [
+        'A shared view of ideas',
+        'Connections in context',
+        'Building in the open',
+        'Designing for people',
+        'A different perspective',
+        'Small steps forward',
+        'Learning from the community',
+        'An independent voice',
+        'Making things together',
+        'Looking ahead',
+      ];
+      const contenders = rankArenaIdeas(
+        titles.map((preview, index) => ({
+          id: `writer${index}:post`,
+          author: `writer${index}`,
+          preview,
+          kind: 'short',
+          indexedAt: 1000,
+          tags: 20 - index,
+          replies: 2,
+          reposts: 1,
+          replyTo: null,
+        })),
+        'popular',
+      );
+      await renderForVRT(
+        <div className="p-6">
+          <ArenaPostGraph
+            ideas={contenders}
+            positions={positions}
+            metric="popular"
+            topic={topic}
+            renderLimit={limit}
+            onSelect={vi.fn()}
+            onTopic={vi.fn()}
+          />
+        </div>,
+        { viewport: { width, height: 850 } },
+      );
+      Date.now = realNow;
+      await expect.element(page.getByRole('region', { name: 'Arena graph' })).toHaveAttribute('aria-busy', 'false');
+      expect([...positions.keys()].filter((id) => id.startsWith('post:'))).toHaveLength(limit);
+      expect([...positions.keys()].filter((id) => id.startsWith('tag:'))).toHaveLength(topic || limit === 3 ? 1 : 8);
+      const canvas = document.querySelector('canvas')!;
+      const context = canvas.getContext('2d')!;
+      let lastFrame = '';
+      let stableFrames = 0;
+      await expect
+        .poll(
+          () => {
+            const frame = canvas.toDataURL();
+            stableFrames = frame === lastFrame ? stableFrames + 1 : 0;
+            lastFrame = frame;
+            return stableFrames >= 4;
+          },
+          { interval: 100 },
+        )
+        .toBe(true);
+      // The camera must include painted labels, not just the node centers.
+      for (const [x, y, w, h] of [
+        [0, 0, 4, canvas.height],
+        [canvas.width - 4, 0, 4, canvas.height],
+        [0, 0, canvas.width, 4],
+        [0, canvas.height - 4, canvas.width, 4],
+      ]) {
+        const pixels = context.getImageData(x, y, w, h).data;
+        expect(
+          Array.from(pixels)
+            .filter((_, index) => index % 4 === 3)
+            .some((alpha) => alpha > 0),
+        ).toBe(false);
+      }
+      await page.getByRole('button', { name: `Top ${limit}` }).click();
+      await page.getByRole('button', { name: 'Rank 1, A shared view of ideas, 31 points' }).click();
+      await expect
+        .element(page.getByRole('dialog', { name: width < 640 ? 'Original Post' : 'Rank 1 details' }))
+        .toBeVisible();
+    },
+  );
+
   it('renders ranked tags and opens matching posts without changing filters', async () => {
     const onTopic = vi.fn();
     const topics = ['pubky', 'self-custody', 'ai'].map((label, index) => ({
@@ -208,97 +308,137 @@ describe('Arena graph', () => {
     await expect.element(page.getByRole('list', { name: 'Matching posts' })).toBeVisible();
   });
 
-  it.each([false, true])('keeps a dragged tag pinned and clickable (reduced motion: %s)', async (reducedMotion) => {
-    vi.mocked(window.matchMedia).mockImplementation((query) => {
-      const media = realMatchMedia(query);
-      if (query === '(prefers-reduced-motion: reduce)') {
-        Object.defineProperty(media, 'matches', { value: reducedMotion });
-      }
-      return media;
-    });
-    const ref = createRef<SocialGraphHandle>();
-    const clicked = vi.fn();
-    const positions = fixturePositions([
-      ['tag:pubky', -180, 0],
-      ['user:alice', 180, 0],
-    ]);
-    await renderForVRT(
-      <div className="h-[650px] p-6">
-        <SocialGraph
-          ref={ref}
-          positions={positions}
-          nodes={[
-            { kind: 'tag', id: 'tag:pubky', label: 'pubky', count: 12 },
-            { kind: 'user', id: 'user:alice', pubky: 'alice', name: 'Alice', image: null },
-          ]}
-          edges={[{ source: 'tag:pubky', target: 'user:alice', type: 'TAGGED', label: 'pubky' }]}
-          focusId={null}
-          selectedId={null}
-          relationships={new Map()}
-          opacityTiers={new Map()}
-          sizeTiers={new Map()}
-          spotlight={null}
-          pathIds={null}
-          communities={null}
-          communityLabels={new Map()}
-          onNodeClick={clicked}
-          onNodeExpand={vi.fn()}
-          onBackgroundClick={vi.fn()}
-        />
-      </div>,
-      { viewport: { width: 1200, height: 850 } },
-    );
-    Date.now = realNow;
-    await expect.poll(() => ref.current?.isSettled(), { timeout: 10_000 }).toBe(true);
-    let previousPoint: { x: number; y: number } | null = null;
-    let stableFrames = 0;
-    await expect
-      .poll(
-        () => {
+  it.each([
+    { reducedMotion: false, nodeDepth: false },
+    { reducedMotion: true, nodeDepth: false },
+    { reducedMotion: false, nodeDepth: true },
+    { reducedMotion: true, nodeDepth: true },
+  ])(
+    'keeps a dragged tag pinned and clickable (reduced motion: $reducedMotion, depth: $nodeDepth)',
+    async ({ reducedMotion, nodeDepth }) => {
+      vi.mocked(window.matchMedia).mockImplementation((query) => {
+        const media = realMatchMedia(query);
+        if (query === '(prefers-reduced-motion: reduce)') {
+          Object.defineProperty(media, 'matches', { value: reducedMotion });
+        }
+        return media;
+      });
+      const ref = createRef<SocialGraphHandle>();
+      const clicked = vi.fn();
+      const positions = fixturePositions([
+        ['tag:pubky', -180, 0],
+        ['user:alice', 180, 0],
+        ['tag:other', 0, -160],
+      ]);
+      await renderForVRT(
+        <div className="h-[650px] p-6">
+          <SocialGraph
+            ref={ref}
+            nodeDepth={nodeDepth}
+            annotations={new Map([['user:alice', { rank: 6, title: 'Alice Example', metric: '100 followers' }]])}
+            positions={positions}
+            nodes={[
+              { kind: 'tag', id: 'tag:pubky', label: 'pubky', count: 12 },
+              { kind: 'user', id: 'user:alice', pubky: 'alice', name: 'Alice', image: null },
+              { kind: 'tag', id: 'tag:other', label: 'Other topic', count: 3 },
+            ]}
+            edges={[{ source: 'tag:pubky', target: 'user:alice', type: 'TAGGED', label: 'pubky' }]}
+            focusId={null}
+            selectedId={null}
+            relationships={new Map()}
+            opacityTiers={new Map()}
+            sizeTiers={new Map()}
+            spotlight={null}
+            pathIds={null}
+            communities={null}
+            communityLabels={new Map()}
+            onNodeClick={clicked}
+            onNodeExpand={vi.fn()}
+            onBackgroundClick={vi.fn()}
+          />
+        </div>,
+        { viewport: { width: 1200, height: 850 } },
+      );
+      Date.now = realNow;
+      await expect.poll(() => ref.current?.isSettled(), { timeout: 10_000 }).toBe(true);
+      let previousPoint: { x: number; y: number } | null = null;
+      let stableFrames = 0;
+      await expect
+        .poll(
+          () => {
+            const point = ref.current?.screenPositionOf('tag:pubky');
+            if (!point) return false;
+            stableFrames =
+              previousPoint && Math.hypot(point.x - previousPoint.x, point.y - previousPoint.y) < 0.1
+                ? stableFrames + 1
+                : 0;
+            previousPoint = point;
+            return stableFrames >= 4;
+          },
+          { timeout: 5_000, interval: 100 },
+        )
+        .toBe(true);
+      const canvas = page.elementLocator(document.querySelector('canvas')!);
+      const sampleAlpha = (id: string) => {
+        const element = document.querySelector('canvas')!;
+        const point = ref.current!.screenPositionOf(id)!;
+        const rect = element.getBoundingClientRect();
+        return element
+          .getContext('2d')!
+          .getImageData(
+            Math.round((point.x * element.width) / rect.width),
+            Math.round((point.y * element.height) / rect.height),
+            1,
+            1,
+          ).data[3];
+      };
+      const originalAlpha = sampleAlpha('tag:other');
+      const restingFrame = document.querySelector('canvas')!.toDataURL();
+      await expect
+        .poll(async () => {
           const point = ref.current?.screenPositionOf('tag:pubky');
-          if (!point) return false;
-          stableFrames =
-            previousPoint && Math.hypot(point.x - previousPoint.x, point.y - previousPoint.y) < 0.1
-              ? stableFrames + 1
-              : 0;
-          previousPoint = point;
-          return stableFrames >= 4;
-        },
-        { timeout: 5_000, interval: 100 },
-      )
-      .toBe(true);
-    const canvas = page.elementLocator(document.querySelector('canvas')!);
-    await expect
-      .poll(async () => {
-        const point = ref.current?.screenPositionOf('tag:pubky');
-        if (!point) return null;
-        await userEvent.hover(canvas, { position: point });
-        return ref.current?.hoveredId();
-      })
-      .toBe('tag:pubky');
-    const point = ref.current?.screenPositionOf('tag:pubky');
-    if (!point) throw new Error('The graph tag did not render');
-    const target = { x: point.x + 70, y: point.y + 70 };
-    await userEvent.dragAndDrop(canvas, canvas, { sourcePosition: point, targetPosition: target });
-    await expect.poll(() => ref.current?.pinnedIds()).toContain('tag:pubky');
-    expect(positions.get('tag:pubky')?.__pinned).toBe(true);
-    const moved = ref.current?.screenPositionOf('tag:pubky');
-    if (!moved) throw new Error('The dragged tag disappeared');
-    expect(Math.hypot(moved.x - point.x, moved.y - point.y)).toBeGreaterThan(50);
-    await expect
-      .poll(
-        async () => {
-          const current = ref.current?.screenPositionOf('tag:pubky');
-          if (!current) return null;
-          await userEvent.hover(canvas, { position: current });
+          if (!point) return null;
+          await userEvent.hover(canvas, { position: point });
           return ref.current?.hoveredId();
-        },
-        { timeout: 5_000 },
-      )
-      .toBe('tag:pubky');
-    await userEvent.click(canvas, { position: ref.current!.screenPositionOf('tag:pubky')! });
-    await expect.poll(() => clicked.mock.calls, { timeout: 5_000 }).toContainEqual(['tag:pubky']);
-  });
+        })
+        .toBe('tag:pubky');
+      if (nodeDepth) {
+        await expect.poll(() => sampleAlpha('tag:other')).toBeLessThan(originalAlpha * 0.75);
+        await expect.poll(() => sampleAlpha('user:alice')).toBeGreaterThan(240);
+        await userEvent.hover(canvas, { position: { x: 10, y: 10 } });
+        await expect.poll(() => sampleAlpha('tag:other')).toBeGreaterThanOrEqual(originalAlpha - 2);
+        // Hover growth and dimming must leave no old text, chip or avatar pixels.
+        await expect.poll(() => document.querySelector('canvas')!.toDataURL() === restingFrame).toBe(true);
+        await userEvent.hover(canvas, { position: ref.current!.screenPositionOf('user:alice')! });
+        await expect.poll(() => ref.current?.hoveredId()).toBe('user:alice');
+        await expect.poll(() => sampleAlpha('tag:other')).toBeLessThan(originalAlpha * 0.75);
+        await userEvent.hover(canvas, { position: { x: 10, y: 10 } });
+        await expect.poll(() => document.querySelector('canvas')!.toDataURL() === restingFrame).toBe(true);
+      }
+      const point = ref.current?.screenPositionOf('tag:pubky');
+      if (!point) throw new Error('The graph tag did not render');
+      const target = { x: point.x + 70, y: point.y + 70 };
+      await userEvent.dragAndDrop(canvas, canvas, { sourcePosition: point, targetPosition: target });
+      await expect.poll(() => ref.current?.pinnedIds()).toContain('tag:pubky');
+      expect(positions.get('tag:pubky')?.__pinned).toBe(true);
+      const moved = ref.current?.screenPositionOf('tag:pubky');
+      if (!moved) throw new Error('The dragged tag disappeared');
+      expect(Math.hypot(moved.x - point.x, moved.y - point.y)).toBeGreaterThan(50);
+      await expect
+        .poll(
+          async () => {
+            const current = ref.current?.screenPositionOf('tag:pubky');
+            if (!current) return null;
+            await userEvent.hover(canvas, { position: current });
+            return ref.current?.hoveredId();
+          },
+          { timeout: 5_000 },
+        )
+        .toBe('tag:pubky');
+      await userEvent.click(canvas, { position: ref.current!.screenPositionOf('tag:pubky')! });
+      await expect.poll(() => clicked.mock.calls, { timeout: 5_000 }).toContainEqual(['tag:pubky']);
+    },
+  );
 
   it('renders the reused canvas with ranks and an anchored popup', async () => {
     await renderForVRT(

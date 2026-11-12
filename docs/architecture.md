@@ -63,7 +63,8 @@ Modules are imported directly through the path aliases in `tsconfig.json`. Keep 
 - Call controllers (like UI does)
 - **NEVER** call application directly
 - **NEVER** call services directly
-- **Mute list (homeserver events stream)**: `MuteListSyncCoordinator` (`src/core/coordinators/mute-list-sync/`) refreshes the local mute list when another session changes `/pub/pubky.app/mutes/`; see `docs/adr/0014-muting-system.md`.
+- **Mute list (homeserver events stream)**: `MuteListSyncCoordinator` (`src/core/coordinators/mute-list-sync/`) refreshes the local mute list when another session changes `/pub/pubky.app/mutes/`; see `docs/adr/0014-muting-system.md`. The tab holds one homeserver event stream for every synced path: `HomeserverEventStreamCoordinator` (`src/core/coordinators/homeserver-event-stream/`) owns the connection (gating, one connection at a time, abort on teardown, backoff, outage report), and each path is a channel extending the abstract `EventStreamSyncCoordinator` (`src/core/coordinators/base/event-stream-sync-coordinator.ts`: debounced refresh, cursor). A new homeserver-synced path adds a channel, never a second stream: the homeserver is HTTP/1.1, and the browser's six connections per host are shared by every tab (#3066, ADR-0029).
+- **Notification read boundary (homeserver events stream)**: `NotificationLastReadSyncCoordinator` (`src/core/coordinators/notification-last-read-sync/`) adopts a newer `last_read` written by another session and recounts the unread badge; see `docs/adr/0029-cross-device-last-read-sync.md`.
 
 ### Application (`src/core/application/`)
 
@@ -85,8 +86,12 @@ Modules are imported directly through the path aliases in `tsconfig.json`. Keep 
 - `exchangerate/` — Exchange rate service
 - `nextjs/` — Server-only work (OG-metadata scraping for link previews, Next.js route-handler helpers)
 - **NEVER** call application or controllers
-- **NEVER** access stores — one exception (ADR 0004): session-owning services read their session
-  store via `getState()` (`homeserver` → `useAuthStore`, `locks` → `useLocksAuthStore`); reads only, never writes
+- **NEVER** access stores — the session exception in ADR 0004/0024 allows session-owning services to read
+  their session store via `getState()` (`homeserver` → `useAuthStore`, `locks` → `useLocksAuthStore`).
+  Homeserver also reads `generation`, `restoreStatus` and `sessionReference` to identify terminal failures of the
+  active session. Locks reads `useAuthStore.currentUserPubky` only to validate the creator session owner before IO.
+  These reads do not authorize service-side store changes: failure notifications reach AuthCoordinator through
+  Controller/Application subscriptions, and the controller decides whether to invalidate the session.
 
 ### Pipes (`src/core/pipes/`)
 
@@ -332,6 +337,10 @@ ADRs capture the _why_ behind key architectural decisions. Stored in `docs/adr/`
 | 0019 | Dexie schema changes recreate the local database                          |
 | 0020 | Local-first tag cache and viewport lifetimes                              |
 | 0021 | Service worker scope and update policy                                    |
+| 0022 | Locks: creator-side locked content publishing                             |
+| 0023 | Article inline media as attachment slots                                  |
+| 0024 | Grant-only authentication                                                 |
+| 0025 | App-owned grant for same-origin Shop                                      |
 
 ## Quick Checklist
 

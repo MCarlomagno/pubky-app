@@ -1,8 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AuthState } from '@/stores/auth/auth.types';
 import { MobileHeader } from './MobileHeader';
 
 let mockCurrentUserPubky: string | null = 'pk:test-user-pubky';
+let mockRestoreStatus: AuthState['restoreStatus'] = 'ready';
 let mockIsCoreExploreRoute = false;
 let mockIsPublicExploreRoute = false;
 const mockSetShowSignInDialog = vi.fn();
@@ -23,6 +25,9 @@ vi.mock('@/stores/auth/auth.store', () => ({
   useAuthStore: vi.fn((selector) => {
     const state = {
       currentUserPubky: mockCurrentUserPubky,
+      session: null,
+      sessionReference: null,
+      restoreStatus: mockRestoreStatus,
       setShowSignInDialog: mockSetShowSignInDialog,
     };
     return selector(state);
@@ -42,6 +47,7 @@ describe('MobileHeader', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCurrentUserPubky = 'pk:test-user-pubky';
+    mockRestoreStatus = 'ready';
     mockIsCoreExploreRoute = false;
     mockIsPublicExploreRoute = false;
   });
@@ -234,59 +240,15 @@ describe('MobileHeader', () => {
 
     expect(mockSetShowSignInDialog).toHaveBeenCalledWith(true);
   });
-});
 
-describe('MobileHeader - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockCurrentUserPubky = 'pk:test-user-pubky';
-    mockIsCoreExploreRoute = false;
-    mockIsPublicExploreRoute = false;
-  });
+  it('offers Join Pubky after the key step generated a pubky without a session (#2882)', () => {
+    mockCurrentUserPubky = 'generated-key';
+    mockRestoreStatus = 'idle';
 
-  it('matches snapshot with default props', () => {
-    const { container } = render(<MobileHeader />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with solid background (hasGradientBackground=false)', () => {
-    const { container } = render(<MobileHeader hasGradientBackground={false} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with fixed positioning', () => {
-    const { container } = render(<MobileHeader fixed />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with custom onLeftIconClick', () => {
-    const mockOnLeftIconClick = vi.fn();
-    const { container } = render(<MobileHeader onLeftIconClick={mockOnLeftIconClick} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for left button', () => {
     render(<MobileHeader />);
 
-    // Icons are now actual lucide-react components (SVGs), find buttons by position
-    const buttons = screen.getAllByRole('button');
-    const leftButton = buttons[0];
-    expect(leftButton).toMatchSnapshot();
-  });
-
-  it('matches snapshot for right button', () => {
-    render(<MobileHeader />);
-
-    // Icons are now actual lucide-react components (SVGs), find buttons by position
-    const buttons = screen.getAllByRole('button');
-    const rightButton = buttons[1];
-    expect(rightButton).toMatchSnapshot();
-  });
-
-  it('matches snapshot for logo', () => {
-    render(<MobileHeader />);
-
-    const logo = screen.getByTestId('logo');
-    expect(logo).toMatchSnapshot();
+    expect(screen.queryByRole('button', { name: 'Open right panel' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Join Pubky' }));
+    expect(mockSetShowSignInDialog).toHaveBeenCalledWith(true);
   });
 });

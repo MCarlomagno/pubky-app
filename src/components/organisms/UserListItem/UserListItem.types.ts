@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Pubky } from '@/models/models.types';
 
 // =============================================================================
@@ -21,11 +22,13 @@ export interface UserListItemData {
   stats?: {
     tags: number;
     posts: number;
+    followers?: number;
   };
   /** Alternative counts field (for backward compatibility) */
   counts?: {
     tags: number;
     posts: number;
+    followers?: number;
   };
   /** Whether the current user is following this user */
   isFollowing?: boolean;
@@ -46,6 +49,12 @@ export interface UserListItemProps {
   isCurrentUser?: boolean;
   /** Show stats with icons in compact variant (for ActiveUsers) */
   showStats?: boolean;
+  /** Hide tag chips and keep the full row compact enough for a narrow column. */
+  showTags?: boolean;
+  /** Optional badge overlapping the avatar's bottom-right corner in the full variant. */
+  avatarBadge?: ReactNode;
+  /** Count columns shown in the full variant. */
+  statsDisplay?: 'activity' | 'followers';
   // TODO: followButtonVariant is currently unused only 'icon'. Consider removing this prop if we don't need to reuse 'iconWithText' variant in the future. (19 Mar 2026)
   // Keeping the prop for potential reuse of 'iconWithText' variant in the future.
   /** Override the follow button style (defaults to 'icon') */
@@ -75,12 +84,16 @@ export interface VariantProps {
   displayName: string;
   formattedPublicKey: string;
   tags: string[];
-  stats: { tags: number; posts: number };
+  stats: { tags: number; posts: number; followers?: number };
   isFollowing: boolean;
   isLoading: boolean;
   isStatusLoading: boolean;
   isCurrentUser: boolean;
   showStats: boolean;
+  showTags: boolean;
+  avatarBadge?: ReactNode;
+  /** Count columns shown in the full variant. */
+  statsDisplay?: 'activity' | 'followers';
   followButtonVariant: 'icon' | 'iconWithText';
   className?: string;
   dataTestId?: string;

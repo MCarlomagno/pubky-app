@@ -63,6 +63,15 @@ describe('Arena local data projection', () => {
     });
   });
 
+  it('retains the public lock reference for Arena filtering', async () => {
+    const lock = 'pubky://creator/pub/locks/item';
+    snapshot.details = { ...model, lock };
+    renderHook(() => useArenaIdeas([fixture.compositeId]));
+    expect((await state.read()).ideas[0]).toMatchObject({ lock, kind: model.kind });
+    snapshot.details = { ...model, lock: null };
+    expect((await state.read()).ideas[0].lock).toBeNull();
+  });
+
   it('distinguishes a pending new page from an already-read page with no eligible posts', async () => {
     const { result, rerender } = renderHook(({ ids }) => useArenaIdeas(ids), {
       initialProps: { ids: [fixture.compositeId] },

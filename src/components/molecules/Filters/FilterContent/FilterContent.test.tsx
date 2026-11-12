@@ -33,6 +33,7 @@ describe('FilterContent', () => {
       { value: CONTENT.VIDEOS, label: 'Videos' },
       { value: CONTENT.LINKS, label: 'Links' },
       { value: CONTENT.FILES, label: 'Files' },
+      { value: CONTENT.LOCKS, label: 'Locks' },
     ];
 
     tabsToTest.forEach(({ value, label }) => {
@@ -68,7 +69,7 @@ describe('FilterContent', () => {
   it('renders all items as disabled when disabled prop is true', () => {
     render(<FilterContent disabled />);
 
-    const labels = ['All', 'Posts', 'Articles', 'Collections', 'Images', 'Videos', 'Links', 'Files'];
+    const labels = ['All', 'Posts', 'Articles', 'Collections', 'Images', 'Videos', 'Links', 'Files', 'Locks'];
     labels.forEach((label) => {
       expect(screen.getByLabelText(label)).toHaveAttribute('aria-disabled', 'true');
     });
@@ -88,7 +89,7 @@ describe('FilterContent', () => {
   it('items are not disabled by default', () => {
     render(<FilterContent />);
 
-    const labels = ['All', 'Posts', 'Articles', 'Collections', 'Images', 'Videos', 'Links', 'Files'];
+    const labels = ['All', 'Posts', 'Articles', 'Collections', 'Images', 'Videos', 'Links', 'Files', 'Locks'];
     labels.forEach((label) => {
       expect(screen.getByLabelText(label)).not.toHaveAttribute('aria-disabled', 'true');
     });
@@ -102,60 +103,9 @@ describe('FilterContent', () => {
     expect(screen.getByLabelText('Collections')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByLabelText('Links')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByLabelText('Files')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByLabelText('Locks')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByLabelText('All')).not.toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByLabelText('Images')).not.toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByLabelText('Videos')).not.toHaveAttribute('aria-disabled', 'true');
-  });
-});
-
-describe('FilterContent - Snapshots', () => {
-  it('matches snapshot with default props', () => {
-    const { container } = render(<FilterContent />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with All content selected tab', () => {
-    const { container } = render(<FilterContent selectedTab={CONTENT.ALL} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with Posts content selected tab', () => {
-    const { container } = render(<FilterContent selectedTab={CONTENT.SHORT} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with Articles content selected tab', () => {
-    const { container } = render(<FilterContent selectedTab={CONTENT.LONG} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with Collections content selected tab', () => {
-    const { container } = render(<FilterContent selectedTab={CONTENT.COLLECTIONS} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with Images content selected tab', () => {
-    const { container } = render(<FilterContent selectedTab={CONTENT.IMAGES} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with Videos content selected tab', () => {
-    const { container } = render(<FilterContent selectedTab={CONTENT.VIDEOS} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with Links content selected tab', () => {
-    const { container } = render(<FilterContent selectedTab={CONTENT.LINKS} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with Files content selected tab', () => {
-    const { container } = render(<FilterContent selectedTab={CONTENT.FILES} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with disabled state', () => {
-    const { container } = render(<FilterContent disabled />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

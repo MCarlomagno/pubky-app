@@ -1,15 +1,26 @@
 import type { Session as LocksSdkSession } from '@synonymdev/locks-sdk';
+import { LOCK_ATTACHMENT_UPLOAD_CONCURRENCY, PAYKIT_PAYMENT_IN_HOURS } from '@/config/locks';
 import { ValidationErrorCode } from '@/libs/error/error.codes';
 import { Err } from '@/libs/error/error.factories';
 import { ErrorService } from '@/libs/error/error.types';
-import { isAppError, isNotFound, isValidationError, toAppError } from '@/libs/error/error.utils';
+import { isAppError, isAuthError, isNotFound, isValidationError, toAppError } from '@/libs/error/error.utils';
+import {
+  getImageUploadSizeLimitKind,
+  IMAGE_UPLOAD_SIZE_LIMIT_KIND_CONTEXT_KEY,
+} from '@/libs/image/imageUploadSizeLimit';
+import { stripImageMetadata } from '@/libs/image/stripImageMetadata';
+import { getArticlePreviewSlots } from '@/libs/post/articleInlineMedia';
 import { stripPubkyPrefix } from '@/libs/utils/utils';
+import type { LockModelSchema } from '@/models/locks/locks.schema';
 import { CompositeIdDomain } from '@/models/models.types';
 import { buildCompositeIdFromPubkyUri } from '@/models/models.utils';
 import { GuardedContentParser, LockContentParser, LockProofBundler } from '@/pipes/locks/locks.parser';
 import { HomeserverService } from '@/services/homeserver/homeserver';
+import { retryHomeserverWriteAfterReread, type THomeserverWriteFence } from '@/services/homeserver/write-retry';
+import { LocalLocksService } from '@/services/local/locks/locks';
 import { LocksService } from '@/services/locks/locks';
 import type {
+  GuardedPost,
   LockFile,
   ReplicatedPost,
   TCreateContentLockResult,
@@ -18,18 +29,23 @@ import type {
   TGenerateConnectUrlParams,
   TGeneratePaykitSetupUrlParams,
   TGuardedResource,
+  TLockPriceAsset,
+  TLocksPollReport,
   TLocksSessionResult,
   TPaykitConnectionState,
+  TPaykitSetupStatus,
   TRegisterGuardedResourceResult,
   TUnlockedAttachment,
   TUnlockedContent,
   TUnlockedListItem,
-  TVerificationStatus,
+  TVerificationTask,
 } from '@/services/locks/locks.types';
-import { VerifierType } from '@/services/locks/locks.types';
+import { isRegionBlockedLookup, VerifierType } from '@/services/locks/locks.types';
 import type {
   TCreateLockContentParams,
+  TDeleteLockContentParams,
   TFetchOwnContentParams,
+  TFetchPaidContentOptions,
   TFetchReplicatedAttachmentsParams,
   TFetchReplicatedContentParams,
   TFetchUnlockedContentParams,
@@ -37,17 +53,39 @@ import type {
   TLockContentFile,
   TPaymentBundleParams,
   TPaymentLockParams,
-  TPurchaseBundleIdParams,
   TReplicateUnlockedContentParams,
+  TResolvedPurchase,
   TStartPaymentParams,
   TStartPaymentResult,
+  TViewerScope,
 } from './locks.types';
 
 // v1 payment locks must hold exactly one criterion, referenced once by the lock logic.
 const CRITERION_ID = 'criterion-1';
-// Only asset the Lock Server's v1 payment verifier takes.
-const PAYMENT_ASSET = 'BTC';
 const CREDENTIAL_TTL_SECONDS = 900;
+
+// Lower wins. A null task beats an ended one because resubmitting it is a safe replay; `failed` beats
+// `expired` because a reported `failed` makes Try again check the wallet.
+// TODO:[Locks] The Lock Server plans to delete ended tasks a few hours after they end (pubky/locks
+// docs/DOMAIN_MODEL.md; not built yet). After that, an ended id also looks up as a null task, so it
+// ranks here as never received and the open path resubmits it without Try again. When the cleanup
+// ships:
+// 1. A null task can be a deleted `completed` one. The entitlement stays on the creator's homeserver
+//    after the cleanup, so request the credential before resubmitting; if it is issued, the reader
+//    has paid.
+// 2. A deleted `failed`/`expired` id gets no credential, so the app cannot tell it from an id the
+//    server never received. The Lock Server must define what a lookup or a resubmit returns for a
+//    deleted task; until then, resubmitting can start a new payment without Try again.
+const purchaseRank = (task: TVerificationTask | null): number => {
+  if (task === null) return 2;
+  if (task.status === 'completed') return 0;
+  if (task.status === 'failed') return 3;
+  if (task.status === 'expired') return 4;
+  return 1;
+};
+
+// An unparsable time sorts oldest, so it can never take over from a task with a real one.
+const endedAt = ({ completedAt }: TVerificationTask): number => Date.parse(completedAt ?? '') || 0;
 
 /**
  * Application layer for the Lock Server: auth (mirrors `AuthApplication`), publishing locked content
@@ -59,6 +97,13 @@ const CREDENTIAL_TTL_SECONDS = 900;
 export class LocksApplication {
   private constructor() {} // Prevent instantiation
 
+  /**
+   * Paid-content downloads in flight, keyed by creator and bundle id (#3047). Purchase recovery and
+   * the pay dialog can both ask for the same completed purchase at once; sharing one promise keeps
+   * it to one access credential and one download of the post and each attachment.
+   */
+  private static readonly inFlightPaidContent = new Map<string, Promise<TUnlockedContent>>();
+
   static generateConnectUrl(params: TGenerateConnectUrlParams): Promise<string> {
     return LocksService.generateConnectUrl(params);
   }
@@ -67,31 +112,81 @@ export class LocksApplication {
     return LocksService.generatePaykitSetupUrl(params);
   }
 
+  /** Whether the Paykit payout account of the current Locks session's creator is set up. */
+  static fetchPaykitSetupStatus(asset: TLockPriceAsset): Promise<TPaykitSetupStatus> {
+    return LocksService.lookupPaykitSetupStatus(asset);
+  }
+
   /** Whether the Lock Server at `origin` is ready to serve — gates the auth flow before the iframe. */
   static isServerReady(origin: string): Promise<boolean> {
     return LocksService.isServerReady(origin);
   }
 
   /**
-   * Reads `/priv/social/purchases/<lockId>.json` from the reader's own homeserver and returns the
-   * bundle id inside, or null when the file does not exist. A file that exists but cannot be parsed
-   * throws: a purchase was made and its id is lost, so the caller must show an error instead of
-   * offering to pay again with a fresh id, which could charge the reader twice.
+   * Ties go to the lowest id so two devices settle on the same one. Ended ids are kept: one may be the
+   * only handle to a late-paid invoice. A file that is not a readable bundle id throws, and so does a
+   * failed lookup unless another id is `completed`: minting beside a lost or unknown id could charge twice.
    */
-  static async fetchPurchaseBundleId({ lockUrl, readerPubky }: TPurchaseBundleIdParams): Promise<string | null> {
-    const lockId = this.requireLockId(lockUrl, 'fetchPurchaseBundleId');
-    const stored = await HomeserverService.getBytesIfExists(GuardedContentParser.purchaseUrl(readerPubky, lockId));
-    if (!stored) return null;
-
-    const bundleId = GuardedContentParser.parsePurchaseFile(stored.bytes);
-    if (!bundleId) {
+  static async fetchResolvedPurchase({
+    lockFile,
+    lockUrl,
+    readerPubky,
+  }: TPaymentLockParams): Promise<TResolvedPurchase | null> {
+    const lockId = this.requireLockId(lockUrl, 'fetchResolvedPurchase');
+    const [files, legacy] = await Promise.all([
+      HomeserverService.listAll({ baseDirectory: GuardedContentParser.purchaseLockRootUrl(readerPubky, lockId) }),
+      HomeserverService.getBytesIfExists(GuardedContentParser.legacyPurchaseUrl(readerPubky, lockId)),
+    ]);
+    const bundleIds = GuardedContentParser.purchaseBundleIds(files);
+    const legacyId = legacy ? GuardedContentParser.parsePurchaseFile(legacy.bytes) : null;
+    if (!bundleIds || (legacy && !legacyId)) {
       throw Err.validation(ValidationErrorCode.INVALID_INPUT, 'purchase bundle id file is unreadable', {
         service: ErrorService.Locks,
-        operation: 'fetchPurchaseBundleId',
+        operation: 'fetchResolvedPurchase',
         context: { lockId },
       });
     }
-    return bundleId;
+    if (legacyId && !bundleIds.includes(legacyId)) {
+      bundleIds.push(legacyId);
+      bundleIds.sort();
+    }
+    if (bundleIds.length === 0) return null;
+
+    const outcomes = await Promise.allSettled(
+      bundleIds.map((bundleId) => LocksService.lookupVerificationTask(lockFile.creator, bundleId)),
+    );
+    const tasks = outcomes.map((outcome) =>
+      outcome.status === 'fulfilled' && !isRegionBlockedLookup(outcome.value) ? outcome.value : null,
+    );
+    let best = 0;
+    for (let i = 1; i < tasks.length; i++) {
+      if (purchaseRank(tasks[i]) < purchaseRank(tasks[best])) best = i;
+    }
+    const task = tasks[best];
+    // A refused lookup says nothing about that id, and the refusal covers every id alike. A completed
+    // one still wins, as it does over a failed lookup: nothing outranks it.
+    if (
+      task?.status !== 'completed' &&
+      outcomes.some((o) => o.status === 'fulfilled' && isRegionBlockedLookup(o.value))
+    ) {
+      return { kind: 'region-blocked' };
+    }
+    const failed = outcomes.find((outcome) => outcome.status === 'rejected');
+    if (failed?.status === 'rejected' && task?.status !== 'completed') throw failed.reason;
+    if (task?.status === 'failed' || task?.status === 'expired') {
+      // The rank picks the id, not the cause: a wallet fixed since an older attempt must not bring its screen back.
+      const lastEnded = tasks.reduce<TVerificationTask>(
+        (latest, candidate) => (candidate && endedAt(candidate) > endedAt(latest) ? candidate : latest),
+        task,
+      );
+      return {
+        kind: 'terminal',
+        bundleId: bundleIds[best],
+        status: task.status,
+        readerNotPayable: lastEnded.readerNotPayable,
+      };
+    }
+    return { kind: 'reusable', bundleId: bundleIds[best], task };
   }
 
   /** Whether the reader's wallet has published a Paykit receiver. */
@@ -100,34 +195,59 @@ export class LocksApplication {
   }
 
   /**
-   * Starts (or restarts) a payment: reuses the bundle id saved on the reader's homeserver, or mints
-   * and saves a fresh one when there is none or the saved one is `rejectBundleId`. Then submits the
-   * proof to the Lock Server, which creates the verification task (or returns the existing one on a
-   * replay of the same id) and has Paykit deliver the payment request to the reader's wallet.
+   * Starts (or restarts) a payment: reuses a bundle id saved on the reader's homeserver that can
+   * still pay (`fetchResolvedPurchase`), or mints and saves a fresh one when there is none. Then submits
+   * the proof to the Lock Server, which creates the verification task (or returns the existing one
+   * on a replay of the same id) and afterwards has Paykit deliver the payment request to the
+   * reader's wallet. When every saved id ended and `isRetry` is false, nothing is minted or
+   * submitted: the ended status is returned for the modal to show. A Lock Server that refuses the
+   * submission for the reader's region (HTTP 451) yields `regionBlocked`, not an error.
    */
   static async startPayment({
     lockFile,
     lockUrl,
     readerPubky,
-    rejectBundleId,
+    isRetry,
   }: TStartPaymentParams): Promise<TStartPaymentResult> {
     const lockId = this.requireLockId(lockUrl, 'startPayment');
-    const run = async (): Promise<TStartPaymentResult> => {
-      let bundleId = await this.fetchPurchaseBundleId({ lockUrl, readerPubky });
-      if (!bundleId || bundleId === rejectBundleId) {
-        bundleId = await LocksService.generateBundleId();
-        // Saved BEFORE the proof is submitted: a submission that succeeds while the file is missing
-        // leaves a purchase nobody can reach.
-        await HomeserverService.putBlob({
-          url: GuardedContentParser.purchaseUrl(readerPubky, lockId),
-          blob: new TextEncoder().encode(GuardedContentParser.buildPurchaseFile(bundleId)),
-        });
+    // A purchase-file PUT the homeserver refuses with a retried status starts over from the read:
+    // the reader's purchases may have changed meanwhile, so a saved id may now be reusable.
+    const resolveOrMint = async (fence: THomeserverWriteFence): Promise<TStartPaymentResult | string> => {
+      const resolved = await this.fetchResolvedPurchase({ lockFile, lockUrl, readerPubky });
+      if (resolved?.kind === 'region-blocked') return { regionBlocked: true };
+      if (resolved?.kind === 'terminal' && !isRetry) {
+        const { bundleId, status, readerNotPayable } = resolved;
+        return { bundleId, status, readerNotPayable };
       }
+      if (resolved?.kind === 'reusable') return resolved.bundleId;
+      const bundleId = await LocksService.generateBundleId();
+      // Saved BEFORE the proof is submitted: a submission that succeeds while the file is missing
+      // leaves a purchase nobody can reach.
+      await HomeserverService.putBlob({
+        url: GuardedContentParser.purchaseUrl(readerPubky, lockId, bundleId),
+        blob: new TextEncoder().encode(GuardedContentParser.buildPurchaseFile(bundleId)),
+        fence,
+      });
+      return bundleId;
+    };
+    const run = async (): Promise<TStartPaymentResult> => {
+      const fence = HomeserverService.createWriteFence();
+      const resolved = await retryHomeserverWriteAfterReread(fence, () => resolveOrMint(fence));
+      if (typeof resolved !== 'string') return resolved;
+      const bundleId = resolved;
+      // A later pass may have returned a reused id after its asynchronous read, without a fenced
+      // write: the session that started this must still be current before anything is submitted.
+      fence.assertCurrent();
       const bundle = LockProofBundler.buildPayment(lockFile, lockUrl, bundleId, readerPubky);
-      const task = await LocksService.submitProof(bundle);
-      return { bundleId, status: task.status };
+      const outcome = await LocksService.submitProof(bundle);
+      if (outcome.regionBlocked) return { bundleId, regionBlocked: true };
+      return { bundleId, status: outcome.status, readerNotPayable: outcome.readerNotPayable };
     };
     // Every browser Next.js supports has Web Locks; only an insecure context (plain-http dev) lacks it.
+    // TODO:[Locks] The Web Lock covers one browser, so two devices that open at once can each mint an
+    // id and the reader gets two payment requests. pubky SDK 0.16 has `storage.lock`, a homeserver
+    // write lock (423 while another client holds it). Once the production homeserver fully supports
+    // it, hold that lock around `run` to make the second device reuse the first device's id.
     const lockManager = typeof navigator === 'undefined' ? undefined : navigator.locks;
     if (!lockManager) return run();
 
@@ -143,17 +263,24 @@ export class LocksApplication {
    * One read of the Paykit link for a submitted payment. Read-only: it creates no invoice and never
    * advances the handshake, and it needs the task the proof submission created.
    */
-  static fetchPaykitConnectionState({ lockFile, bundleId }: TPaymentBundleParams): Promise<TPaykitConnectionState> {
-    return LocksService.lookupPaykitConnectionState(lockFile.creator, bundleId);
+  static fetchPaykitConnectionState(
+    { lockFile, bundleId }: TPaymentBundleParams,
+    report?: TLocksPollReport,
+  ): Promise<TPaykitConnectionState> {
+    return LocksService.lookupPaykitConnectionState(lockFile.creator, bundleId, report);
   }
 
   /**
    * One read of where the Lock Server's payment verification stands for a saved bundle id, or null
    * when the server has no task for it (the submission never reached it).
    */
-  static async fetchPaymentStatus({ lockFile, bundleId }: TPaymentBundleParams): Promise<TVerificationStatus | null> {
-    const task = await LocksService.lookupVerificationTask(lockFile.creator, bundleId);
-    return task?.status ?? null;
+  static async fetchPaymentStatus(
+    { lockFile, bundleId }: TPaymentBundleParams,
+    report?: TLocksPollReport,
+  ): Promise<TVerificationTask | null> {
+    const lookup = await LocksService.lookupVerificationTask(lockFile.creator, bundleId, report);
+    // Mid-wait a refused lookup is like a failed one: no news, so the wait goes on.
+    return isRegionBlockedLookup(lookup) ? null : lookup;
   }
 
   /**
@@ -175,27 +302,32 @@ export class LocksApplication {
    *
    * The credential is short-lived and never stored, so an expired one is not a state to detect:
    * this mints a new one on every call, and a mid-read expiry is answered by calling again.
+   *
+   * `fresh` is a deliberate retry (Check again on a parked download): it skips the request in flight,
+   * which may be the one that hung (Lock Server calls have no time limit yet, #3026), and takes its
+   * place, so later callers join the new one.
    */
-  static async fetchPaidContent({ lockFile, bundleId }: TPaymentBundleParams): Promise<TUnlockedContent> {
-    const { credential } = await LocksService.issueAccessCredential(lockFile.creator, bundleId);
-    return this.fetchUnlockedContent({ lockFile, credential });
+  static fetchPaidContent(
+    { lockFile, bundleId }: TPaymentBundleParams,
+    { fresh = false }: TFetchPaidContentOptions = {},
+  ): Promise<TUnlockedContent> {
+    // Single-flight per purchase (#3047): a second caller while the first is running gets the same
+    // promise. The entry goes when it settles, so a retry after a failure starts a fresh request.
+    // A replaced request that settles later leaves the newer entry alone (the identity check below).
+    const key = `${lockFile.creator}:${bundleId}`;
+    const inFlight = this.inFlightPaidContent.get(key);
+    if (inFlight && !fresh) return inFlight;
+
+    const request = this.downloadPaidContent({ lockFile, bundleId }).finally(() => {
+      if (this.inFlightPaidContent.get(key) === request) this.inFlightPaidContent.delete(key);
+    });
+    this.inFlightPaidContent.set(key, request);
+    return request;
   }
 
-  /**
-   * `fetchPaidContent` for a caller that knows neither the bundle id nor whether the payment went
-   * through: looks up the saved id, checks the verification status, and downloads only when it is
-   * `completed`; null otherwise. Read-only; never mints an id or submits a proof.
-   */
-  static async fetchPaidContentIfCompleted({
-    lockFile,
-    lockUrl,
-    readerPubky,
-  }: TPaymentLockParams): Promise<TUnlockedContent | null> {
-    const bundleId = await this.fetchPurchaseBundleId({ lockUrl, readerPubky });
-    if (!bundleId) return null;
-    const status = await this.fetchPaymentStatus({ lockFile, bundleId });
-    if (status !== 'completed') return null;
-    return this.fetchPaidContent({ lockFile, bundleId });
+  private static async downloadPaidContent({ lockFile, bundleId }: TPaymentBundleParams): Promise<TUnlockedContent> {
+    const { credential } = await LocksService.issueAccessCredential(lockFile.creator, bundleId);
+    return this.fetchUnlockedContent({ lockFile, credential });
   }
 
   /** `pubky://…/<lock_id>.json` → `<lock_id>`, or a typed error for a malformed lock URL. */
@@ -268,9 +400,11 @@ export class LocksApplication {
     uris: string[],
     operation: string,
     readBytes: (path: string, uri: string) => Promise<Uint8Array>,
+    previewSlots: number[] | null = null,
   ): Promise<TUnlockedAttachment[]> {
     const reads = await Promise.all(
       uris.map(async (uri, slot) => {
+        if (previewSlots && !previewSlots.includes(slot)) return null;
         try {
           const path = GuardedContentParser.attachmentUriToPath(uri);
           const contentType = lockFile.secondary_resources?.[path]?.content_type;
@@ -311,7 +445,8 @@ export class LocksApplication {
     readerPubky,
     content,
     announcementUri,
-  }: TReplicateUnlockedContentParams): Promise<void> {
+    isCurrent,
+  }: TReplicateUnlockedContentParams & TViewerScope): Promise<void> {
     const lockId = this.requireLockId(lockUrl, 'replicateUnlockedContent');
 
     for (const attachment of content.attachments) {
@@ -321,12 +456,26 @@ export class LocksApplication {
       });
     }
 
+    const post = GuardedContentParser.buildReplicatedPost(
+      content.post,
+      readerPubky,
+      lockId,
+      content.attachments,
+      announcementUri,
+    );
     await HomeserverService.putBlob({
       url: GuardedContentParser.unlockedPostUrl(readerPubky, lockId),
-      blob: new TextEncoder().encode(
-        GuardedContentParser.buildUnlockedPost(content.post, readerPubky, lockId, content.attachments, announcementUri),
-      ),
+      blob: new TextEncoder().encode(JSON.stringify(post)),
     });
+
+    // Cache failure must not turn a completed unlock into a failure.
+    if (isCurrent?.() === false) return;
+    await LocalLocksService.upsertPost({
+      lockId,
+      creator: LockContentParser.creatorFromUrl(lockUrl) ?? undefined,
+      post,
+      unlockedAt: Date.now(),
+    }).catch(() => undefined);
   }
 
   /**
@@ -334,11 +483,11 @@ export class LocksApplication {
    * Only locks whose `post.json` marker exists count — a partial replica has none. A corrupt or
    * concurrently-deleted marker drops that one item so the rest still renders; any other failure
    * rejects the whole list so the caller can retry.
-   *
-   * TODO:[Locks] #2296 — uncached, so every profile visit re-lists the root and re-GETs each marker.
-   * The reader's unlocked content moves to IndexedDB there, which replaces this with a local read.
    */
-  static async fetchUnlockedList({ readerPubky }: TFetchUnlockedListParams): Promise<TUnlockedListItem[]> {
+  static async fetchUnlockedList({
+    readerPubky,
+    isCurrent,
+  }: TFetchUnlockedListParams & TViewerScope): Promise<TUnlockedListItem[]> {
     const files = await HomeserverService.listAll({
       baseDirectory: GuardedContentParser.unlockedRootUrl(readerPubky),
     });
@@ -348,14 +497,7 @@ export class LocksApplication {
         try {
           const replicatedPost = await this.readReplicatedMarker(readerPubky, lockId, 'fetchUnlockedList');
           if (!replicatedPost) return null;
-          // A marker from before the announcement was recorded, or an unparseable URI, still lists —
-          // it just renders without its announcement post.
-          // Spread rather than an `undefined` value: the key stays absent, which is what the optional
-          // field and the narrowing filter below both expect.
-          const announcementPostId = replicatedPost.post.announcement
-            ? buildCompositeIdFromPubkyUri({ uri: replicatedPost.post.announcement, domain: CompositeIdDomain.POSTS })
-            : null;
-          return { lockId, ...replicatedPost, ...(announcementPostId ? { announcementPostId } : {}) };
+          return this.toUnlockedListItem(lockId, replicatedPost.post, replicatedPost.unlockedAt);
         } catch (error) {
           // Validation = corrupt marker, already reported — drop this item only.
           // So user will see validated locks but not invalid ones.
@@ -365,7 +507,32 @@ export class LocksApplication {
       }),
     );
 
-    return items.filter((item): item is TUnlockedListItem => item !== null).sort((a, b) => b.unlockedAt - a.unlockedAt);
+    const result = items
+      .filter((item): item is TUnlockedListItem => item !== null)
+      .sort((a, b) => b.unlockedAt - a.unlockedAt);
+    if (isCurrent?.() === false) return result;
+    await Promise.all(
+      result.map(({ lockId, post, unlockedAt }) =>
+        LocalLocksService.upsertPost({
+          lockId,
+          post,
+          unlockedAt,
+        }),
+      ),
+    ).catch(() => undefined);
+    return result;
+  }
+
+  /**
+   * A marker from before the announcement was recorded, or an unparseable URI, still lists — it just
+   * renders without its announcement post. Spread rather than an `undefined` value: the key stays
+   * absent, which is what the optional field and the list's narrowing filter both expect.
+   */
+  private static toUnlockedListItem(lockId: string, post: ReplicatedPost, unlockedAt: number): TUnlockedListItem {
+    const announcementPostId = post.announcement
+      ? buildCompositeIdFromPubkyUri({ uri: post.announcement, domain: CompositeIdDomain.POSTS })
+      : null;
+    return { lockId, post, unlockedAt, ...(announcementPostId ? { announcementPostId } : {}) };
   }
 
   /**
@@ -399,18 +566,31 @@ export class LocksApplication {
   static async fetchReplicatedContent({
     lockUrl,
     readerPubky,
-  }: TFetchReplicatedContentParams): Promise<TUnlockedContent | null> {
+    preview,
+    isCurrent,
+  }: TFetchReplicatedContentParams & TViewerScope): Promise<TUnlockedContent | null> {
     const lockId = LockContentParser.lockIdFromUrl(lockUrl);
     if (!lockId) return null;
 
     const replicatedPost = await this.readReplicatedMarker(readerPubky, lockId, 'fetchReplicatedContent');
     if (!replicatedPost) return null;
 
+    // Read without the creator's lock.json on purpose: once replicated, the reader's copy must stay
+    // readable when the creator's homeserver is down or the lock was deleted.
     const { post } = replicatedPost;
     const refs = post.attachments ?? [];
+    const attachments = await this.fetchReplicatedAttachments({ post, preview });
+    if (isCurrent?.() !== false) {
+      await LocalLocksService.upsertPost({
+        lockId,
+        creator: LockContentParser.creatorFromUrl(lockUrl) ?? undefined,
+        post,
+        unlockedAt: replicatedPost.unlockedAt,
+      }).catch(() => undefined);
+    }
     return {
       post: { content: post.content, kind: post.kind, attachments: refs.map((ref) => ref.url) },
-      attachments: await this.fetchReplicatedAttachments({ post }),
+      attachments,
     };
   }
 
@@ -421,15 +601,21 @@ export class LocksApplication {
    * Missing file (404) → drop it, show the rest. Anything else → throw, so a brief outage does not
    * look like lost media. Same rule as `readAttachments`.
    */
-  static async fetchReplicatedAttachments({ post }: TFetchReplicatedAttachmentsParams): Promise<TUnlockedAttachment[]> {
+  static async fetchReplicatedAttachments({
+    post,
+    preview,
+  }: TFetchReplicatedAttachmentsParams): Promise<TUnlockedAttachment[]> {
+    const previewSlots = preview ? getArticlePreviewSlots(post) : null;
     const reads = await Promise.all(
-      (post.attachments ?? []).map(async ({ url, content_type, slot }, index) => {
+      (post.attachments ?? []).map(async ({ url, content_type, slot: refSlot }, index) => {
+        const slot = refSlot ?? index;
+        if (previewSlots && !previewSlots.includes(slot)) return null;
         try {
           return {
             id: url.slice(url.lastIndexOf('/') + 1),
             contentType: content_type,
             bytes: await HomeserverService.getBytes(url),
-            slot: slot ?? index,
+            slot,
           };
         } catch (error) {
           // 404 = the replica lost this file; `getBytes` already reported it.
@@ -447,7 +633,12 @@ export class LocksApplication {
    * Only valid when the lock owner is the signed-in account (a == b); the caller
    * verifies that before calling.
    */
-  static async fetchOwnContent({ lockFile }: TFetchOwnContentParams): Promise<TUnlockedContent> {
+  static async fetchOwnContent({
+    lockUrl,
+    lockFile,
+    preview,
+    isCurrent,
+  }: TFetchOwnContentParams & TViewerScope): Promise<TUnlockedContent> {
     const primaryPath = lockFile.primary_resource?.path;
     if (!primaryPath) {
       throw Err.validation(ValidationErrorCode.INVALID_INPUT, 'lock file has no readable primary resource', {
@@ -469,9 +660,22 @@ export class LocksApplication {
     }
 
     // Creator path: the guarded original lives on their own HS, so read each attachment URI directly.
-    const attachments = await this.readAttachments(lockFile, post.attachments ?? [], 'fetchOwnContent', (_path, uri) =>
-      HomeserverService.getBytes(uri),
+    const attachments = await this.readAttachments(
+      lockFile,
+      post.attachments ?? [],
+      'fetchOwnContent',
+      (_path, uri) => HomeserverService.getBytes(uri),
+      preview ? getArticlePreviewSlots(post) : null,
     );
+    const lockId = LockContentParser.lockIdFromUrl(lockUrl);
+    if (lockId && isCurrent?.() !== false) {
+      await this.cacheGuardedOriginal({
+        lockId,
+        creator: lockFile.creator,
+        post,
+        resources: lockFile.secondary_resources,
+      });
+    }
     return { post, attachments };
   }
 
@@ -479,12 +683,12 @@ export class LocksApplication {
     return LocksService.exchangeSessionCode(params);
   }
 
-  static restoreSession(): Promise<LocksSdkSession> {
-    return LocksService.restoreSession();
+  static restoreSession(secret?: string): Promise<LocksSdkSession> {
+    return LocksService.restoreSession(secret);
   }
 
-  static signout(): Promise<void> {
-    return LocksService.signout();
+  static signout(session?: LocksSdkSession): Promise<void> {
+    return LocksService.signout(session);
   }
 
   static setLockServiceConfig(): Promise<void> {
@@ -497,10 +701,15 @@ export class LocksApplication {
    * attachments its secondary resources.
    *
    * Attachments go first because a resource's path only exists once its bytes are uploaded, and the
-   * post has to reference them. Uploads are sequential.
+   * post has to reference them. Attachments upload a few at a time (`uploadAttachments`); the post and
+   * the lock follow once all of them are up.
    *
-   * TODO:[Locks] #2039 — a failure part-way leaves the already-uploaded resources orphaned on the
-   * server. See the note on `LocksService.createContentLock` for the cleanup rules.
+   * A failure before the app holds the lock deletes every upload the Lock Server confirmed (#2039).
+   * That includes a `createContentLock` that failed after the Lock Server created the lock (no answer,
+   * or an answer the app could not read): the app never posts an announcement for that lock, so
+   * nothing references it and its files are not worth keeping.
+   * TODO:[Locks] #2039 — closing the tab mid-publish skips this clean-up; server-side reaping is
+   * pubky/locks#107.
    *
    * The composer checks the file count and size against the Lock Server defaults first
    * (`LOCK_ATTACHMENT_*` in `@/config/posts`); the server stays the authority.
@@ -509,34 +718,162 @@ export class LocksApplication {
     attachments = [],
     buildPost,
     lockConfig,
-  }: TCreateLockContentParams): Promise<TCreateContentLockResult> {
-    // The guarded bytes land on the Lock-Server-authenticated account, which may differ from the
-    // pubky.app user. Capture that owner from the upload response so `buildPost` can reference the
-    // attachments by their real host. With no attachments the owner stays undefined and no URIs are built.
-    let owner: string | undefined;
-    const attachmentResources: TGuardedResource[] = [];
+    isCurrent,
+  }: TCreateLockContentParams & TViewerScope): Promise<TCreateContentLockResult> {
+    // Every file is cleaned before the first upload, so a file that fails the clean-up leaves nothing
+    // on the server. One at a time, like `PostController.normalizeFileAttachments`: the clean-up
+    // decodes each image on a canvas, and nine full-size photos at once can crash a mobile tab.
+    const files: TLockContentFile[] = [];
     for (const file of attachments) {
-      const uploaded = await this.upload(file);
-      owner = uploaded.creator;
-      attachmentResources.push(uploaded.resource);
+      files.push(await this.toLockContentFile(file));
     }
-    const post = await this.upload(buildPost(attachmentResources, owner));
 
-    // The payout recipient has to equal the lock's creator, and the upload response names that
-    // account — so the criterion can only be built here, once the primary resource is up.
-    const criterion = {
-      criterion_id: CRITERION_ID,
-      verifier_type: VerifierType.PAYMENT,
-      params: { recipient_pubky: post.creator, amount: lockConfig.amountSats, asset: PAYMENT_ASSET },
+    const uploadedPaths: string[] = [];
+    let attachmentResources: TGuardedResource[];
+    let postFile: TLockContentFile;
+    let result: TCreateContentLockResult;
+    try {
+      // The guarded bytes land on the Lock-Server-authenticated account, which may differ from the
+      // pubky.app user. Capture that owner from the upload response so `buildPost` can reference the
+      // attachments by their real host. With no attachments the owner stays undefined and no URIs are built.
+      const uploads = await this.uploadAttachments(files, uploadedPaths);
+      const owner = uploads.at(-1)?.creator;
+      attachmentResources = uploads.map((uploaded) => uploaded.resource);
+      postFile = buildPost(attachmentResources, owner);
+      const post = await this.upload(postFile, uploadedPaths);
+
+      // The payout recipient has to equal the lock's creator, and the upload response names that
+      // account — so the criterion can only be built here, once the primary resource is up.
+      const criterion = {
+        criterion_id: CRITERION_ID,
+        verifier_type: VerifierType.PAYMENT,
+        params: {
+          recipient_pubky: post.creator,
+          amount: lockConfig.amount,
+          asset: lockConfig.asset,
+          payment_in: PAYKIT_PAYMENT_IN_HOURS,
+        },
+      };
+
+      result = await LocksService.createContentLock({
+        primaryResource: post.resource,
+        secondaryResources: attachmentResources,
+        criteria: [criterion],
+        lockLogic: { type: 'all', criteria: [CRITERION_ID] },
+        accessPolicy: { requested_credential_ttl_seconds: CREDENTIAL_TTL_SECONDS },
+      });
+    } catch (error) {
+      // A rejected or missing Locks session fails every delete too, and each failure would be reported.
+      if (!(isAppError(error) && isAuthError(error) && error.service === ErrorService.Locks)) {
+        await this.deleteUploads(uploadedPaths);
+      }
+      throw error;
+    }
+    const parsedPost = GuardedContentParser.parsePost(postFile.bytes);
+    if (parsedPost && isCurrent?.() !== false) {
+      await this.cacheGuardedOriginal({
+        lockId: result.lock_id,
+        creator: result.creator,
+        post: parsedPost,
+        resources: Object.fromEntries(attachmentResources.map((resource) => [resource.path, resource])),
+      });
+    }
+    return result;
+  }
+
+  /**
+   * Deletes the creator's lock behind an announcement. Readers' replicas live on their own
+   * homeservers and are never touched; only the creator's cached original is dropped, and only once
+   * the Lock Server has accepted the deletion, so a failed call leaves the cache as it was.
+   */
+  static async deleteLockContent({ lockUrl, isCurrent }: TDeleteLockContentParams & TViewerScope): Promise<void> {
+    const lockId = LockContentParser.isValidLockUrl(lockUrl) ? LockContentParser.lockIdFromUrl(lockUrl) : null;
+    // A `lock` URL with no lock id in it addresses nothing on the Lock Server; throwing here would make the announcement undeletable.
+    if (!lockId) return;
+    // TODO:[Locks] #2283 — a != b: the Lock Server answers 200 for a lock id the session creator does not own,
+    // so the announcement author's delete leaves another creator's lock in place.
+    await LocksService.deleteContentLock(lockId);
+    if (isCurrent?.() !== false) await LocalLocksService.delete(lockId).catch(() => undefined);
+  }
+
+  private static async cacheGuardedOriginal({
+    lockId,
+    creator,
+    post,
+    resources,
+  }: {
+    lockId: string;
+    creator: string;
+    post: GuardedPost;
+    resources?: Record<string, { content_type: string }>;
+  }): Promise<void> {
+    const cached = GuardedContentParser.toCachedPost(post, resources);
+    if (cached) await LocalLocksService.upsertPost({ lockId, creator, post: cached }).catch(() => undefined);
+  }
+
+  /**
+   * Runs one locked file through the same clean-up as a normal upload (#2685): images are re-encoded
+   * without their metadata (which can hold the GPS position), SVGs lose scripts and risky references,
+   * and large photos are compressed. Other files pass through unchanged. The cleaned file's own type
+   * and bytes go up, since the Lock Server checks them against each other.
+   *
+   * Failures are wrapped like `FileApplication.toFileAttachment` (ADR-0009 keeps this application
+   * from calling it): a validation error, with the size-limit kind in the context so the composer
+   * can show the kind-specific message.
+   */
+  private static async toLockContentFile(file: File): Promise<TLockContentFile> {
+    let sanitized: File;
+    try {
+      sanitized = await stripImageMetadata(file);
+    } catch (error) {
+      const sizeLimitKind = getImageUploadSizeLimitKind(error);
+      throw Err.validation(ValidationErrorCode.INVALID_INPUT, 'Image sanitization failed', {
+        service: ErrorService.Local,
+        operation: 'createLockContent',
+        cause: error,
+        context: sizeLimitKind ? { [IMAGE_UPLOAD_SIZE_LIMIT_KIND_CONTEXT_KEY]: sizeLimitKind } : undefined,
+      });
+    }
+    try {
+      return { contentType: sanitized.type, bytes: new Uint8Array(await sanitized.arrayBuffer()) };
+    } catch (error) {
+      throw Err.validation(ValidationErrorCode.INVALID_INPUT, 'Failed to read file content', {
+        service: ErrorService.Local,
+        operation: 'createLockContent',
+        cause: error,
+      });
+    }
+  }
+
+  /**
+   * Uploads the attachments with at most `LOCK_ATTACHMENT_UPLOAD_CONCURRENCY` in flight and returns
+   * their results in input order, whatever order they finish in. Each upload mints its own path, so
+   * they cannot conflict.
+   *
+   * One lost file means no lock: after the first failure no further attachment starts, and the error
+   * is thrown only once the uploads already in flight have settled. A retry right after it therefore
+   * never overlaps this attempt, at the cost of surfacing the error one upload later.
+   */
+  private static async uploadAttachments(
+    files: TLockContentFile[],
+    uploadedPaths: string[],
+  ): Promise<TRegisterGuardedResourceResult[]> {
+    const results: TRegisterGuardedResourceResult[] = new Array(files.length);
+    let next = 0;
+    let failure: { error: unknown } | undefined;
+    const worker = async () => {
+      while (!failure && next < files.length) {
+        const index = next++;
+        try {
+          results[index] = await this.upload(files[index], uploadedPaths);
+        } catch (error) {
+          failure ??= { error };
+        }
+      }
     };
-
-    return LocksService.createContentLock({
-      primaryResource: post.resource,
-      secondaryResources: attachmentResources,
-      criteria: [criterion],
-      lockLogic: { type: 'all', criteria: [CRITERION_ID] },
-      accessPolicy: { requested_credential_ttl_seconds: CREDENTIAL_TTL_SECONDS },
-    });
+    await Promise.all(Array.from({ length: Math.min(LOCK_ATTACHMENT_UPLOAD_CONCURRENCY, files.length) }, worker));
+    if (failure) throw failure.error;
+    return results;
   }
 
   /**
@@ -546,17 +883,31 @@ export class LocksApplication {
    * resolve to the same path and the second upload would silently overwrite the first. This mirrors
    * normal posts, where the blob path comes from a spec-generated id and the filename survives only
    * as display metadata on `PubkyAppFile`.
+   *
+   * The path goes into `uploadedPaths` only once the upload succeeds, so a failed publish never asks
+   * the Lock Server to delete a path it may not hold.
    */
-  private static upload({ contentType, bytes }: TLockContentFile): Promise<TRegisterGuardedResourceResult> {
-    return LocksService.registerGuardedResource({
-      path: crypto.randomUUID(),
-      contentType,
-      bytes,
-    });
+  private static async upload(
+    { contentType, bytes }: TLockContentFile,
+    uploadedPaths: string[],
+  ): Promise<TRegisterGuardedResourceResult> {
+    const path = crypto.randomUUID();
+    const result = await LocksService.registerGuardedResource({ path, contentType, bytes });
+    uploadedPaths.push(path);
+    return result;
+  }
+
+  /**
+   * Best-effort: the service already reported each failed delete, and the publish error must surface unchanged.
+   * Awaited because the creator may close the tab once the error shows, which would cancel the deletes
+   * still running. They run in parallel, so the wait is about one round trip.
+   */
+  private static async deleteUploads(paths: string[]): Promise<void> {
+    await Promise.allSettled(paths.map((path) => LocksService.deleteGuardedResource(path)));
   }
 
   /** Reads the creator's public `lock.json`. Throws for a malformed `lock` URL. */
-  static async fetchLockFile({ lockUrl }: TFetchLockFileParams): Promise<LockFile | null> {
+  static async fetchLockFile({ lockUrl, isCurrent }: TFetchLockFileParams & TViewerScope): Promise<LockFile | null> {
     if (!LockContentParser.isValidLockUrl(lockUrl)) {
       throw Err.validation(ValidationErrorCode.INVALID_INPUT, 'post lock URL is not a valid pubky homeserver URL', {
         service: ErrorService.Locks,
@@ -565,6 +916,56 @@ export class LocksApplication {
       });
     }
 
-    return (await LocksService.readContentLock(lockUrl)) as LockFile;
+    // TODO:[Locks] locks#22 — replace this cast when the SDK exports its lock-file reader type.
+    const descriptor = (await LocksService.readContentLock(lockUrl)) as LockFile;
+    const lockId = LockContentParser.lockIdFromUrl(lockUrl);
+    if (lockId && isCurrent?.() !== false) {
+      await LocalLocksService.upsertDescriptor({ lockId, descriptor }).catch(() => undefined);
+    }
+    return descriptor;
+  }
+
+  private static async getCachedRecord(lockUrl: string): Promise<LockModelSchema | null> {
+    if (!LockContentParser.isValidLockUrl(lockUrl)) return null;
+    const lockId = LockContentParser.lockIdFromUrl(lockUrl);
+    return lockId ? LocalLocksService.get(lockId) : null;
+  }
+
+  /**
+   * The SDK rejects a lock.json whose `creator` is not the URL host; a cache hit skips that read, so
+   * the row's creator is compared with the host here. A row written from a replica marker alone has
+   * no creator yet and passes.
+   */
+  private static async getCreatorRecord(lockUrl: string): Promise<LockModelSchema | null> {
+    const record = await this.getCachedRecord(lockUrl);
+    if (!record?.creator) return record;
+    return stripPubkyPrefix(record.creator) === LockContentParser.creatorFromUrl(lockUrl) ? record : null;
+  }
+
+  static async getLockFile({ lockUrl }: TFetchLockFileParams): Promise<LockFile | null> {
+    return (await this.getCreatorRecord(lockUrl))?.descriptor ?? null;
+  }
+
+  static async getOrFetchLockFile(params: TFetchLockFileParams & TViewerScope): Promise<LockFile | null> {
+    // A broken cache must not prevent a public lock from loading from its source.
+    const cached = await this.getLockFile(params).catch(() => null);
+    return cached ?? this.fetchLockFile(params);
+  }
+
+  /** No creator check: the reader's copy is theirs, and the network read serves it by lock id as well. */
+  static async getUnlockedPost({ lockUrl }: TFetchLockFileParams): Promise<ReplicatedPost | null> {
+    const record = await this.getCachedRecord(lockUrl);
+    // A creator's cached original has no unlock marker. Exposing it on the reader path would let
+    // someone link my public lock.json under their teaser and render my private post there.
+    return record?.unlockedAt !== undefined ? (record.post ?? null) : null;
+  }
+
+  static async getOwnPost({ lockUrl }: TFetchLockFileParams): Promise<ReplicatedPost | null> {
+    return (await this.getCreatorRecord(lockUrl))?.post ?? null;
+  }
+
+  static async getUnlockedList(): Promise<TUnlockedListItem[]> {
+    const items = await LocalLocksService.getUnlockedList();
+    return items.map(({ lockId, post, unlockedAt }) => this.toUnlockedListItem(lockId, post, unlockedAt));
   }
 }

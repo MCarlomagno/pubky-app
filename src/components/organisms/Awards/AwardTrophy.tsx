@@ -1,10 +1,10 @@
 'use client';
-import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Trophy } from 'lucide-react';
 import { Button } from '@/atoms/Button/Button';
 import { useAwards } from '@/hooks/useAwards/useAwards';
+import { getAwardsUrl } from '@/libs/arena/url';
 import { isAwardVisible } from '@/libs/awards/visibility';
-import { AwardsDialog } from './AwardsDialog';
 
 /** Post and user trophies share recipient visibility rules. */
 export function AwardTrophy({
@@ -21,7 +21,7 @@ export function AwardTrophy({
   onActivate?: () => void;
 }) {
   const awards = useAwards(user);
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
   const matches =
     awards.state?.awards.filter(
       (award) =>
@@ -41,7 +41,15 @@ export function AwardTrophy({
         onClick={(event) => {
           event.stopPropagation();
           if (onActivate) onActivate();
-          else setOpen(true);
+          else
+            router.push(
+              getAwardsUrl({
+                user,
+                postId,
+                showcase: true,
+                awardId: postId && matches.length === 1 ? matches[0].id : undefined,
+              }),
+            );
         }}
       >
         <Trophy
@@ -56,16 +64,6 @@ export function AwardTrophy({
           </span>
         )}
       </Button>
-      {open && (
-        <AwardsDialog
-          open
-          onOpenChange={setOpen}
-          user={user}
-          showcase
-          postId={postId}
-          initialAward={postId && matches.length === 1 ? matches[0] : undefined}
-        />
-      )}
     </>
   );
 }

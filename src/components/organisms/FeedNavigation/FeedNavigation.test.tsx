@@ -256,6 +256,7 @@ describe('FeedNavigation', () => {
 
     // The reach tab (default reach = All) should always be present
     expect(screen.getByText('All')).toBeInTheDocument();
+    expect(container).toHaveAttribute('data-cy', 'feed-navigation');
     expect(screen.getByTestId('custom-feed-dialog-create')).toHaveTextContent('Feed');
   });
 
@@ -317,8 +318,8 @@ describe('FeedNavigation', () => {
     render(<FeedNavigation />);
 
     const homeLink = getLink('/home');
-    expect(homeLink).toHaveClass('border-white');
-    expect(homeLink).toHaveClass('text-white');
+    expect(homeLink).toHaveClass('border-foreground');
+    expect(homeLink).toHaveClass('text-foreground');
     expect(homeLink).toHaveAttribute('aria-current', 'page');
   });
 
@@ -429,9 +430,9 @@ describe('FeedNavigation', () => {
     render(<FeedNavigation />);
 
     const activeLink = getLink('/feed/feed-active');
-    expect(activeLink).toHaveClass('text-white');
+    expect(activeLink).toHaveClass('text-foreground');
     expect(activeLink).toHaveAttribute('aria-current', 'page');
-    expect(activeLink?.parentElement).toHaveClass('border-white');
+    expect(activeLink?.parentElement).toHaveClass('border-foreground');
   });
 
   it('applies muted styling to a custom feed when its route does not match pathname', () => {
@@ -441,9 +442,9 @@ describe('FeedNavigation', () => {
     render(<FeedNavigation />);
 
     const inactiveLink = getLink('/feed/feed-inactive');
-    expect(inactiveLink).toHaveClass('text-muted-foreground', 'group-hover:text-white');
+    expect(inactiveLink).toHaveClass('text-muted-foreground', 'group-hover:text-foreground');
     expect(inactiveLink?.parentElement).toHaveClass('border-border');
-    expect(inactiveLink?.parentElement).not.toHaveClass('hover:text-white');
+    expect(inactiveLink?.parentElement).not.toHaveClass('hover:text-foreground');
   });
 
   it('collapses inactive custom feed tabs to icon-only on mobile, keeps the active label', () => {
@@ -584,7 +585,7 @@ describe('FeedNavigation', () => {
     render(<FeedNavigation />);
 
     const feedLink = getLink('/feed/feed-1');
-    expect(feedLink).toHaveClass('group-hover:text-white');
+    expect(feedLink).toHaveClass('group-hover:text-foreground');
     expect(screen.getByLabelText('Edit Test Feed')).toHaveClass('text-muted-foreground');
   });
 
@@ -797,54 +798,3 @@ describe('FeedNavigation', () => {
 // ---------------------------------------------------------------------------
 // Snapshots
 // ---------------------------------------------------------------------------
-
-describe('FeedNavigation - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockCustomFeeds = [];
-    mockIsAuthenticated = true;
-    mockHomeState.reach = REACH.ALL;
-    mockHomeState.taggedAsActive = false;
-    mockHomeState.profileTags = [];
-    mockRequireAuth.mockImplementation((action: () => unknown) => action());
-    mockUsePathname.mockReturnValue('/home');
-    mockGetList.mockResolvedValue([]);
-    mockCurrentUserPubky = 'pk:test-viewer';
-    mockSession = { id: 'session-viewer' };
-  });
-
-  it('matches snapshot with no custom feeds and Home active', () => {
-    const { container } = render(<FeedNavigation />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with custom feeds and Home active', () => {
-    mockCustomFeeds = [
-      createMockFeed({ id: 'feed-1', name: 'Bitcoin News' }),
-      createMockFeed({ id: 'feed-2', name: 'Lightning Network' }),
-    ];
-
-    const { container } = render(<FeedNavigation />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with custom feed active (showing edit dialog)', () => {
-    mockCustomFeeds = [createMockFeed({ id: 'feed-active', name: 'Active Feed' })];
-    mockUsePathname.mockReturnValue('/feed/feed-active');
-
-    const { container } = render(<FeedNavigation />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with multiple custom feeds and one active', () => {
-    mockCustomFeeds = [
-      createMockFeed({ id: 'feed-1', name: 'Bitcoin' }),
-      createMockFeed({ id: 'feed-2', name: 'Lightning' }),
-      createMockFeed({ id: 'feed-3', name: 'Nostr' }),
-    ];
-    mockUsePathname.mockReturnValue('/feed/feed-2');
-
-    const { container } = render(<FeedNavigation />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-});

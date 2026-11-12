@@ -8,7 +8,11 @@ vi.mock('@/organisms/Collections/CollectionsSections/CollectionsSections', () =>
 }));
 
 vi.mock('@/organisms/ContentLayout/ContentLayout', () => ({
-  ContentLayout: ({ children }: { children: ReactNode }) => <div data-testid="content-layout">{children}</div>,
+  ContentLayout: ({ children, className }: { children: ReactNode; className?: string }) => (
+    <div data-testid="content-layout" className={className}>
+      {children}
+    </div>
+  ),
 }));
 
 describe('Collections (template)', () => {
@@ -22,8 +26,9 @@ describe('Collections (template)', () => {
     expect(layout).toContainElement(sections);
   });
 
-  it('matches the snapshot', () => {
-    const { container } = render(<Collections />);
-    expect(container.firstChild).toMatchSnapshot();
+  it('keeps bottom clearance for the floating action button on mobile only', () => {
+    render(<Collections />);
+
+    expect(screen.getByTestId('content-layout')).toHaveClass('pb-44', 'lg:pb-12');
   });
 });

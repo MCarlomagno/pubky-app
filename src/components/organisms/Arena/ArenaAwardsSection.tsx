@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import { scrollToArenaTarget } from '@/libs/arena/scrollToArenaTarget';
-import { AwardsContent } from '@/organisms/Awards/AwardsDialog';
+import { AwardsContent } from '@/organisms/Awards/AwardsContent';
 
 export function ArenaAwardsSection({ user, postId, request }: { user: string; postId?: string; request: number }) {
   const ref = useRef<HTMLElement>(null);

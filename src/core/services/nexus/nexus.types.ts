@@ -180,12 +180,16 @@ export type NexusTag = {
   taggers_count: number;
   /** Whether the viewer has a relationship with any tagger */
   relationship: boolean;
+  /** The viewer's own tag file for this label; null when they have not tagged it. Absent in rows cached before Nexus returned it. */
+  tag_uri?: string | null;
 };
 
 /** List of users who applied a specific tag */
 export type NexusTaggers = {
   relationship: boolean;
   users: Pubky[];
+  /** The viewer's own tag file for this label; null when they have not tagged it. */
+  tag_uri?: string | null;
 };
 
 /** Trending/hot tag with engagement metrics */
@@ -237,6 +241,11 @@ export type NexusPostDetails = {
   attachments: string[] | null;
   /** URL of the post's public `lock.json`. Present = lock teaser; the sole lock-detection signal. */
   lock?: string | null;
+  /**
+   * `true` when the post is a tombstone (content cleared). Absent on Nexus builds that predate
+   * the flag, which marked tombstones with the `[DELETED]` content instead.
+   */
+  deleted?: boolean;
 };
 
 /** Aggregate counts for post engagement */
@@ -245,6 +254,11 @@ export type NexusPostCounts = {
   unique_tags: number;
   replies: number;
   reposts: number;
+  /**
+   * Collections that curate this post (pubky-nexus#1067). Optional because rows
+   * persisted before the field existed carry no value; read it as `?? 0`.
+   */
+  collections?: number;
 };
 
 /** Post relationship data (replies, reposts, mentions) */

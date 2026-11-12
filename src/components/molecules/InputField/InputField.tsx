@@ -75,15 +75,15 @@ export function InputField({
     error: 'border-red-500 text-red-500',
   };
   const sizeClasses = {
-    sm: 'h-10 text-sm',
-    md: 'h-12 text-base',
-    lg: 'h-14 text-lg',
+    sm: 'min-h-10 text-sm',
+    md: 'min-h-12 text-base',
+    lg: 'min-h-14 text-lg',
   } as const;
   const messageClasses = {
     default: 'text-muted-foreground',
     info: 'text-blue-500',
     alert: 'text-yellow-500',
-    error: 'text-red-500',
+    error: 'text-error-foreground',
     success: 'text-brand',
   } as const;
   const messageId = id && message ? `${id}-message` : undefined;
@@ -118,7 +118,7 @@ export function InputField({
     <>
       <Container
         className={cn(
-          '!bg-alpha-90/10 mx-0 mb-2 w-full cursor-pointer flex-row items-center gap-0 rounded-md border bg-transparent',
+          'mx-0 mb-2 w-full cursor-pointer flex-row items-center gap-0 rounded-md border border-input !bg-background/20',
           icon && iconPosition === 'left' ? 'pl-4.5' : 'pl-2',
           containerClasses,
           statusClasses[status],
@@ -139,7 +139,7 @@ export function InputField({
           id={id}
           name={name}
           type="text"
-          className={cn('w-full border-none !bg-transparent', inputClassName)}
+          className={cn('h-auto w-full border-none !bg-transparent py-4 shadow-none', inputClassName)}
           value={loading ? resolvedLoadingText : value}
           placeholder={placeholder}
           disabled={disabled || loading}

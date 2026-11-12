@@ -40,9 +40,14 @@ Drop rules implement the `shouldReportToSentry` predicate from ADR-0015 §5.1 Ch
 3. **Scope it to one operation.** If the operation tag is `'unknown'`, tag the throw site first (e.g. `additionalContext.operation`), so unrelated errors from the same service stay reportable.
 4. **Test through the pipeline.** The rule's test must obtain its fixture by running the real code path (`safeFetch` with a mocked `fetch`, the service method with a mocked SDK, `Err.*` with an `AppError` cause) and then assert `shouldDropAppErrorFromSentry(caught)`. A test that hand-builds `new AppError({...})` proves nothing about production. Add a negative case for the closest reportable neighbour (same operation, different category; same category, different operation).
 5. **Record the Sentry short IDs** in the rule's `reason` so the decision can be revisited against real data.
-6. **Keep a signal for the persistent case.** A rule drops every instance that matches, including the ones that mean an outage. Either make the drop conditional on evidence the failure was expected (the `aborted-requests` rule only fires when `context.signalAborted` shows _our_ `AbortSignal` fired, set by `safeFetch`; browser-driven aborts stay reportable), or have the owner of the retry loop escalate once after a threshold. `MuteListSyncCoordinator` does the latter: routine `subscribeUserEventStreamForPath` failures are dropped, but after `MUTE_SYNC_STREAM_FAILURE_ALERT_THRESHOLD` consecutive failures it constructs one `Err.server(SERVICE_UNAVAILABLE)` tagged `muteListEventStreamExhausted`. Define "consecutive" carefully: a connection counts as healthy once it delivered an event _or_ stayed open for `MUTE_SYNC_STREAM_HEALTHY_AFTER_MS` (a healthy idle stream never completes a read), and every way a connection can end must apply that verdict — a throw, a clean close, and a controlled teardown (hide/show, route or auth change). A clean close before the connection proved healthy is a failed iteration, otherwise a homeserver that accepts and immediately closes every subscribe reconnects forever without reporting; a healthy connection torn down deliberately still clears the streak, otherwise earlier failures survive a hide/show cycle. The streak is scoped to the signed-in user so a second user's outage is neither hidden by nor inherits the first one's. That escalation must **not** pass the dropped error as `cause` — the once-per-chain guard would treat it as a wrapper and skip capture; put the last error's code/operation in `context` instead.
+6. **Keep a signal for the persistent case.** A rule drops every instance that matches, including the ones that mean an outage. Either make the drop conditional on evidence the failure was expected (the `aborted-requests` rule only fires when `context.signalAborted` shows _our_ `AbortSignal` fired, set by `safeFetch`; browser-driven aborts stay reportable), or have the owner of the retry loop escalate once after a threshold. `HomeserverEventStreamCoordinator` does the latter: routine `subscribeUserEventStream` failures are dropped, but after `HOMESERVER_EVENT_STREAM_FAILURE_ALERT_THRESHOLD` consecutive failures it constructs one `Err.server(SERVICE_UNAVAILABLE)` under the operation `homeserverEventStreamExhausted`, with the stream's paths in its context. Define "consecutive" carefully: a connection counts as healthy once it delivered an event _or_ stayed open for `HOMESERVER_EVENT_STREAM_HEALTHY_AFTER_MS` (a healthy idle stream never completes a read), and every way a connection can end must apply that verdict — a throw, a clean close, and a controlled teardown (hide/show, route or auth change). A clean close before the connection proved healthy is a failed iteration, otherwise a homeserver that accepts and immediately closes every subscribe reconnects forever without reporting; a healthy connection torn down deliberately still clears the streak, otherwise earlier failures survive a hide/show cycle. The streak is scoped to the signed-in user so a second user's outage is neither hidden by nor inherits the first one's. That escalation must **not** pass the dropped error as `cause` — the once-per-chain guard would treat it as a wrapper and skip capture; put the last error's code/operation in `context` instead. The third way is to report the first failure of each streak and tag the repeats with `context.reportSuppressed` where the error is built, so a rule drops only the tagged ones. `rate-limit-repeat-reports` does this per service/operation per throttling window (`httpStatusCodeToError` claims the first 429 and tags the rest). `locks-unlock-poll-repeat-reports` does it per polling loop: `addLoop` in `usePayToUnlock` counts a loop's consecutive failed reads and passes `{ callSite, reportSuppressed }` down as the context of the AppError `LocksService` builds. There a streak ends on any answer from the Lock Server (a null task included), a return to the tab, or a new wait; a failure from a read still out when the reader came back does not reopen it. The tag must be set at construction, since capture happens there, and the `callSite` values live in `sentry.constants.ts` so a rename cannot leave the rule behind. A streak does not tell failures apart, so say in the rule's `reason` what a repeat can hide.
 
 Global-handler noise that is not an `AppError` (extension `inpage.js`, native webview bridge scripts) belongs in `ignoreErrors`, with a pattern specific enough to match only the third-party message.
+
+`BROWSER_INJECTED_ERROR_PATTERNS` is the subset shared by `OBSERVABILITY_IGNORE_ERRORS` and
+`GlobalErrorHandlerProvider`: known wallet/bridge injection errors produce neither an app toast nor an app log.
+The toast handler does not apply the broader telemetry ignore list, so app network, abort and chunk-loading
+failures retain their existing feedback. Empty filenames and third-party source URLs alone do not suppress a toast.
 
 The two route-segment error boundaries (`app/error.tsx`, `app/global-error.tsx`) guard their `Sentry.captureException` and `Pulse.captureException` calls with `if (!(error instanceof AppError))` so an `AppError` thrown during render isn't captured twice (once by the factory, once by the boundary).
 
@@ -74,7 +79,12 @@ For future Server Actions, wrap with `Sentry.withServerActionInstrumentation('ac
 - Security/anomaly cases on the main page fetch path, such as non-HTTP redirects, redirect loops, and parser/runtime
   surprises remain reportable through `Err.*`.
 
-Fallback paths use `Logger.warn`, which is currently platform/server logging. Sentry Logs are disabled in this app, so
+Shop listing previews also return fallback metadata for unavailable pages. Because `safeFetch` creates errors before
+that fallback runs, the `shop-listing-metadata-transport` rule drops only network and timeout errors from
+`Shop/fetchListingMetadata`. Local error logs remain; Shop readiness, cleanup, authentication, and payment operations,
+plus other error categories on the metadata operation, remain reportable.
+
+The `/api/og-metadata` fallback paths use `Logger.warn`, which is currently platform/server logging. Sentry Logs are disabled in this app, so
 these warnings are not Sentry aggregate events unless logging infrastructure is enabled separately.
 
 ### Known quirk: render-time errors emit 2 events in React 19
@@ -133,7 +143,7 @@ All Sentry and Pulse values are part of the **optional runtime-config tier** ([A
 The public Docker image remains buildable **without** Sentry credentials. Docker builds always inject Debug IDs, and upload source maps only when Sentry build credentials are provided ([ADR 0018](adr/0018-runtime-sentry-and-decoupled-source-maps.md)):
 
 1. `next.config.ts` generates maps for every build (`productionBrowserSourceMaps` + `experimental.serverSourceMaps`) and disables the plugin upload (`sourcemaps.disable: true`, `release.create: false`).
-2. The Dockerfile builder stage runs `npx sentry-cli sourcemaps inject` over `.next` and over the nested `.next/standalone/.next` (hidden directories are skipped by the walker) — offline, deterministic Debug-ID stamping of chunks and maps.
+2. The Dockerfile builder stage runs `npx sentry-cli sourcemaps inject` over `.next` and over the nested `.next/standalone/.next` (hidden directories are skipped by the walker) — offline, deterministic Debug-ID stamping of chunks and maps. `@sentry/cli` is a pinned direct devDependency: since SDK v11 `@sentry/nextjs` no longer pulls it in transitively (its bundler plugins use the separate `sentry` CLI package), so without it `npx sentry-cli` fails the image build.
 3. If `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, and `SENTRY_PROJECT` are present, the Dockerfile uploads `.next` source maps with `--release="$NEXT_PUBLIC_APP_VERSION"`.
 4. The runner stage deletes `*.map` under `.next/static` (browser maps must not be publicly served); standalone server maps stay for readable Node stack traces.
 
@@ -143,8 +153,18 @@ Third-party deployers get unsymbolicated events unless they obtain the maps for 
 
 Pubky App is decentralized social — strict defaults:
 
-- `sendDefaultPii: false` (no IP, no headers)
+- No SDK-collected PII by default: v11 replaced `sendDefaultPii` with `dataCollection`, whose defaults collect
+  **more** (browser `infer_ip: 'auto'` lets Relay infer the connecting IP; the server RequestData integration
+  attaches `user.ip_address` and IP-bearing headers such as `x-forwarded-for`). `getSentryInitBase()` sets the
+  vendor migration guide's v10-preserving mapping (`userInfo: false`, `cookies: false`, no HTTP bodies, a deny
+  list for PII-shaped header/query keys), so no IP inference and no IP/cookie/header PII is attached in any
+  runtime (browser, server, edge).
 - Replay: `maskAllText: true`, `maskAllInputs: true`, `blockAllMedia: true`, `networkCaptureBodies: false`
+- Secret-bearing UI (the recovery phrase backup dialog) carries the `sentry-block` class, which removes its DOM from
+  the Replay recording. `beforeBreadcrumb` (`dropBlockedUiBreadcrumb`) drops the `ui.*` breadcrumbs raised inside it,
+  but that covers only the SDK breadcrumb trail: Replay's own click events are built from the target's id and classes
+  with no block check and never pass `beforeBreadcrumb`. So element ids and classes must never carry user secrets;
+  key them by position. That is the required control, `sentry-block` and the filter are defence in depth.
 - `beforeSend` defensively redacts user identifiers and user-provided data from app-controlled payloads:
   `email`, `phone` / `phoneNumber`, `name`, `firstName`, `lastName`, `displayName`, `username`, `bio`, `file`,
   `user`, raw Pubky public keys, `pubky://...` URIs, compact Pubky URLs, and `_pubky.` HTTP hostnames.
@@ -155,7 +175,16 @@ Pubky App is decentralized social — strict defaults:
 
 Never call `Sentry.setUser({ email, ... })` or `Pulse.setUser(...)`. If user attribution is ever needed, use the user's Pubky public key as `id` only.
 
+Recovery-phrase confirmation never includes words in DOM attributes. Its dialog carries `sentry-block`
+and `sentry-ignore`: Replay excludes its contents and `beforeBreadcrumb` drops its DOM interactions.
+The outbound scrubber also removes legacy recovery-word IDs and keyed recovery phrases, private keys
+and passwords. Text/input masking alone does not protect DOM attributes.
+
 ### Tracing scrubbing (`beforeSendTransaction`, `beforeSendSpan`)
+
+`getSentryInitBase()` pins `traceLifecycle: 'static'` (SDK v11 defaults to streamed spans, which
+ignores `beforeSendTransaction` and changes the `beforeSendSpan` payload to `StreamedSpanJSON`), so
+`beforeSendSpan` is wrapped in `withStaticSpan` and keeps the `SpanJSON` contract below.
 
 Tracing payloads carry user-controlled URL strings (route names, fetch URLs, root-span data) that
 the error-only `beforeSend` does not see. Two additional hooks in `src/libs/observability/sentry.ts`

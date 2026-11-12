@@ -60,14 +60,14 @@ describe('ReportApplication', () => {
   });
 
   describe('submit', () => {
-    it('should build email correctly from pubky', async () => {
+    it('does not attribute a submission to the supplied account', async () => {
       const input = createReportInput();
       const createOrFindContactSpy = vi.spyOn(ChatwootService, 'createOrFindContact');
 
       await ReportApplication.submit(input);
 
       expect(createOrFindContactSpy).toHaveBeenCalledWith(
-        `${testData.userPubky}@pubky.app`,
+        expect.stringMatching(/^anonymous-[a-f0-9-]+@arena\.invalid$/),
         expect.any(String),
         expect.any(Number),
       );
@@ -158,8 +158,8 @@ describe('ReportApplication', () => {
       await ReportApplication.submit(input);
 
       expect(createOrFindContactSpy).toHaveBeenCalledWith(
-        `${testData.userPubky}@pubky.app`,
-        testData.userName,
+        expect.stringMatching(/^anonymous-[a-f0-9-]+@arena\.invalid$/),
+        'Anonymous Arena submission',
         CHATWOOT_INBOX_IDS.REPORTS,
       );
     });

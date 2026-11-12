@@ -1,6 +1,9 @@
+import { renderToString } from 'react-dom/server';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { AUTH_ROUTES, HOME_ROUTES, ONBOARDING_ROUTES, ROOT_ROUTES } from '@/app/routes';
+import { AUTH_ROUTES, HOME_ROUTES, LEGAL_ROUTES, ONBOARDING_ROUTES, ROOT_ROUTES } from '@/app/routes';
+import type { SessionReference } from '@/libs/auth/session.types';
+import { mockGrantReference } from '@/test-utils/pubky';
 import { Header } from './Header';
 
 // Mock Next.js navigation
@@ -13,6 +16,8 @@ vi.mock('next/navigation', () => ({
 
 // Mock auth store - use selector pattern (component calls useAuthStore with selector function)
 let mockCurrentUserPubky: string | null = null;
+let mockSessionReference: SessionReference | null = null;
+let mockRestoreStatus = 'ready';
 // Mock dexie-react-hooks
 vi.mock('dexie-react-hooks', () => ({
   useLiveQuery: vi.fn((_queryFn, deps) => ({ query: deps[0], data: { name: 'Test User', image: 'test-image.jpg' } })),
@@ -92,8 +97,20 @@ vi.mock('@/app/routes', async (importOriginal) => {
 });
 
 vi.mock('@/stores/auth/auth.store', () => ({
-  useAuthStore: (selector: (state: { currentUserPubky: string | null }) => unknown) =>
-    selector({ currentUserPubky: mockCurrentUserPubky }),
+  useAuthStore: (
+    selector: (state: {
+      currentUserPubky: string | null;
+      session: null;
+      sessionReference: SessionReference | null;
+      restoreStatus: string;
+    }) => unknown,
+  ) =>
+    selector({
+      currentUserPubky: mockCurrentUserPubky,
+      session: null,
+      sessionReference: mockSessionReference,
+      restoreStatus: mockRestoreStatus,
+    }),
 }));
 vi.mock('@/stores/notification/notification.store', () => ({
   useNotificationStore: () => ({ selectUnread: () => 0 }),
@@ -119,16 +136,8 @@ vi.mock('@/database/franky/franky', () => ({
 // Mock molecules
 vi.mock('@/molecules/Header/Header', () => {
   return {
-    HeaderContainer: ({
-      children,
-      className,
-      classNameNav,
-    }: {
-      children: React.ReactNode;
-      className?: string;
-      classNameNav?: string;
-    }) => (
-      <div data-testid="header-container" data-class-name={className} data-class-name-nav={classNameNav}>
+    HeaderContainer: ({ children, className }: { children: React.ReactNode; className?: string }) => (
+      <div data-testid="header-container" data-class-name={className}>
         {children}
       </div>
     ),
@@ -210,10 +219,51 @@ describe('Header', () => {
     vi.clearAllMocks();
     // Default mock return values
     mockCurrentUserPubky = null; // Not authenticated by default
+    mockSessionReference = null;
+    mockRestoreStatus = 'ready';
     mockUsePathname.mockReturnValue(ROOT_ROUTES);
     mockUseRouter.mockReturnValue({ push: vi.fn() });
     mockIsPublicRoute.mockReturnValue(false);
     mockIsCoreExploreRoute.mockReturnValue(false);
+  });
+
+  it.each(['reauth-required', 'temporary-error'])(
+    'shows the landing sign-in navigation on mobile and desktop after %s',
+    (restoreStatus) => {
+      mockCurrentUserPubky = 'retained-account';
+      mockRestoreStatus = restoreStatus;
+      render(<Header />);
+      expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
+      expect(screen.queryByTestId('header-sign-in')).not.toBeInTheDocument();
+      expect(screen.getByTestId('header-container')).not.toHaveAttribute('data-class-name', 'hidden lg:block');
+    },
+  );
+
+  it('keeps account navigation visible while restoring', () => {
+    mockCurrentUserPubky = 'retained-account';
+    mockRestoreStatus = 'restoring';
+    render(<Header />);
+    expect(screen.getByTestId('header-sign-in')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps account navigation visible while a saved session is still pending restoration', () => {
+    mockCurrentUserPubky = 'retained-account';
+    mockSessionReference = mockGrantReference();
+    mockRestoreStatus = 'idle';
+    render(<Header />);
+    expect(screen.getByTestId('header-sign-in')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the landing guest header on mobile and desktop after the key step generated a pubky without a session (#2882)', () => {
+    mockCurrentUserPubky = 'generated-key';
+    mockRestoreStatus = 'idle';
+    render(<Header />);
+    expect(screen.getByTestId('logo')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
+    expect(screen.queryByTestId('header-sign-in')).not.toBeInTheDocument();
+    expect(screen.getByTestId('header-container')).not.toHaveAttribute('data-class-name', 'hidden lg:block');
   });
 
   it('renders header container with logo and home header', () => {
@@ -785,17 +835,6 @@ describe('Header', () => {
       expect(screen.queryByTestId('header-sign-in')).not.toBeInTheDocument();
     });
 
-    it('uses app-shell gutter alignment when unauthenticated on a core explore route', () => {
-      mockCurrentUserPubky = null;
-      mockIsPublicRoute.mockReturnValue(false);
-      mockIsCoreExploreRoute.mockReturnValue(true);
-      mockUsePathname.mockReturnValue(HOME_ROUTES.HOME);
-
-      render(<Header />);
-
-      expect(screen.getByTestId('header-container')).toHaveAttribute('data-class-name-nav', ' xl:px-0');
-    });
-
     it('renders HeaderSignIn when authenticated regardless of public route', () => {
       mockCurrentUserPubky = 'test-pubky-123';
       mockIsPublicRoute.mockReturnValue(true);
@@ -834,6 +873,51 @@ describe('Header', () => {
       expect(screen.getByTestId('header-sign-in')).toBeInTheDocument();
       expect(screen.getByTestId('search-input')).toBeInTheDocument();
     });
+
+    it.each([LEGAL_ROUTES.TERMS_OF_USE, LEGAL_ROUTES.PRIVACY_POLICY])(
+      'renders HeaderHome for a signed-out visitor on %s',
+      (pathname) => {
+        mockCurrentUserPubky = null;
+        mockIsPublicRoute.mockReturnValue(false);
+        mockIsCoreExploreRoute.mockReturnValue(false);
+        mockUsePathname.mockReturnValue(pathname);
+
+        render(<Header />);
+
+        expect(screen.getByTestId('header-home')).toBeInTheDocument();
+        expect(screen.getByTestId('header-container')).toHaveAttribute('data-class-name', '');
+      },
+    );
+
+    it.each([LEGAL_ROUTES.TERMS_OF_USE, LEGAL_ROUTES.PRIVACY_POLICY])(
+      'shows only the logo, on every viewport, when signed in on %s, which renders outside the app shell',
+      (pathname) => {
+        mockCurrentUserPubky = 'test-pubky-123';
+        mockIsPublicRoute.mockReturnValue(false);
+        mockIsCoreExploreRoute.mockReturnValue(false);
+        mockUsePathname.mockReturnValue(pathname);
+
+        render(<Header />);
+
+        expect(screen.getByTestId('logo')).toBeInTheDocument();
+        expect(screen.queryByTestId('header-sign-in')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('header-home')).not.toBeInTheDocument();
+        expect(screen.getByTestId('header-container')).not.toHaveAttribute('data-class-name');
+      },
+    );
+
+    it.each([LEGAL_ROUTES.TERMS_OF_USE, LEGAL_ROUTES.PRIVACY_POLICY])(
+      'server-renders only the logo on %s, before the auth store is known',
+      (pathname) => {
+        mockCurrentUserPubky = null;
+        mockUsePathname.mockReturnValue(pathname);
+
+        const html = renderToString(<Header />);
+
+        expect(html).toContain('data-testid="logo"');
+        expect(html).not.toContain('data-testid="header-home"');
+      },
+    );
 
     it('prioritizes onboarding header over public route state', () => {
       mockCurrentUserPubky = null;

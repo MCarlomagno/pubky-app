@@ -16,6 +16,7 @@ import {
   type RankedArenaIdea,
 } from '@/libs/arena/arena';
 import { arenaPostRankingStats, arenaPostStats } from '@/libs/arena/stats';
+import { getHoverTiltProps } from '@/libs/motion/hoverTilt';
 import { cn } from '@/libs/utils/utils';
 import { PostHeaderTimestamp } from '@/molecules/PostHeaderTimestamp/PostHeaderTimestamp';
 import {
@@ -41,6 +42,8 @@ export function ArenaPostCard({
   onOpen,
   onAwards,
   presentation = 'floor',
+  previewLines = 2,
+  content,
   className,
   style,
   children,
@@ -54,7 +57,11 @@ export function ArenaPostCard({
   lead?: string;
   onOpen: (id: string) => void;
   onAwards?: (user: string, postId?: string) => void;
-  presentation?: 'floor' | 'popup';
+  presentation?: 'floor' | 'cards' | 'popup' | 'summary';
+  /** Clamp the rendered text without shortening the underlying preview. */
+  previewLines?: number;
+  /** Full post body, rendered outside the header button so links and media remain interactive. */
+  content?: ReactNode;
   className?: string;
   style?: CSSProperties;
   children?: ReactNode;
@@ -65,16 +72,40 @@ export function ArenaPostCard({
   const popularityScore = getArenaPopularityScore(idea);
   const showAllStats = metric !== 'newest';
   const indexedAt = Number.isFinite(idea.indexedAt) ? new Date(idea.indexedAt) : null;
-  const stats = presentation === 'popup' ? arenaPostRankingStats(idea, metric) : arenaPostStats(idea, metric);
+  const isFloor = presentation === 'floor' || presentation === 'cards';
+  const hasPopHover = presentation === 'summary' || presentation === 'cards';
+  const stats = isFloor ? arenaPostStats(idea, metric) : arenaPostRankingStats(idea, metric);
   return (
     <Card
       data-arena-post={idea.id}
       style={style}
+      {...getHoverTiltProps({ enabled: hasPopHover })}
+      onClick={
+        content
+          ? (event) => {
+              const target = event.target instanceof Element ? event.target : null;
+              if (
+                event.defaultPrevented ||
+                target?.closest(
+                  'a,button,input,textarea,select,label,summary,audio,video,[contenteditable="true"],[role="button"],[role="link"]',
+                ) ||
+                window.getSelection()?.toString()
+              )
+                return;
+              onOpen(idea.id);
+            }
+          : undefined
+      }
       className={cn(
         'min-w-0 gap-0 rounded-md py-0 shadow-2xl shadow-black/60',
         styles.ideaCard,
-        leading && styles.leader,
+        presentation === 'cards' && styles.cardsPost,
+        leading && !hasPopHover && styles.leader,
         presentation === 'popup' && styles.popupPost,
+        presentation === 'summary' && styles.summaryPost,
+        hasPopHover &&
+          'shadow-none transition-transform duration-200 ease-out hover:z-10 hover:shadow-xl has-[:focus-visible]:z-10 has-[:focus-visible]:shadow-xl motion-safe:hover:scale-110 motion-safe:hover:rotate-(--hover-rotation) motion-safe:has-[:focus-visible]:scale-110 motion-safe:has-[:focus-visible]:rotate-(--hover-rotation)',
+        content && 'cursor-pointer',
         className,
       )}
     >
@@ -119,21 +150,29 @@ export function ArenaPostCard({
             </span>
           </div>
         </span>
-        <Typography
-          as="span"
-          overrideDefaults
-          className={cn(
-            POST_BODY_TYPOGRAPHY_CLASS,
-            'text-secondary-foreground',
-            styles.preview,
-            leading && lead && styles.previewWithLead,
-          )}
-        >
-          <ArenaPostPreview text={idea.preview} />
-        </Typography>
-        {image && (
+        {!content && idea.preview.trim() && (
+          <Typography
+            as="span"
+            overrideDefaults
+            style={{ WebkitLineClamp: previewLines }}
+            className={cn(
+              POST_BODY_TYPOGRAPHY_CLASS,
+              'text-secondary-foreground',
+              styles.preview,
+              leading && lead && styles.previewWithLead,
+            )}
+          >
+            <ArenaPostPreview text={idea.preview} />
+          </Typography>
+        )}
+        {!content && image && (
           <span className={styles.previewMedia} aria-hidden="true">
-            <Image src={image.src} alt="" fill className="object-cover object-center" />
+            <Image
+              src={image.src}
+              alt=""
+              fill={presentation !== 'cards'}
+              className={presentation === 'cards' ? 'max-h-160 w-full object-contain' : 'object-cover object-center'}
+            />
           </span>
         )}
         {leading && lead && (
@@ -143,7 +182,8 @@ export function ArenaPostCard({
           </Typography>
         )}
       </Button>
-      {presentation === 'floor' && (
+      {content && <div className={styles.fullPostContent}>{content}</div>}
+      {isFloor && (
         <AwardTrophy
           onActivate={onAwards ? () => onAwards(idea.author, idea.id) : undefined}
           user={idea.author}

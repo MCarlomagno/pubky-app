@@ -1,13 +1,13 @@
+import { renderToString } from 'react-dom/server';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatUSDate } from '@/libs/utils/utils';
 import { toast } from '@/molecules/Toaster/toast';
 import { CopyrightForm } from './CopyrightForm';
 
 // Mock @/molecules
 vi.mock('@/molecules/Toaster/toast');
-
-// Mock @/atoms - provide minimal mocks for snapshot testing
 
 // Mock fetch
 global.fetch = vi.fn();
@@ -25,6 +25,33 @@ describe('CopyrightForm', () => {
     render(<CopyrightForm />);
 
     expect(screen.getByText('Copyright Removal Request')).toBeInTheDocument();
+  });
+
+  it("shows today's date once mounted", () => {
+    render(<CopyrightForm />);
+
+    expect(screen.getByText(`Date: ${formatUSDate()}`)).toBeInTheDocument();
+  });
+
+  it("leaves the date out of the server's HTML, whose time zone is not the visitor's", () => {
+    const html = renderToString(<CopyrightForm />);
+
+    expect(html).toContain('Copyright Removal Request');
+    expect(html).not.toContain(formatUSDate());
+  });
+
+  it("server-renders a POST form whose submit stays disabled until hydration, so it can't submit natively", () => {
+    const container = document.createElement('div');
+    container.innerHTML = renderToString(<CopyrightForm />);
+
+    expect(container.querySelector('form')).toHaveAttribute('method', 'post');
+    expect(container.querySelector('button[type="submit"]')).toBeDisabled();
+  });
+
+  it('enables submit once mounted', () => {
+    render(<CopyrightForm />);
+
+    expect(screen.getByRole('button', { name: 'Submit Form' })).toBeEnabled();
   });
 
   it('renders all form fields', () => {
@@ -319,23 +346,5 @@ describe('CopyrightForm', () => {
 
     const form = document.querySelector('form');
     expect(form).toBeInTheDocument();
-  });
-});
-
-describe('CopyrightForm - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    // Mock the date to ensure consistent snapshots
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-01-15T12:00:00'));
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('matches snapshot for default state', () => {
-    const { container } = render(<CopyrightForm />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

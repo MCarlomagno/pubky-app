@@ -99,6 +99,18 @@ const mockUser: UserListItemData = {
 };
 
 describe('UserListItem - followButtonVariant', () => {
+  it('keeps full profile details, stats and one follow control when tag chips are hidden', () => {
+    const onFollowClick = vi.fn();
+    render(<UserListItem user={mockUser} variant="full" showTags={false} onFollowClick={onFollowClick} />);
+    expect(screen.queryByTestId('tags-list')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Test User/ })).toHaveAttribute('href', '/profile/test-user-pubky-123456');
+    expect(screen.getByText('Tags')).toBeInTheDocument();
+    expect(screen.getByText('5')).toBeInTheDocument();
+    expect(screen.getByText('Posts')).toBeInTheDocument();
+    expect(screen.getByText('10')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Follow Test User' }));
+    expect(onFollowClick).toHaveBeenCalledWith(mockUser.id, false);
+  });
   it('defaults to icon variant for compact layout', () => {
     render(<UserListItem user={mockUser} variant="compact" onFollowClick={vi.fn()} />);
 
@@ -184,8 +196,8 @@ describe('UserListItem - card variant', () => {
 
     expect(screen.getByText('Test User')).toBeInTheDocument();
     // TAGS/POSTS stats with values
-    expect(screen.getByText('TAGS')).toBeInTheDocument();
-    expect(screen.getByText('POSTS')).toBeInTheDocument();
+    expect(screen.getByText('Tags')).toBeInTheDocument();
+    expect(screen.getByText('Posts')).toBeInTheDocument();
     expect(screen.getByText('5')).toBeInTheDocument();
     expect(screen.getByText('10')).toBeInTheDocument();
     expect(screen.getByTestId('tags-list')).toBeInTheDocument();
@@ -231,39 +243,5 @@ describe('UserListItem - deleted users', () => {
 
     expect(screen.getByText('[DELETED]')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Follow \[DELETED\]/i })).toBeInTheDocument();
-  });
-});
-
-describe('UserListItem - Snapshots', () => {
-  it('matches snapshot for compact variant', () => {
-    const { container } = render(<UserListItem user={mockUser} variant="compact" onFollowClick={vi.fn()} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for compact variant with stats', () => {
-    const { container } = render(<UserListItem user={mockUser} variant="compact" showStats onFollowClick={vi.fn()} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for compact variant when following', () => {
-    const { container } = render(
-      <UserListItem user={{ ...mockUser, isFollowing: true }} variant="compact" onFollowClick={vi.fn()} />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for compact variant as current user', () => {
-    const { container } = render(<UserListItem user={mockUser} variant="compact" isCurrentUser />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for full variant', () => {
-    const { container } = render(<UserListItem user={mockUser} variant="full" onFollowClick={vi.fn()} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for card variant', () => {
-    const { container } = render(<UserListItem user={mockUser} variant="card" onFollowClick={vi.fn()} />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

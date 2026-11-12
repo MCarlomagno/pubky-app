@@ -1,12 +1,12 @@
 'use client';
 
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Library, Orbit, Search, Settings, UserRoundPlus } from 'lucide-react';
+import { Home, Library, Orbit, Search, Settings, Store, UserRoundPlus } from 'lucide-react';
 import { APP_ROUTES, isNavItemActive, SETTINGS_ROUTES } from '@/app/routes';
 import { Badge } from '@/atoms/Badge/Badge';
 import { Button } from '@/atoms/Button/Button';
 import { Container } from '@/atoms/Container/Container';
+import { InternalLink as Link } from '@/atoms/Link/Link.navigation';
 import { Typography } from '@/atoms/Typography/Typography';
 import { FileController } from '@/controllers/file/file';
 import { useAwardNotificationCount } from '@/hooks/useAwards/useAwards';
@@ -16,6 +16,7 @@ import { usePublicRoute } from '@/hooks/usePublicRoute/usePublicRoute';
 import { handleFeedNavClick } from '@/libs/utils/feedScrollTop';
 import { cn } from '@/libs/utils/utils';
 import { AvatarWithFallback } from '@/organisms/AvatarWithFallback/AvatarWithFallback';
+import { selectDisplayUserPubky } from '@/stores/auth/auth.selectors';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { useLocalFilesStore } from '@/stores/localFiles/localFiles.store';
 import { useNotificationStore } from '@/stores/notification/notification.store';
@@ -32,7 +33,7 @@ export interface MobileFooterProps {
  */
 export function MobileFooter({ className }: MobileFooterProps) {
   const pathname = usePathname();
-  const isAuthenticated = useAuthStore((state) => Boolean(state.currentUserPubky));
+  const isAuthenticated = useAuthStore((state) => Boolean(selectDisplayUserPubky(state)));
   const setShowSignInDialog = useAuthStore((state) => state.setShowSignInDialog);
   const { isPublicExploreRoute } = usePublicRoute();
   const { userDetails, currentUserPubky } = useCurrentUserProfile();
@@ -66,6 +67,7 @@ export function MobileFooter({ className }: MobileFooterProps) {
       icon: Orbit,
       label: 'Arena',
     },
+    { href: APP_ROUTES.SHOP, icon: Store, label: 'Shop' },
     {
       href: APP_ROUTES.COLLECTIONS,
       activePrefix: APP_ROUTES.COLLECTIONS,
@@ -105,6 +107,10 @@ export function MobileFooter({ className }: MobileFooterProps) {
             <Link
               key={item.href}
               href={item.href}
+              data-cy={`footer-nav-${item.label.toLowerCase()}-btn`}
+              // Search prefetch can loop even after leaving a query search (#2755).
+              // Active feed links only scroll, so they also skip prefetch.
+              prefetch={item.href === APP_ROUTES.SEARCH || (item.isFeedRoute && itemIsActive) ? false : undefined}
               aria-label={item.label}
               onClick={(event) => {
                 if (!isAuthenticated && protectedNavHrefs.has(item.href)) {
@@ -116,8 +122,8 @@ export function MobileFooter({ className }: MobileFooterProps) {
                 handleFeedNavClick(event, { isActive: itemIsActive, smoothScrollWhenActive: true });
               }}
               className={cn(
-                'rounded-full p-3 transition-all',
-                itemIsActive ? 'bg-secondary' : 'border border-border bg-white/5 backdrop-blur-sm hover:bg-white/10',
+                'shrink-0 rounded-full p-2 transition-all sm:p-3',
+                itemIsActive ? 'bg-secondary' : 'border border-border bg-glass backdrop-blur-sm hover:bg-glass-hover',
               )}
             >
               <Icon className="h-6 w-6" />
@@ -136,7 +142,7 @@ export function MobileFooter({ className }: MobileFooterProps) {
               name={avatarName}
               fallbackSeed={currentUserPubky || avatarName}
               size="lg"
-              className="cursor-pointer"
+              className="h-10 w-10 cursor-pointer sm:h-12 sm:w-12"
               alt={'Profile'}
             />
             {unreadNotifications > 0 && (
@@ -147,7 +153,7 @@ export function MobileFooter({ className }: MobileFooterProps) {
                 variant="secondary"
               >
                 <Typography
-                  className={cn('font-semibold text-primary-foreground', unreadNotifications > 21 && 'text-xs')}
+                  className={cn('font-semibold text-brand-foreground', unreadNotifications > 21 && 'text-xs')}
                   size="xs"
                 >
                   {unreadNotifications > 21 ? '21+' : unreadNotifications}
@@ -159,7 +165,7 @@ export function MobileFooter({ className }: MobileFooterProps) {
           <Button
             variant="secondary"
             size="icon"
-            className="size-12 items-center justify-center border bg-white/5"
+            className="size-10 items-center justify-center border bg-glass sm:size-12"
             aria-label="Join Pubky"
             onClick={() => setShowSignInDialog(true)}
           >

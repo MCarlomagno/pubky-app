@@ -30,6 +30,27 @@ const idea = (id: string, tags: number, replies: number, replyTo: string | null 
 });
 
 describe('Arena standings', () => {
+  it('discovers engaged posts below ten followers with one result per author and stable ranks', () => {
+    const entries = [
+      { ...idea('a:best', 2, 3), authorFollowers: 9 },
+      { ...idea('a:other', 9, 1), authorFollowers: 9 },
+      { ...idea('b:tags', 7, 0), authorFollowers: 0 },
+      { ...idea('c:repost', 0, 0), reposts: 1, authorFollowers: 4 },
+      { ...idea('d:ten', 30, 10), authorFollowers: 10 },
+      { ...idea('e:empty', 0, 0), authorFollowers: 2 },
+      idea('f:unknown', 30, 10),
+      { ...idea('g:invalid', 30, 10), authorFollowers: Number.NaN },
+      { ...idea('h:negative', 30, 10), authorFollowers: -1 },
+    ];
+    const ranked = rankArenaIdeas([...entries, entries[0]], 'gems');
+    expect(ranked.map(({ id, score, rank }) => ({ id, score, rank }))).toEqual([
+      { id: 'a:best', score: 14, rank: 1 },
+      { id: 'b:tags', score: 7, rank: 2 },
+      { id: 'c:repost', score: 3, rank: 3 },
+    ]);
+    expect(rankArenaIdeas([...entries].reverse(), 'gems')).toEqual(ranked);
+    expect(getArenaLead(ranked, 'gems')).toBe('');
+  });
   it('combines weighted tags, replies, and reposts without zeroing posts missing one kind of engagement', () => {
     const ranked = rankArenaIdeas(
       [
@@ -179,7 +200,30 @@ describe('Arena All topics', () => {
     expect(params.tags).toBeUndefined();
   });
 
-  it('keeps an actual tag called all filtered and preserves the existing tagged reach behavior', () => {
+  it.each([
+    [REACH.ALL, 'all'],
+    [REACH.NETWORK, 'wot'],
+    [REACH.FOLLOWING, 'following'],
+    [REACH.FRIENDS, 'friends'],
+  ] as const)('keeps a selected tag and honors %s reach in every timeframe', (reach, source) => {
+    for (const timeframe of [UserStreamTimeframe.THIS_MONTH, UserStreamTimeframe.ALL_TIME]) {
+      const streamId = getArenaCandidateStreamId('pubky', 'popular', timeframe, CONTENT.IMAGES, reach);
+      const { params, invokeEndpoint } = createPostStreamParams({
+        streamId,
+        limit: 50,
+        streamHead: 0,
+        streamTail: 0,
+        viewerId: 'viewer',
+      });
+      expect(invokeEndpoint).toBe(source);
+      expect(params.tags).toBe('pubky');
+      expect(params.viewer_id).toBe('viewer');
+      expect(params.kind).toBeUndefined();
+      expect(params.sorting).toBe(timeframe === UserStreamTimeframe.ALL_TIME ? 'total_engagement' : 'timeline');
+    }
+  });
+
+  it('keeps an actual tag called all filtered', () => {
     const streamId = getArenaCandidateStreamId(
       'all',
       'popular',
@@ -195,7 +239,7 @@ describe('Arena All topics', () => {
       viewerId: null,
     });
     expect(params.tags).toBe('all');
-    expect(invokeEndpoint).toBe('all');
+    expect(invokeEndpoint).toBe('wot');
   });
 });
 
@@ -225,6 +269,12 @@ describe('Arena content filters include replies', () => {
 
   it('keeps every loaded kind under Content', () => {
     expect(filterArenaIdeasByContent(entries, CONTENT.ALL)).toBe(entries);
+  });
+
+  it('selects Locks by their public reference rather than their teaser kind', () => {
+    const locked = entries.slice(0, 3).map((entry) => ({ ...entry, lock: 'pubky://creator/pub/locks/item' }));
+    expect(filterArenaIdeasByContent([...entries, ...locked], CONTENT.LOCKS)).toEqual(locked);
+    expect(filterArenaIdeasByContent([{ ...entries[0], lock: null }], CONTENT.LOCKS)).toEqual([]);
   });
 
   it.each(kinds.filter(([content]) => content !== CONTENT.COLLECTIONS))(

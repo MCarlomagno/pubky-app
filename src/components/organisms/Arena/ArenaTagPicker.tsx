@@ -37,7 +37,7 @@ export function ArenaTagPicker({ topic, topics, timeframeLabel, onTopic }: Arena
             size="sm"
             className={
               hasSelection
-                ? 'relative h-8 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+                ? 'relative h-8 rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
                 : 'text-xs'
             }
             aria-label="Choose tag"
@@ -50,12 +50,12 @@ export function ArenaTagPicker({ topic, topics, timeframeLabel, onTopic }: Arena
             )}
             {isAll ? (
               <Tag
-                name="all"
-                className="pr-9 pl-9 [&_p]:text-xs"
+                name="All tags"
+                className="rounded-full pr-9 pl-9 [&_p]:text-xs"
                 style={{ backgroundColor: '#000', border: '1px solid var(--border)' }}
               />
             ) : topic ? (
-              <Tag name={topic} maxLabelLength={14} className="pr-9 pl-9 [&_p]:text-xs" />
+              <Tag name={topic} maxLabelLength={14} className="rounded-full pr-9 pl-9 [&_p]:text-xs" />
             ) : (
               <>
                 <TagIcon className="size-4" aria-hidden="true" />

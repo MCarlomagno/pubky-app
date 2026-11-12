@@ -1,0 +1,191 @@
+// Keep mock factory import order stable in the browser harness.
+/* eslint-disable simple-import-sort/imports */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+import { page } from 'vitest/browser';
+import { renderForVRT, matchVrtFrameScreenshot, matchVrtElementScreenshot } from '@/test-utils/vrt';
+import { Hot } from '@/templates/Feed/Hot/Hot';
+import { ArenaDashboard } from '@/organisms/Arena/ArenaDashboard';
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/arena',
+  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock('@/hooks/useAwards/useAwards', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useAwards/useAwards')>()),
+  useAwardNotificationCount: () => 0,
+}));
+vi.mock('@/molecules/MobileHeader/MobileHeader', () => ({ MobileHeader: () => null }));
+vi.mock('@/organisms/Arena/Arena', () => ({ Arena: () => null }));
+vi.mock('@/organisms/Awards/AwardsPage', () => ({ AwardsPage: () => null }));
+vi.mock('@/organisms/ContentLayout/ContentLayout', () => ({
+  ContentLayout: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+}));
+vi.mock('@/hooks/useFollowUser/useFollowUser', () => ({
+  useFollowUser: () => ({ toggleFollow: vi.fn(), isUserLoading: () => false }),
+}));
+vi.mock('@/hooks/useTtlSubscription/useTtlSubscription', () => ({
+  useTtlSubscription: () => ({ ref: () => {} }),
+}));
+
+const fixture = vi.hoisted(() => {
+  const generatedAt = Date.UTC(2026, 10, 11, 12);
+  const ideas = Array.from({ length: 3 }, (_, i) => ({
+    id: `author${i}:post`,
+    author: `author${i}`,
+    kind: i === 2 ? 'long' : 'short',
+    preview: [
+      'A new way to share ideas with the community.',
+      'What are you building this week?',
+      'A guide to your first Pubky app',
+    ][i],
+    indexedAt: generatedAt - (i + 1) * 24 * 60 * 60 * 1000,
+    tags: 9 - i,
+    taggings: 15 - i,
+    replies: 5 - i,
+    reposts: 2 - i,
+    replyTo: null,
+  }));
+  const users = ['River', 'Robin', 'Sage', 'Rowan', 'Sky', 'Sol', 'Taylor', 'Avery'].map((name, i) => ({
+    id: `author${i}`,
+    name,
+    bio: 'Sharing ideas and building things together.',
+    avatarUrl: null,
+    image: null,
+    status: null,
+    counts: { followers: 120 - i * 20, posts: 20, tags: 10, following: 15 },
+  }));
+  return { ideas, users, generatedAt, loading: false };
+});
+vi.mock('@/hooks/useArenaSnapshot/useArenaSnapshot', () => ({
+  useArenaSnapshot: () => ({
+    data: fixture.loading ? undefined : { generatedAt: fixture.generatedAt, ideas: fixture.ideas },
+    loading: fixture.loading,
+    error: false,
+    retry: vi.fn(),
+  }),
+}));
+vi.mock('@/hooks/useArenaPeople/useArenaPeople', () => ({
+  useArenaPeople: () => ({
+    users: fixture.loading ? [] : fixture.users,
+    loading: fixture.loading,
+    error: null,
+    retry: vi.fn(),
+  }),
+}));
+vi.mock('@/hooks/useHotTags/useHotTags', () => ({
+  useHotTags: () => ({
+    rawTags: [
+      'pubky',
+      'bitcoin',
+      'design',
+      'music',
+      'art',
+      'technology',
+      'photography',
+      'nature',
+      'books',
+      'community',
+    ].map((label, i) => ({ label, tagged_count: 50 - i * 4 })),
+    isLoading: fixture.loading,
+    error: null,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock('@/hooks/useMutedUsers/useMutedUsers', () => ({ useMutedUsers: () => ({ isMuted: () => false }) }));
+vi.mock('@/hooks/useBulkUserAvatars/useBulkUserAvatars', () => ({
+  useBulkUserAvatars: () => ({
+    usersMap: new Map(fixture.users.map((user) => [user.id, { ...user, avatarUrl: undefined }])),
+  }),
+}));
+vi.mock('@/hooks/useRepostInfo/useRepostInfo', () => ({
+  useRepostInfo: () => ({ isRepost: false, originalPostId: null }),
+}));
+vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
+  usePostDetails: (postId: string) => ({
+    postDetails: {
+      ...fixture.ideas.find((idea) => idea.id === postId),
+      content: fixture.ideas.find((idea) => idea.id === postId)?.preview ?? '',
+      attachments: [],
+      is_blurred: false,
+    },
+    isLoading: false,
+  }),
+}));
+vi.mock('@/hooks/useArenaIdeas/useArenaIdeas', () => ({
+  useArenaIdeas: (ids: string[]) => ({ ideas: fixture.ideas.filter((idea) => ids.includes(idea.id)), loading: false }),
+}));
+vi.mock('@/organisms/Arena/useArenaPostImages', () => ({ useArenaPostImages: () => new Map() }));
+vi.mock('@/organisms/Arena/ArenaPostDialog', () => ({ ArenaPostDialog: () => null }));
+
+beforeEach(() => {
+  fixture.loading = false;
+});
+
+describe('Arena dashboard', () => {
+  it.each([
+    { width: 1440, height: 1000, columns: 3 },
+    { width: 900, height: 1000, columns: 2 },
+    { width: 375, height: 900, columns: 1 },
+  ])('fits $columns columns at $width px', async ({ width, height, columns }) => {
+    await renderForVRT(<Hot />, { viewport: { width, height } });
+    await expect.element(page.getByRole('button', { name: 'Timeframe: This week' })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Reach: Everyone' })).toBeVisible();
+    const grid = document.querySelector<HTMLElement>('[data-arena-dashboard]')!;
+    expect(getComputedStyle(grid).gridTemplateColumns.split(' ')).toHaveLength(columns);
+    expect(grid.querySelectorAll('[data-slot="card"][role="region"]')).toHaveLength(10);
+    const visuals = document.querySelector<HTMLElement>('[data-arena-dashboard-visuals]')!;
+    expect(visuals.children).toHaveLength(1);
+    const followed = grid.querySelector<HTMLElement>('[aria-label="Most popular people"]')!;
+    const arenaBounds = visuals.getBoundingClientRect();
+    const followedBounds = followed.getBoundingClientRect();
+    if (columns > 1) {
+      expect(Math.abs(arenaBounds.top - followedBounds.top)).toBeLessThan(1);
+      expect(Math.abs(arenaBounds.width - followedBounds.width * (columns === 3 ? 2 : 1))).toBeLessThan(2);
+    } else {
+      expect(followedBounds.top).toBeGreaterThanOrEqual(arenaBounds.bottom);
+    }
+    const summaries = document.querySelector<HTMLElement>('[data-arena-summaries]')!;
+    expect(getComputedStyle(summaries).gridTemplateColumns.split(' ')).toHaveLength(columns);
+    expect(summaries.querySelectorAll('[role="region"]')).toHaveLength(3);
+    expect(summaries.querySelector('[role="region"]')!.getBoundingClientRect().height).toBeLessThan(250);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    await expect
+      .element(page.getByRole('link', { name: 'More: Most popular post' }))
+      .toHaveAttribute('href', expect.stringContaining('tag='));
+    await matchVrtFrameScreenshot(`arena-dashboard-${width}`);
+  });
+});
+
+describe('Arena dashboard loading', () => {
+  it.each([1440, 390])('matches loading content at %s px', async (width) => {
+    fixture.loading = true;
+    await renderForVRT(<ArenaDashboard />, { viewport: { width, height: 1000 } });
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    const grid = document.querySelector<HTMLElement>('[data-arena-dashboard]')!;
+    for (const region of grid.querySelectorAll<HTMLElement>('[role="region"]')) {
+      expect(region.querySelector('[role="status"][aria-busy="true"]')).not.toBeNull();
+    }
+    if (width === 1440) {
+      const rows = Array.from(grid.querySelectorAll<HTMLElement>('[data-arena-dashboard-row]'));
+      for (let i = 0; i < rows.length; i++) {
+        rows[i].scrollIntoView({ block: 'center' });
+        await matchVrtElementScreenshot(page.elementLocator(rows[i]), `arena-loading-row-${i}-${width}`);
+      }
+    } else {
+      for (const title of ['Influential people', 'Most discussed', 'Most popular people']) {
+        const region = grid.querySelector<HTMLElement>(`[aria-label="${title}"]`)!;
+        region.scrollIntoView({ block: 'center' });
+        if (title === 'Most discussed') {
+          // Scrolling activates the lazy preview and replaces its initial card.
+          await expect.element(page.getByRole('button', { name: 'Choose tag' })).toBeVisible();
+        }
+        await matchVrtElementScreenshot(
+          page.getByRole('region', { name: title, exact: true }),
+          `arena-loading-${title.toLowerCase().replaceAll(' ', '-')}-${width}`,
+        );
+      }
+    }
+  });
+});

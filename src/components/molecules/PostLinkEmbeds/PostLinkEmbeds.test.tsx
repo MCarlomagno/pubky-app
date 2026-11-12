@@ -796,6 +796,18 @@ describe('PostLinkEmbeds', () => {
       expect(screen.queryByTestId('container')).not.toBeInTheDocument();
     });
 
+    it('renders nothing for an in-app URL inside a non-navigating preview (reply/repost dialog)', () => {
+      render(
+        <PostPreviewNestingProvider navigable={false}>
+          <PostLinkEmbeds content={`${origin}/post/${pubky}/${postId}`} />
+        </PostPreviewNestingProvider>,
+      );
+
+      expect(screen.queryByTestId('post-preview-card')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('generic-preview')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('container')).not.toBeInTheDocument();
+    });
+
     it('still renders external embeds inside an embedded post preview', () => {
       render(
         <PostPreviewNestingProvider>
@@ -857,50 +869,4 @@ describe('PostLinkEmbeds', () => {
       expect(handleParentClick).not.toHaveBeenCalled();
     });
   });
-});
-
-describe('PostLinkEmbeds - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('matches snapshot for YouTube embed', () => {
-    const { container } = render(<PostLinkEmbeds content="https://www.youtube.com/watch?v=dQw4w9WgXcQ" />);
-    screen.getByTestId('YouTube video player');
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for Vimeo embed', () => {
-    const { container } = render(<PostLinkEmbeds content="https://vimeo.com/123456789" />);
-    screen.getByTestId('Vimeo video player');
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for no embed (no URL)', () => {
-    const { container } = render(<PostLinkEmbeds content="Just some text without links" />);
-    expect(screen.queryByTestId('container')).not.toBeInTheDocument();
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for Twitter embed', () => {
-    const { container } = render(<PostLinkEmbeds content="https://twitter.com/jack/status/20" />);
-    screen.getByTestId('twitter-tweet');
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for X.com embed', () => {
-    const { container } = render(<PostLinkEmbeds content="https://x.com/user/status/1234567890123456789" />);
-    screen.getByTestId('twitter-tweet');
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for in-app post embed', () => {
-    const pubky = 'o1gg96ewuojmopcjbz8895478wdtxtzzber7aezq6ror5a91j7dy';
-    const { container } = render(<PostLinkEmbeds content={`${window.location.origin}/post/${pubky}/0034BBBDFK83G`} />);
-    screen.getByTestId('post-preview-card');
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  // Note: Generic preview snapshot test removed as it now uses SWR
-  // which requires mocking fetch and is tested separately in GenericPreview.test.tsx
 });

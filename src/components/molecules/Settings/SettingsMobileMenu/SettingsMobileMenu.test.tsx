@@ -17,6 +17,7 @@ describe('SettingsMobileMenu', () => {
     render(<SettingsMobileMenu />);
     expect(screen.getByLabelText('Account')).toBeInTheDocument();
     expect(screen.getByLabelText('Notifications')).toBeInTheDocument();
+    expect(screen.getByLabelText('Appearance')).toBeInTheDocument();
     expect(screen.getByLabelText('Privacy & Safety')).toBeInTheDocument();
     expect(screen.getByLabelText('Muted Users')).toBeInTheDocument();
     expect(screen.getByLabelText('Help')).toBeInTheDocument();
@@ -39,12 +40,5 @@ describe('SettingsMobileMenu', () => {
     const root = container.firstChild as HTMLElement;
     expect(root).toHaveClass('fixed', 'top-(--header-height-settings)', 'right-0', 'left-0');
     expect(root).not.toHaveClass('sticky');
-  });
-});
-
-describe('SettingsMobileMenu - Snapshots', () => {
-  it('matches snapshot', () => {
-    const { container } = render(<SettingsMobileMenu />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

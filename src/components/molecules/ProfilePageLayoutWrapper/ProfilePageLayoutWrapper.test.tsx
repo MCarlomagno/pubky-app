@@ -52,12 +52,13 @@ describe('ProfilePageLayoutWrapper', () => {
     expect(wrapper).toHaveClass('px-4', 'lg:px-6', 'xl:px-0', 'pt-0');
   });
 
-  it('matches snapshot', () => {
+  it('keeps bottom clearance for the floating action button on mobile only', () => {
     const { container } = render(
       <ProfilePageLayoutWrapper>
-        <div>Test Content</div>
+        <div>Test</div>
       </ProfilePageLayoutWrapper>,
     );
-    expect(container.firstChild).toMatchSnapshot();
+    const wrapper = container.firstChild as HTMLElement;
+    expect(wrapper).toHaveClass('pb-44', 'lg:pb-0');
   });
 });

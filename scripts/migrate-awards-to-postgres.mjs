@@ -1,8 +1,9 @@
 // Node 24. Pause award writes and migrate before starting the new backend.
-import { DatabaseSync } from 'node:sqlite';
 import { resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import pg from 'pg';
 import { AWARDS_POSTGRES_SCHEMA } from '../src/server/awards/postgres-schema.ts';
+
 const connectionString = process.env.ARENA_AWARDS_DATABASE_URL ?? process.env.ARENA_AWARDS_URL;
 if (!connectionString) throw new Error('Set ARENA_AWARDS_DATABASE_URL securely before migration.');
 const source = new DatabaseSync(resolve(process.argv[2] ?? '.arena/awards.sqlite'), { readOnly: true });

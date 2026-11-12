@@ -1,6 +1,8 @@
 'use client';
 
 import type { CSSProperties } from 'react';
+import { useIsMobile } from '@/hooks/useIsMobile/useIsMobile';
+import { getHoverTiltProps } from '@/libs/motion/hoverTilt';
 import { cn, generateRandomColor } from '@/libs/utils/utils';
 import { PostTag } from '@/molecules/PostTag/PostTag';
 import styles from './Arena.module.css';
@@ -20,11 +22,13 @@ export function ArenaRankedTag({
   selected?: boolean;
   onClick: () => void;
 }) {
+  const isPhone = useIsMobile({ breakpoint: 'sm' });
   const index = rank - 1;
   const tagColor = generateRandomColor(label);
   return (
     <div
-      className={styles.topicControl}
+      className={cn(styles.topicControl, styles.rankedTopicControl)}
+      {...getHoverTiltProps({ maxDegrees: 4, minAngleChange: 1 })}
       style={
         {
           '--arena-tag-scale': 1.1 - index * 0.02,
@@ -45,7 +49,7 @@ export function ArenaRankedTag({
         <div className={styles.topicLabel}>
           <PostTag
             label={label}
-            maxLabelLength={14}
+            maxLabelLength={isPhone ? 8 : 16}
             className={cn('max-w-none shrink-0', styles.topicTag)}
             selectedStyle={{ borderColor: tagColor, boxShadow: `inset 0 0 8px 0 ${tagColor}` }}
             count={count}

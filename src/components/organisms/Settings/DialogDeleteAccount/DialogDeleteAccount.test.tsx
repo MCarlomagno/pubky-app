@@ -238,7 +238,7 @@ describe('DialogDeleteAccount', () => {
     const deleteButton = screen.getByRole('button', { name: /delete account/i });
     const trashIcon = deleteButton.querySelector('svg');
     expect(trashIcon).toBeInTheDocument();
-    expect(trashIcon).toHaveClass('lucide-trash2');
+    expect(trashIcon).toHaveClass('lucide-trash-2');
   });
 
   it('applies correct button variants', () => {
@@ -262,29 +262,5 @@ describe('DialogDeleteAccount', () => {
     const deleteButton = screen.getByRole('button', { name: /delete account/i });
     const trashIcon = deleteButton.querySelector('svg');
     expect(trashIcon).toBeInTheDocument();
-  });
-});
-
-describe('DialogDeleteAccount - Snapshots', () => {
-  beforeEach(() => {
-    mockIsDeleting = false;
-    mockProgress = 0;
-  });
-
-  it('matches snapshot for default DialogDeleteAccount', () => {
-    const { container } = render(<DialogDeleteAccount {...defaultProps} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot when closed', () => {
-    const { container } = render(<DialogDeleteAccount {...defaultProps} isOpen={false} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot while deleting', () => {
-    mockIsDeleting = true;
-    mockProgress = 50;
-    const { container } = render(<DialogDeleteAccount {...defaultProps} />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

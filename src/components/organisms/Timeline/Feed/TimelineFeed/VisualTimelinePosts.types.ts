@@ -1,7 +1,15 @@
 import type { ReactNode } from 'react';
-import type { VisualRowCell, VisualTile } from './TimelineFeedVisual.types';
+import type { VisualLinkVideo, VisualRowCell, VisualTile } from './TimelineFeedVisual.types';
 
 export interface VisualTimelinePostsProps {
+  /** Compact mosaic for previews: tighter gaps and no full post hover overlay. */
+  compact?: boolean;
+  /** Limit the visible mosaic rows in a finite preview. */
+  maxRows?: number;
+  /** Open unblurred image tiles in the shared fullscreen media viewer. */
+  openImagesInLightbox?: boolean;
+  /** Override navigation when embedding the mosaic in a post-dialog flow. */
+  onPostClick?: (postId: string) => void;
   postIds: string[];
   loading: boolean;
   loadingMore: boolean;
@@ -24,6 +32,32 @@ export interface VisualTimelinePostsProps {
 
 export interface VisualTileVideoProps {
   tile: VisualTile;
+  /**
+   * Set by link video tiles, which draw a fallback card underneath: the player
+   * turns transparent so the card shows until the first frame, and this fires
+   * once the Video atom has given up loading the file.
+   */
+  onMediaError?: () => void;
+}
+
+export interface VisualTileLinkVideoProps {
+  tile: VisualTile;
+  linkVideo: VisualLinkVideo;
+}
+
+export interface VisualTileLinkVideoFileProps {
+  tile: VisualTile;
+  onMediaError: () => void;
+}
+
+export interface VisualTileYouTubeThumbnailProps {
+  tile: VisualTile;
+  /** Fires when neither thumbnail variant exists, so the fallback card stays. */
+  onUnavailable: () => void;
+}
+
+export interface VisualTileLinkVideoFallbackProps {
+  hostLabel: string;
 }
 
 export interface VisualTileImageProps {
@@ -38,6 +72,8 @@ export interface VisualTimelineTileOverlayProps {
 }
 
 export interface VisualTimelineTileProps {
+  compact?: boolean;
+  openImagesInLightbox?: boolean;
   tile: VisualTile;
   size: NonNullable<VisualTile['rowSize']>;
   onNavigate: (postId: string) => void;
@@ -50,6 +86,8 @@ export interface VisualTimelinePlaceholderTileProps {
 }
 
 export interface VisualTimelineRowProps {
+  compact?: boolean;
+  openImagesInLightbox?: boolean;
   cell: VisualRowCell;
   onNavigate: (postId: string) => void;
   trailingSlot?: ReactNode;

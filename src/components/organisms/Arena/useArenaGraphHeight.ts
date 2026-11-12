@@ -10,7 +10,7 @@ export function useArenaGraphHeight(container: RefObject<HTMLElement | null>, is
     const element = container.current;
     if (!element) return;
     const resize = () => {
-      const bottomInset = window.innerWidth < 640 ? 96 : 24;
+      const bottomInset = window.innerWidth < 640 ? 96 : 0;
       setHeight(Math.max(0, window.innerHeight - element.getBoundingClientRect().top - bottomInset));
     };
     resize();

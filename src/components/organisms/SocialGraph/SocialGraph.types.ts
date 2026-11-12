@@ -40,6 +40,12 @@ export interface SocialGraphHandle {
 }
 
 export interface SocialGraphProps {
+  /** Arena's raised surfaces and direct-neighborhood hover focus. */
+  nodeDepth?: boolean;
+  /** Space around the fitted graph, including its labels and hover bounds. */
+  fitPadding?: number;
+  /** Arrange disconnected content groups together before the initial camera fit. */
+  packComponents?: boolean;
   /** Per-Arena position cache, retained across ranking and layout changes. */
   positions?: Map<string, GraphPosition>;
   /** Arena standings are supplied by the existing ranking pipeline. */

@@ -14,6 +14,7 @@ export interface PostMenuActionItem {
 }
 
 export interface UsePostMenuActionsOptions {
+  active?: boolean;
   /** Callback when report action is clicked - opens the report dialog */
   onRecognizeClick?: () => void;
   onReportClick: () => void;

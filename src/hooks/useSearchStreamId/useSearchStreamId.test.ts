@@ -1,13 +1,16 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useAuthStore } from '@/stores/auth/auth.store';
 import { useHomeStore } from '@/stores/home/home.store';
-import { CONTENT, SORT } from '@/stores/home/home.types';
+import { CONTENT, REACH, SORT } from '@/stores/home/home.types';
+import { useSearchStore } from '@/stores/search/search.store';
 import { useSearchStreamId } from './useSearchStreamId';
 
 // Mock next/navigation
 const mockGet = vi.fn();
 const mockQueryParam = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/test',
   useSearchParams: () => ({
     get: (key: string) => (key === 'q' ? mockQueryParam.value : mockGet(key)),
   }),
@@ -18,12 +21,34 @@ describe('useSearchStreamId', () => {
     // Reset mocks and store to default state before each test
     mockGet.mockReset();
     mockQueryParam.value = null;
+    useSearchStore.getState().reset();
+    useAuthStore.setState({ currentUserPubky: 'viewer' });
     act(() => {
       useHomeStore.setState({
         sort: SORT.TIMELINE,
         content: CONTENT.ALL,
       });
     });
+  });
+
+  it.each([
+    [REACH.ALL, 'all'],
+    [REACH.NETWORK, 'wot'],
+    [REACH.FOLLOWING, 'following'],
+    [REACH.FRIENDS, 'friends'],
+  ] as const)('applies %s to tag posts, collections and full-text independently of Home', (reach, source) => {
+    mockGet.mockReturnValue('bitcoin,pubky');
+    useSearchStore.getState().setReach(reach);
+    useHomeStore.setState({ reach: REACH.ME, taggedAsActive: true, profileTags: ['unrelated'] });
+    const posts = renderHook(() => useSearchStreamId());
+    const collections = renderHook(() => useSearchStreamId(CONTENT.COLLECTIONS));
+    expect(posts.result.current).toBe(`timeline:${source}:all:bitcoin,pubky`);
+    expect(collections.result.current).toBe(`timeline:${source}:collection:bitcoin,pubky`);
+    mockQueryParam.value = 'bitcoin wallets';
+    posts.rerender();
+    expect(posts.result.current).toBe(
+      `content_search:q~bitcoin%20wallets:all${reach === REACH.ALL ? '' : `:reach:${source}`}`,
+    );
   });
 
   describe('when no tags in URL', () => {
@@ -61,6 +86,22 @@ describe('useSearchStreamId', () => {
       mockQueryParam.value = 'privacy tools';
       rerender();
       expect(result.current).toBe('content_search:q~privacy%20tools:collection');
+    });
+
+    it('should lowercase the query so differently-cased searches hit the same stream cache', () => {
+      mockQueryParam.value = 'Bitcoin Wallets';
+      const { result } = renderHook(() => useSearchStreamId());
+      expect(result.current).toBe('content_search:q~bitcoin%20wallets:all');
+    });
+
+    it('should never build a Locks text search stream, with or without an override', () => {
+      mockQueryParam.value = 'bitcoin';
+      act(() => {
+        useHomeStore.setState({ content: CONTENT.LOCKS });
+      });
+
+      expect(renderHook(() => useSearchStreamId()).result.current).toBe('content_search:q~bitcoin:all');
+      expect(renderHook(() => useSearchStreamId(CONTENT.LOCKS)).result.current).toBe('content_search:q~bitcoin:all');
     });
   });
 
@@ -185,6 +226,15 @@ describe('useSearchStreamId', () => {
       });
       const { result } = renderHook(() => useSearchStreamId());
       expect(result.current).toBe('timeline:all:collection:pubky');
+    });
+
+    it('should use the locked segment for LOCKS content', () => {
+      mockGet.mockReturnValue('pubky');
+      act(() => {
+        useHomeStore.setState({ content: CONTENT.LOCKS });
+      });
+      const { result } = renderHook(() => useSearchStreamId());
+      expect(result.current).toBe('timeline:all:locked:pubky');
     });
   });
 

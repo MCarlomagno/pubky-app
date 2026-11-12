@@ -22,9 +22,57 @@ beforeEach(() => {
 });
 afterEach(() => {
   ledger.db.close();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 describe('homeserver proof', () => {
+  it('stops reading at 8 KiB of bytes and cancels without waiting for remote cleanup', async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    sdk.get.mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('é'.repeat(4097)));
+          },
+          cancel,
+        }),
+      ),
+    );
+    await expect(readCommand(user, randomUUID())).rejects.toMatchObject({ message: 'The award record is too large.' });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('includes header time in the body deadline and cancels a stalled body', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    sdk.get.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(new Response(new ReadableStream({ cancel }))), 10000);
+        }),
+    );
+    const result = expect(readCommand(user, randomUUID())).rejects.toMatchObject({
+      message: 'Your homeserver record could not be read in time. Please retry.',
+    });
+    await vi.advanceTimersByTimeAsync(15000);
+    await result;
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a response arriving after the header deadline', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    sdk.get.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(new Response(new ReadableStream({ cancel }))), 16000);
+        }),
+    );
+    const result = expect(readCommand(user, randomUUID())).rejects.toBeDefined();
+    await vi.advanceTimersByTimeAsync(16000);
+    await result;
+    expect(cancel).toHaveBeenCalledOnce();
+  });
   it('only reads the exact owner/command path; rejects mismatch and expired proof', async () => {
     const id = randomUUID();
     const command = { version: 1, id, createdAt: Date.now(), action: 'check' };
@@ -56,6 +104,31 @@ describe('homeserver proof', () => {
   });
 });
 describe('eligibility verification', () => {
+  it.each([{ deleted: true, content: '' }, { content: '[DELETED]' }])(
+    'rejects recognition of a deleted contribution: %j',
+    async (details) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              details: { author: recipient, uri: uri(recipient, 'p1'), ...details },
+            }),
+          ),
+        ),
+      );
+      await expect(
+        verifyRecognition(user, {
+          version: 1,
+          id: randomUUID(),
+          createdAt: Date.now(),
+          action: 'recognize',
+          postId: `${recipient}:p1`,
+          recognition: { badge: 'good-sport', reason: 'Constructive disagreement.', artifact: '' },
+        }),
+      ).rejects.toMatchObject({ message: 'The contribution is no longer available.' });
+    },
+  );
   it('rejects self awards before IO and a source with a mismatched author', async () => {
     const command: Extract<AwardCommand, { action: 'recognize' }> = {
       version: 1,
@@ -108,6 +181,7 @@ describe('eligibility verification', () => {
     }));
     const responders = ['c', 'd', 'e', 'f', 'g'].map((c) => `${c.repeat(52)}:reply`);
     let tagsApplied = 3;
+    let rootDeleted = false;
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
@@ -124,7 +198,12 @@ describe('eligibility verification', () => {
                   ? originals.map((_, i) => `${user}:p${i}`)
                   : replies.map((_, i) => `${user}:r${i}`),
           };
-        else result = { relationships: { replied: null }, tags: [{ label: address.pathname.split('/').pop() }] };
+        else
+          result = {
+            details: { deleted: rootDeleted },
+            relationships: { replied: null },
+            tags: [{ label: address.pathname.split('/').pop() }],
+          };
         return new Response(JSON.stringify(result));
       }),
     );
@@ -135,5 +214,14 @@ describe('eligibility verification', () => {
     expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('contender');
     responders.splice(1); // repeated replies from one person never meet the threshold
     expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('conversation-starter');
+    tagsApplied = 3;
+    originals[0].details.content = '[DELETED]';
+    expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('contender');
+    originals[0].details.content = 'post';
+    replies.slice(0, 3).forEach((reply) => Object.assign(reply.details, { deleted: true }));
+    expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('contender');
+    replies.forEach((reply) => Object.assign(reply.details, { deleted: false }));
+    rootDeleted = true;
+    expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('explorer');
   });
 });

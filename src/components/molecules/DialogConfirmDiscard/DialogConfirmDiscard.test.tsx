@@ -176,7 +176,7 @@ describe('DialogConfirmDiscard', () => {
     const discardButton = screen.getByRole('button', { name: /discard/i });
     const trashIcon = discardButton.querySelector('svg');
     expect(trashIcon).toBeInTheDocument();
-    expect(trashIcon).toHaveClass('lucide-trash2');
+    expect(trashIcon).toHaveClass('lucide-trash-2');
   });
 
   it('applies correct button variants', () => {
@@ -205,17 +205,5 @@ describe('DialogConfirmDiscard', () => {
     render(<DialogConfirmDiscard {...defaultProps} />);
     const dialogContent = screen.getByTestId('dialog-content');
     expect(dialogContent).toHaveClass('w-xl');
-  });
-});
-
-describe('DialogConfirmDiscard - Snapshots', () => {
-  it('matches snapshot for default DialogConfirmDiscard', () => {
-    const { container } = render(<DialogConfirmDiscard {...defaultProps} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot when closed', () => {
-    const { container } = render(<DialogConfirmDiscard {...defaultProps} open={false} />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

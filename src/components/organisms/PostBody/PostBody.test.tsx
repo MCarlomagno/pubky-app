@@ -15,14 +15,21 @@ vi.mock('@/molecules/PostLinkEmbeds/PostLinkEmbeds', () => ({
 vi.mock('../PostAttachments/PostAttachments', () => ({
   PostAttachments: ({
     attachments,
+    pendingAttachments,
     mediaVariant,
     children,
   }: {
     attachments: string[] | null;
+    pendingAttachments?: unknown[];
     mediaVariant?: string;
     children?: React.ReactNode;
   }) => (
-    <div data-testid="attachments" data-count={attachments?.length ?? 0} data-media-variant={mediaVariant}>
+    <div
+      data-testid="attachments"
+      data-count={attachments?.length ?? 0}
+      data-pending={pendingAttachments?.length ?? 0}
+      data-media-variant={mediaVariant}
+    >
       {children}
     </div>
   ),
@@ -41,6 +48,22 @@ describe('PostBody', () => {
     expect(screen.getByTestId('post-text')).toHaveTextContent('hello');
     expect(screen.getByTestId('link-embeds')).toHaveAttribute('data-content', 'hello https://x.com/a');
     expect(screen.getByTestId('attachments')).toHaveAttribute('data-count', '1');
+  });
+
+  it('forwards the pending attachments to the attachments renderer', () => {
+    render(
+      <PostBody
+        content="hello"
+        attachments={null}
+        localAttachments={[]}
+        pendingAttachments={[
+          { slot: 0, type: 'image/png' },
+          { slot: 1, type: 'image/png' },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('attachments')).toHaveAttribute('data-pending', '2');
   });
 
   it('skips text + link embeds for empty content but still renders attachments', () => {

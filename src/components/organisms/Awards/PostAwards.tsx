@@ -1,16 +1,16 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { Typography } from '@/atoms/Typography/Typography';
 import { useAwards } from '@/hooks/useAwards/useAwards';
 import { useUserProfile } from '@/hooks/useUserProfile/useUserProfile';
 import { scrollToArenaTarget } from '@/libs/arena/scrollToArenaTarget';
-import type { AwardReceipt } from '@/libs/awards/awards';
-import { awardCardStatus,isAwardVisible } from '@/libs/awards/visibility';
+import { getAwardsUrl } from '@/libs/arena/url';
+import { awardCardStatus, isAwardVisible } from '@/libs/awards/visibility';
 import type { Pubky } from '@/models/models.types';
 import { parseCompositeId } from '@/models/models.utils';
 import { AwardCard } from './AwardCard';
 import styles from './Awards.module.css';
-import { AwardsDialog } from './AwardsDialog';
 
 export function PostAwards({
   postId,
@@ -30,7 +30,7 @@ export function PostAwards({
   const awards = useAwards(user);
   const { profile } = useUserProfile(user as Pubky);
   const ownerName = profile?.name || `${user.slice(0, 8)}…`;
-  const [selected, setSelected] = useState<AwardReceipt>();
+  const router = useRouter();
   const visible =
     awards.state?.awards.filter(
       (award) =>
@@ -63,7 +63,11 @@ export function PostAwards({
             badge={award.badge}
             status={awardCardStatus(award, awards.state)}
             showStatus
-            onClick={() => setSelected(award)}
+            onClick={() =>
+              router.push(
+                getAwardsUrl({ user, postId: profileUser ? undefined : postId, awardId: award.id, showcase: true }),
+              )
+            }
           />
         ))}
       </div>
@@ -78,18 +82,6 @@ export function PostAwards({
       ) : null}
       {profileUser && awards.state && !awards.error && !visible.length && (
         <p className="text-sm text-muted-foreground">No awards yet.</p>
-      )}
-      {selected && (
-        <AwardsDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setSelected(undefined);
-          }}
-          user={user}
-          postId={profileUser ? undefined : postId}
-          showcase
-          initialAward={selected}
-        />
       )}
     </section>
   );

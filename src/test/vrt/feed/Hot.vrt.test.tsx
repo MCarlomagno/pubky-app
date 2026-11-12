@@ -13,6 +13,10 @@ import { Hot } from '@/templates/Feed/Hot/Hot';
 import { page } from 'vitest/browser';
 
 const muteState = vi.hoisted(() => ({ allMuted: false, personConversation: false }));
+vi.mock('@/hooks/useAwards/useAwards', () => ({
+  useAwardNotificationCount: () => 0,
+  useAwards: () => ({ state: undefined, isOwn: false, busy: false, pending: false, error: '' }),
+}));
 
 // Keep the deliberately randomized card rotations reproducible in screenshots.
 let restoreRotationRandom: (() => void) | undefined;
@@ -67,7 +71,8 @@ vi.mock('next/navigation', () => {
     refresh: vi.fn(),
   };
   const params = {};
-  const searchParams = new URLSearchParams();
+  // These cases cover the existing controls; bare /arena now renders summary cards.
+  const searchParams = new URLSearchParams('view=arena');
   return {
     useRouter: () => router,
     usePathname: () => '/arena',
@@ -482,6 +487,7 @@ vi.mock('@/hooks/useRequireAuth/useRequireAuth', () => ({
   useRequireAuth: () => ({
     requireAuth: (action: () => void) => action(),
     isAuthenticated: true,
+    waitForAuth: async () => true,
   }),
 }));
 
@@ -569,7 +575,7 @@ describe('Hot — visual regression', () => {
     vi.mocked(useStreamPagination).mockClear();
     try {
       await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_DESKTOP });
-      await expect.element(page.getByRole('button', { name: 'Reach: From my network', exact: true })).toBeVisible();
+      await expect.element(page.getByRole('button', { name: 'Reach: My network', exact: true })).toBeVisible();
       expect(useHotTags).toHaveBeenCalledWith(expect.objectContaining({ reach: 'wot' }));
       expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:all:all:pubky' }));
       await page.getByRole('button', { name: 'Choose topic tag' }).click();
@@ -598,7 +604,7 @@ describe('Hot — visual regression', () => {
         'Ranking: Most popular',
         'Choose topic tag',
         'Content: Content',
-        'Reach: From everyone',
+        'Reach: Everyone',
         'View: In arena',
       ]);
       await page.getByRole('button', { name: 'Timeframe: This month’s', exact: true }).click();
@@ -803,6 +809,13 @@ describe('Hot — visual regression', () => {
 
   it('renders Arena at desktop viewport', async () => {
     await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_DESKTOP });
+    await expect
+      .element(page.getByRole('tab', { name: 'Arena', exact: true }))
+      .toHaveAttribute('aria-selected', 'true');
+    const tabs = document.querySelector('[aria-label="Arena views"]')!.getBoundingClientRect();
+    const filters = document.querySelector('[aria-label="Arena filters"]')!.getBoundingClientRect();
+    expect(filters.left).toBeGreaterThan(tabs.right);
+    expect(Math.abs(tabs.top + tabs.height / 2 - filters.top - filters.height / 2)).toBeLessThan(2);
     expectContendersToFit();
     await matchVrtFrameScreenshot('hot-desktop');
   });
@@ -811,8 +824,20 @@ describe('Hot — visual regression', () => {
     await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_MOBILE });
     expectContendersToFit();
     await matchVrtFrameScreenshot('hot-mobile');
-    await page.getByRole('button', { name: 'Timeframe: This month’s', exact: true }).click();
+    await page.getByRole('button', { name: 'Open filters', exact: true }).click();
+    await page.getByRole('button', { name: 'Timeframe: This month', exact: true }).click();
     await matchVrtFrameScreenshot('hot-mobile-menu');
+  });
+
+  it('opens the mobile controls without an Awards button in the drawer', async () => {
+    await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_MOBILE });
+    await expect
+      .element(page.getByRole('tab', { name: 'Arena', exact: true }))
+      .toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: 'Open filters', exact: true }).click();
+    await expect.element(page.getByRole('button', { name: 'Timeframe: This month', exact: true })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Awards', exact: true })).not.toBeInTheDocument();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(VRT_VIEWPORT_MOBILE.width);
   });
 
   it.each([375, 900, 1024])('keeps cards and controls inside the %ipx viewport', async (width) => {
@@ -873,6 +898,16 @@ describe('Hot — visual regression', () => {
     const topic = document.querySelector('[aria-label="Topic standings"] > :nth-child(9)') as HTMLElement;
     expect(contender.getBoundingClientRect().left).toBeGreaterThan(topic.getBoundingClientRect().right);
     await matchVrtFrameScreenshot('hot-selected-side');
+  });
+
+  it('renders the hot discovery page in light mode at desktop viewport', async () => {
+    await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_DESKTOP, theme: 'light' });
+    await matchVrtFrameScreenshot('hot-light-desktop');
+  });
+
+  it('renders the hot discovery page in light mode at mobile viewport', async () => {
+    await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_MOBILE, theme: 'light' });
+    await matchVrtFrameScreenshot('hot-light-mobile');
   });
 });
 

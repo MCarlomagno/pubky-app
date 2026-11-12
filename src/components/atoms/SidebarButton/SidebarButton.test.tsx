@@ -39,21 +39,18 @@ describe('SidebarButton', () => {
     fireEvent.click(screen.getByRole('button'));
     expect(handleClick).toHaveBeenCalledTimes(1);
   });
-});
 
-describe('SidebarButton - Snapshots', () => {
-  it('matches snapshot with FileText icon', () => {
-    const { container } = render(<SidebarButton icon={FileText}>Terms of service</SidebarButton>);
-    expect(container.firstChild).toMatchSnapshot();
-  });
+  it('renders as its child link with asChild, the icon inside the link', () => {
+    render(
+      <SidebarButton asChild icon={FileText}>
+        <a href="/terms-of-use">Terms of service</a>
+      </SidebarButton>,
+    );
 
-  it('matches snapshot with LockKeyhole icon', () => {
-    const { container } = render(<SidebarButton icon={LockKeyhole}>Privacy policy</SidebarButton>);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with Users icon', () => {
-    const { container } = render(<SidebarButton icon={Users}>See all</SidebarButton>);
-    expect(container.firstChild).toMatchSnapshot();
+    const link = screen.getByRole('link', { name: 'Terms of service' });
+    expect(link).toHaveAttribute('href', '/terms-of-use');
+    expect(link).toHaveClass('w-full', 'font-bold');
+    expect(link.querySelector('svg')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });

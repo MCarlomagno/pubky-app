@@ -13,6 +13,8 @@ export interface UseStreamPaginationOptions {
    * Optional limit for posts per page (defaults to NEXUS_POSTS_PER_PAGE)
    */
   limit?: number;
+  /** Smaller first-page size for surfaces that progressively render; later pages keep `limit`. */
+  initialLimit?: number;
   /** Include muted authors for surfaces that apply their own temporary visibility control. */
   includeMuted?: boolean;
   /**

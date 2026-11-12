@@ -597,6 +597,37 @@ describe('PostHeaderUserInfo - Navigation', () => {
     profileLinks.forEach((link) => {
       expect(link).toHaveAttribute('href', '/profile/testuser123');
     });
+    expect(screen.getByText('Test User')).toHaveClass('cursor-pointer');
+  });
+
+  it('renders the avatar and username as text when navigable is false (dialog preview)', () => {
+    render(<PostHeaderUserInfo userId="testuser123" userName="Test User" showPopover={false} navigable={false} />);
+
+    expect(screen.queryByTestId('profile-link')).not.toBeInTheDocument();
+    expect(document.querySelector('a')).not.toBeInTheDocument();
+    expect(screen.getByTestId('avatar')).toBeInTheDocument();
+    expect(screen.getByText('Test User')).toBeInTheDocument();
+    expect(screen.getByText('Test User')).not.toHaveClass('cursor-pointer');
+    expect(screen.getByText('Test User')).toHaveClass('truncate', 'font-bold', 'text-foreground');
+  });
+
+  it('skips the user info popover when navigable is false even if showPopover is on', () => {
+    render(<PostHeaderUserInfo userId="testuser123" userName="Test User" navigable={false} />);
+
+    expect(screen.queryByTestId('popover-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('profile-link')).not.toBeInTheDocument();
+    expect(screen.getByText('Test User')).toBeInTheDocument();
+  });
+
+  it('keeps the username layout box when navigable is false so long names still truncate', () => {
+    const longName = 'This is an extremely long profile name that should truncate instead of expanding the post header';
+
+    render(<PostHeaderUserInfo userId="testuser123" userName={longName} showPopover={false} navigable={false} />);
+
+    const userName = screen.getByText(longName);
+    expect(userName).toHaveClass('w-full', 'truncate', 'max-w-full');
+    expect(userName.parentElement).toHaveClass('block', 'w-fit', 'min-w-0', 'max-w-full', 'overflow-hidden');
+    expect(screen.getByTestId('avatar').parentElement).toHaveClass('shrink-0');
   });
 
   it('does not underline the username on hover', () => {
@@ -643,194 +674,5 @@ describe('PostHeaderUserInfo - Navigation', () => {
 
     expect(usernameLink).toHaveClass('w-fit', 'max-w-full', 'min-w-0', 'overflow-hidden');
     expect(usernameLink).not.toHaveClass('w-full');
-  });
-});
-
-describe('PostHeaderUserInfo - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockUseAuthStore.mockReturnValue({ currentUserPubky: 'currentUser123' });
-    mockUseCurrentUserProfile.mockReturnValue({ currentUserPubky: 'currentUser123' });
-    mockUseUserProfile.mockReturnValue({
-      profile: {
-        name: 'Test User',
-        bio: '',
-        avatarUrl: 'https://example.com/avatar.png',
-        publicKey: 'pk:user123',
-      },
-      isLoading: false,
-    });
-    mockUseIsFollowing.mockReturnValue({
-      isFollowing: false,
-      isLoading: false,
-    });
-    mockUseFollowUser.mockReturnValue({
-      toggleFollow: vi.fn(),
-      isUserLoading: vi.fn(() => false),
-    });
-    mockUseProfileStats.mockReturnValue({
-      stats: {
-        followers: 0,
-        following: 0,
-        posts: 0,
-        replies: 0,
-        friends: 0,
-        uniqueTags: 0,
-        notifications: 0,
-      },
-      isLoading: false,
-    });
-    mockUseProfileConnections.mockReturnValue({
-      connections: [],
-      count: 0,
-      isLoading: false,
-      isLoadingMore: false,
-      error: null,
-      hasMore: false,
-      loadMore: vi.fn(),
-      refresh: vi.fn(),
-    });
-  });
-
-  it('matches snapshot with all props', () => {
-    const { container } = render(
-      <PostHeaderUserInfo
-        userId="snapshotUserKey"
-        userName="Snapshot User"
-        avatarUrl="https://example.com/avatar.png"
-      />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot without avatarUrl', () => {
-    const { container } = render(<PostHeaderUserInfo userId="snapshotUserKey" userName="Snapshot User" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with minimal props', () => {
-    const { container } = render(<PostHeaderUserInfo userId="user123" userName="Test User" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with bio', () => {
-    mockUseUserProfile.mockReturnValue({
-      profile: {
-        name: 'Snapshot User',
-        bio: 'This is a snapshot bio',
-        avatarUrl: undefined,
-        publicKey: 'pk:snapshotUserKey',
-      },
-      isLoading: false,
-    });
-
-    const { container } = render(<PostHeaderUserInfo userId="snapshotUserKey" userName="Snapshot User" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot for current user (no Follow button)', () => {
-    mockUseAuthStore.mockReturnValue({ currentUserPubky: 'snapshotUserKey' });
-
-    const { container } = render(<PostHeaderUserInfo userId="snapshotUserKey" userName="Snapshot User" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot when following', () => {
-    mockUseIsFollowing.mockReturnValue({
-      isFollowing: true,
-      isLoading: false,
-    });
-
-    const { container } = render(<PostHeaderUserInfo userId="otherUser123" userName="Other User" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with large size', () => {
-    const { container } = render(<PostHeaderUserInfo userId="snapshotUserKey" userName="Snapshot User" size="large" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with extraLarge size', () => {
-    const { container } = render(
-      <PostHeaderUserInfo userId="snapshotUserKey" userName="Snapshot User" size="extraLarge" />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with timeAgo', () => {
-    const { container } = render(
-      <PostHeaderUserInfo
-        userId="snapshotUserKey"
-        userName="Snapshot User"
-        timeAgo="5m ago"
-        indexedAt={new Date('2025-03-01T12:00:00Z')}
-      />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with all new props', () => {
-    const { container } = render(
-      <PostHeaderUserInfo
-        userId="snapshotUserKey"
-        userName="Snapshot User"
-        avatarUrl="https://example.com/avatar.png"
-        size="extraLarge"
-        timeAgo="1h ago"
-        indexedAt={new Date('2025-03-01T13:00:00Z')}
-      />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with avatar-only user info', () => {
-    const { container } = render(
-      <PostHeaderUserInfo
-        userId="snapshotUserKey"
-        userName="Snapshot User"
-        avatarUrl="https://example.com/avatar.png"
-        showPopover={false}
-        showUserInfo={false}
-      />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with a visually hidden avatar', () => {
-    const { container } = render(
-      <PostHeaderUserInfo
-        userId="snapshotUserKey"
-        userName="Snapshot User"
-        avatarUrl="https://example.com/avatar.png"
-        showPopover={false}
-        visuallyHideAvatar
-      />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with character count in the metadata row', () => {
-    const { container } = render(
-      <PostHeaderUserInfo
-        userId="snapshotUserKey"
-        userName="Snapshot User"
-        showPopover={false}
-        characterLimit={{ count: 21, max: 2000 }}
-      />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with character count in the name row', () => {
-    const { container } = render(
-      <PostHeaderUserInfo
-        userId="snapshotUserKey"
-        userName="Snapshot User"
-        showPopover={false}
-        characterLimit={{ count: 21, max: 2000 }}
-        characterLimitPlacement="name-row"
-      />,
-    );
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

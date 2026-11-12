@@ -22,7 +22,10 @@ beforeEach(() => {
   ledger = new AwardLedger(':memory:');
   proof.ledger.mockReturnValue(ledger);
 });
-afterEach(() => ledger.db.close());
+afterEach(() => {
+  ledger.db.close();
+  vi.useRealTimers();
+});
 const post = (body: unknown) =>
   POST(new Request('http://localhost/api/awards', { method: 'POST', body: JSON.stringify(body) }));
 describe('award API contract', () => {
@@ -86,5 +89,31 @@ describe('award API contract', () => {
     expect((await post({ user, id: '../command' })).status).toBe(400);
     expect((await post({ user, id: 'x'.repeat(2000) })).status).toBe(413);
     expect(proof.read).not.toHaveBeenCalled();
+  });
+  it('rejects malformed JSON and bodies larger than their declared size', async () => {
+    for (const [body, expected] of [
+      ['broken', 400],
+      ['x'.repeat(1025), 413],
+    ] as const) {
+      const response = await POST(
+        new Request('http://localhost/api/awards', {
+          method: 'POST',
+          headers: { 'Content-Length': '1' },
+          body,
+        }),
+      );
+      expect(response.status).toBe(expected);
+    }
+    expect(proof.ledger).not.toHaveBeenCalled();
+  });
+  it('cancels a stalled request body before consulting the ledger', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const init = { method: 'POST', body: new ReadableStream({ cancel }), duplex: 'half' };
+    const response = POST(new Request('http://localhost/api/awards', init));
+    await vi.advanceTimersByTimeAsync(10000);
+    expect((await response).status).toBe(408);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(proof.ledger).not.toHaveBeenCalled();
   });
 });

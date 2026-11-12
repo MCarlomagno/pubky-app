@@ -1,4 +1,4 @@
-import { fireEvent, render as rtlRender, type RenderOptions, screen, within } from '@testing-library/react';
+import { act, fireEvent, render as rtlRender, type RenderOptions, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,9 +82,21 @@ function chooseAll() {
   fireEvent.click(screen.getByRole('button', { name: 'Reset tag filter to all' }));
 }
 
+async function chooseView(layout: string) {
+  const params = new URLSearchParams(window.location.search);
+  const view = layout === 'Graph' ? 'graph' : 'arena';
+  params.set('view', view);
+  params.set('tab', view);
+  await act(async () => {
+    window.history.replaceState(null, '', `/arena?${params}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+}
+
 describe('Arena filters and topic standings', () => {
   afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
+    window.history.replaceState(null, '', '/arena');
     mocks.isMobile.mockReturnValue(false);
     vi.stubGlobal(
       'matchMedia',
@@ -178,9 +190,9 @@ describe('Arena filters and topic standings', () => {
     expect(screen.getByTestId('arena-tag-connectors')).toBeInTheDocument();
     expect(container.querySelector('[data-arena-post]')).toBeNull();
     expect(mocks.stream).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Ranking: Most popular' }));
-    expect(screen.getByRole('menuitem', { name: 'Most popular' })).not.toHaveAttribute('aria-disabled', 'true');
-    for (const label of ['Most active', 'Most replied', 'Most tagged', 'Most posted', 'Most reposted', 'Most recent']) {
+    await user.click(screen.getByRole('button', { name: 'Ranking: Popular' }));
+    expect(screen.getByRole('menuitem', { name: 'Popular' })).not.toHaveAttribute('aria-disabled', 'true');
+    for (const label of ['Active', 'Discussed', 'Tagged', 'Posted', 'Reposted', 'Recent']) {
       expect(screen.getByRole('menuitem', { name: label })).toHaveAttribute('aria-disabled', 'true');
     }
     await user.keyboard('{Escape}');
@@ -242,21 +254,21 @@ describe('Arena filters and topic standings', () => {
         expect(screen.queryByRole('list', { name: 'People standings' })).not.toBeInTheDocument();
       } else {
         const standings = screen.getByRole('list', { name: 'People standings' });
-        expect(within(standings).queryAllByTestId('card')).toHaveLength(view === 'list' ? 5 : 0);
-        expect(standings.children).toHaveLength(view === 'list' ? 5 : 3);
+        expect(within(standings).queryAllByTestId('card')).toHaveLength(0);
+        expect(standings.children).toHaveLength(3);
       }
-      expect(screen.queryByRole('radiogroup', { name: 'Layout' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Layout:/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('group', { name: 'Arena filters' })).not.toBeInTheDocument();
     } finally {
       window.history.replaceState(previousState, '', previousUrl);
     }
   });
 
-  it('opens the mobile sidebar from Ranking settings below the standings', async () => {
+  it('opens the mobile sidebar from Configure Arena below the standings', async () => {
     mocks.isMobile.mockReturnValue(true);
     const onOpenChange = vi.fn();
     render(<Arena onMobileFiltersOpenChange={onOpenChange} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Ranking settings' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Configure Arena' }));
     expect(onOpenChange).toHaveBeenCalledWith(true);
   });
 
@@ -264,20 +276,20 @@ describe('Arena filters and topic standings', () => {
     mocks.isMobile.mockReturnValue(true);
     const user = userEvent.setup();
     render(<Arena mobileFiltersOpen />);
-    expect(screen.getByText('Most popular pubky content this month')).toBeInTheDocument();
+    expect(screen.getByText('Popular pubky content this month')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Content: Content' }));
     await user.click(screen.getByRole('menuitem', { name: 'Posts' }));
-    expect(screen.getByText('Most popular pubky posts this month')).toBeInTheDocument();
+    expect(screen.getByText('Popular pubky posts this month')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Timeframe: This month' }));
     await user.click(screen.getByRole('menuitem', { name: 'This week' }));
-    await user.click(screen.getByRole('button', { name: 'Ranking: Most popular' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Most replied' }));
-    expect(screen.getByText('Most replied pubky posts this week')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ranking: Popular' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Discussed' }));
+    expect(screen.getByText('Discussed pubky posts this week')).toBeInTheDocument();
     chooseAll();
-    expect(screen.getByText('Most replied all posts this week')).toBeInTheDocument();
+    expect(screen.getByText('Discussed all posts this week')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Content: Posts' }));
     await user.click(screen.getByRole('menuitem', { name: 'Tags' }));
-    expect(screen.getByText('Most popular tags this week')).toBeInTheDocument();
+    expect(screen.getByText('Popular tags this week')).toBeInTheDocument();
   });
 
   it('configures mobile filters in the shared drawer and closes via the backdrop', async () => {
@@ -288,16 +300,15 @@ describe('Arena filters and topic standings', () => {
     const results = container.querySelector('[data-arena-results]');
     expect(results).toHaveAttribute('inert');
     const drawer = screen.getByRole('region', { name: 'Arena configuration' });
-    expect(within(drawer).getByRole('button', { name: 'Ranking: Most popular' })).toBeInTheDocument();
+    expect(within(drawer).getByRole('button', { name: 'Ranking: Popular' })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Choose tag' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: 'Reach: From everyone' })).toBeInTheDocument();
+    expect(within(drawer).getByRole('button', { name: 'Reach: Everyone' })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Timeframe: This month' })).toBeInTheDocument();
     await user.click(within(drawer).getByRole('button', { name: 'Content: Content' }));
     await user.click(screen.getByRole('menuitem', { name: 'People' }));
     expect(within(drawer).getByRole('button', { name: 'Content: People' })).toBeInTheDocument();
-    const layout = within(drawer).getByLabelText('Layout');
-    await user.click(within(layout).getByRole('radio', { name: 'Graph' }));
-    expect(within(layout).getByRole('radio', { name: 'Graph' })).toHaveAttribute('aria-checked', 'true');
+    await chooseView('Graph');
+    expect(within(drawer).queryByRole('button', { name: /^Layout:/ })).not.toBeInTheDocument();
     expect(window.location.search).toContain('view=graph');
     expect(results).toHaveAttribute('inert');
     await user.click(document.querySelector('.fixed.inset-0 > .absolute.inset-0')!);
@@ -306,7 +317,7 @@ describe('Arena filters and topic standings', () => {
     expect(results).not.toHaveAttribute('inert');
   });
 
-  it('shows top tags in grid cards and graph without loading posts', async () => {
+  it('shows top tags in Arena and Graph without loading posts', async () => {
     const user = userEvent.setup();
     mocks.hotTags.mockReturnValue({
       ...mocks.hotTags(),
@@ -322,25 +333,62 @@ describe('Arena filters and topic standings', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Tags' }));
     mocks.stream.mockClear();
 
-    await user.click(screen.getByLabelText('Cards'));
-    expect(within(screen.getByRole('list', { name: 'Tag standings' })).getAllByTestId('card')).toHaveLength(10);
-    await user.click(screen.getByLabelText('Graph'));
+    await chooseView('Arena');
+    expect(screen.getByRole('list', { name: 'Tag standings' }).children).toHaveLength(10);
+    await chooseView('Graph');
     expect(await screen.findByTestId('tags-graph')).toHaveTextContent('topic0');
     expect(mocks.stream).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'topic0' }));
-    expect(screen.getByRole('group', { name: 'Selected tag' })).toHaveTextContent('topic0');
-    expect(screen.getByLabelText('Arena')).toHaveAttribute('data-state', 'on');
+    expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('topic0');
+    expect(screen.queryByRole('button', { name: /^Layout:/ })).not.toBeInTheDocument();
     expect(mocks.stream).toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   }, 15_000);
 
-  it.each(['Arena', 'Cards'])(
+  it.each([
+    { view: 'arena', mobile: false },
+    { view: 'arena', mobile: true },
+    { view: 'graph', mobile: false },
+    { view: 'graph', mobile: true },
+  ])('keeps $view when drilling from tags into content (mobile=$mobile)', async ({ view, mobile }) => {
+    const previousUrl = window.location.href;
+    const previousState = window.history.state;
+    window.history.replaceState(null, '', `/arena?view=${view}&content=arena-tags&tag=pubky`);
+    mocks.isMobile.mockReturnValue(mobile);
+    setMutedPost({ author: 'visible', id: 'visible:post', preview: 'Topic contender' });
+    const user = userEvent.setup();
+    try {
+      render(<Arena />);
+      const tag =
+        view === 'graph'
+          ? await screen.findByRole('button', { name: 'pubky' })
+          : screen.getByRole('button', { name: 'pubky tag (10 posts)' });
+      await user.click(tag);
+
+      const params = new URLSearchParams(window.location.search);
+      expect(params.get('view')).toBe(view);
+      expect(params.get('content')).toBe('all');
+      expect(params.get('tag')).toBe('pubky');
+      expect(mocks.stream).toHaveBeenLastCalledWith(expect.objectContaining({ streamId: 'timeline:all:all:pubky' }));
+      if (view === 'graph') {
+        expect(await screen.findByTestId('graph-projection')).toHaveTextContent('Topic contender');
+      } else {
+        const standings = screen.getByRole('list', { name: 'Idea standings' });
+        expect(within(standings).getAllByTestId('card')).toHaveLength(1);
+        expect(standings).toHaveTextContent('Topic contender');
+      }
+    } finally {
+      window.history.replaceState(previousState, '', previousUrl);
+    }
+  });
+
+  it.each(['Arena'])(
     'keeps %s visible and paused behind the post dialog',
     async (layout) => {
       const user = userEvent.setup();
       setMutedPost({ author: 'first', id: 'first:post', preview: 'First idea' });
       const { container } = render(<Arena />);
-      await user.click(screen.getByLabelText(layout));
+      await chooseView(layout);
       const card = screen.getByRole('button', { name: /Rank 1,.*First idea/ });
       expect(card).toHaveAttribute('aria-haspopup', 'dialog');
       expect(screen.queryByRole('button', { name: 'Open full post' })).not.toBeInTheDocument();
@@ -375,7 +423,7 @@ describe('Arena filters and topic standings', () => {
     expect(screen.getByRole('heading', { name: title })).toBeVisible();
   });
 
-  it('keeps the selected contender and filters when switching between graph and grid', async () => {
+  it('keeps the selected contender and filters when switching between Graph and Arena', async () => {
     const user = userEvent.setup();
     setMutedPost({ author: 'first', id: 'first:post', preview: 'First idea', tags: 5 });
     const first = mocks.ideas().ideas[0];
@@ -384,33 +432,33 @@ describe('Arena filters and topic standings', () => {
       error: null,
     });
     render(<Arena />);
-    await user.click(screen.getByLabelText('Graph'));
+    await chooseView('Graph');
     const graph = await screen.findByTestId('graph-projection');
     await user.click(within(graph).getByRole('button', { name: 'Second idea' }));
     expect(graph).toHaveAttribute('data-selected', 'second:post');
     expect(screen.queryByRole('dialog', { name: 'Original Post' })).not.toBeInTheDocument();
-    await user.click(screen.getByLabelText('Cards'));
+    await chooseView('Arena');
     expect(screen.getByRole('button', { name: /Rank 2,.*Second idea/ })).not.toHaveAttribute('aria-pressed');
-    expect(screen.getByRole('button', { name: 'Ranking: Most popular' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ranking: Popular' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Timeframe: This month' })).toBeInTheDocument();
-    await user.click(screen.getByLabelText('Graph'));
+    await chooseView('Graph');
     expect(await screen.findByTestId('graph-projection')).toHaveAttribute('data-selected', 'second:post');
   });
 
-  it.each(['Most active', 'Most posted'])(
+  it.each(['Active', 'Posted'])(
     'automatically switches to people for %s and restores a valid post ranking',
     async (ranking) => {
       const user = userEvent.setup();
       render(<Arena />);
-      await user.click(screen.getByRole('button', { name: 'Ranking: Most popular' }));
+      await user.click(screen.getByRole('button', { name: 'Ranking: Popular' }));
       await user.click(screen.getByRole('menuitem', { name: ranking }));
       expect(screen.getByRole('button', { name: 'Content: People' })).toBeInTheDocument();
       expect(mocks.people).toHaveBeenLastCalledWith(
-        expect.objectContaining({ metric: ranking === 'Most active' ? 'active' : 'posts', topic: 'pubky' }),
+        expect.objectContaining({ metric: ranking === 'Active' ? 'active' : 'posts', topic: 'pubky' }),
       );
       await user.click(screen.getByRole('button', { name: 'Content: People' }));
       await user.click(screen.getByRole('menuitem', { name: 'Posts' }));
-      expect(screen.getByRole('button', { name: 'Ranking: Most popular' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Ranking: Popular' })).toBeInTheDocument();
       expect(screen.queryByRole('list', { name: 'People standings' })).not.toBeInTheDocument();
     },
   );
@@ -435,34 +483,36 @@ describe('Arena filters and topic standings', () => {
     expect(screen.getByRole('menuitem', { name: 'Content' }).querySelector('svg')).toHaveClass('size-4');
     await user.click(screen.getByRole('menuitem', { name: 'People' }));
     expect(mocks.people).toHaveBeenLastCalledWith(expect.objectContaining({ metric: 'popular' }));
-    await user.click(screen.getByRole('button', { name: 'Ranking: Most popular' }));
+    await user.click(screen.getByRole('button', { name: 'Ranking: Popular' }));
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Most popular',
-      'Most active',
-      'Most replied',
-      'Most tagged',
-      'Most posted',
-      'Most reposted',
-      'Most recent',
+      'Popular',
+      'Active',
+      'Discussed',
+      'Tagged',
+      'Posted',
+      'Reposted',
+      'Recent',
+      'Undiscovered',
     ]);
   });
 
   it.each([
-    ['Most reposted', 'Content'],
-    ['Most recent', 'People'],
+    ['Reposted', 'Content'],
+    ['Recent', 'People'],
+    ['Undiscovered', 'Content'],
   ])('keeps every option visible and uses %s with %s', async (ranking, content) => {
     const user = userEvent.setup();
     render(<Arena />);
     await user.click(screen.getByRole('button', { name: 'Content: Content' }));
     await user.click(screen.getByRole('menuitem', { name: 'People' }));
-    await user.click(screen.getByRole('button', { name: 'Ranking: Most popular' }));
-    expect(screen.getAllByRole('menuitem')).toHaveLength(7);
+    await user.click(screen.getByRole('button', { name: 'Ranking: Popular' }));
+    expect(screen.getAllByRole('menuitem')).toHaveLength(8);
     await user.click(screen.getByRole('menuitem', { name: ranking }));
     expect(screen.getByRole('button', { name: `Content: ${content}` })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: `Ranking: ${ranking}` })).toBeInTheDocument();
   });
 
-  it('keeps Most replied in People mode and displays the authored reply count', async () => {
+  it('keeps Discussed in People mode and displays the authored reply count', async () => {
     mocks.people.mockReturnValue({
       users: [
         {
@@ -481,11 +531,11 @@ describe('Arena filters and topic standings', () => {
     });
     const user = userEvent.setup();
     render(<Arena />);
-    await user.click(screen.getByRole('button', { name: 'Ranking: Most popular' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Most replied' }));
+    await user.click(screen.getByRole('button', { name: 'Ranking: Popular' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Discussed' }));
     await user.click(screen.getByRole('button', { name: 'Content: Content' }));
     await user.click(screen.getByRole('menuitem', { name: 'People' }));
-    expect(screen.getByRole('button', { name: 'Ranking: Most replied' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ranking: Discussed' })).toBeInTheDocument();
     expect(mocks.people).toHaveBeenLastCalledWith(expect.objectContaining({ metric: 'replies' }));
     expect(
       within(screen.getByRole('list', { name: 'People standings' })).getByLabelText('8 replies'),
@@ -512,8 +562,8 @@ describe('Arena filters and topic standings', () => {
     });
     const user = userEvent.setup();
     render(<Arena />);
-    await user.click(screen.getByRole('button', { name: 'Ranking: Most popular' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Most active' }));
+    await user.click(screen.getByRole('button', { name: 'Ranking: Popular' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Active' }));
     const floor = screen.getByRole('list', { name: 'People standings' });
     const first = within(floor).getByRole('button', { name: 'Rank 1, Person. Show most popular post' });
     expect(first).toHaveAttribute('aria-pressed', 'true');
@@ -536,7 +586,7 @@ describe('Arena filters and topic standings', () => {
     expect(screen.getByText('Posts are hidden by your mute settings.')).toBeInTheDocument();
     expect(screen.queryByText('No posts found for this tag.')).not.toBeInTheDocument();
     expect(screen.queryByText('A hidden idea')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Muted' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show Muted' }));
     expect(screen.getByText('A hidden idea')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Hide muted' }));
     expect(screen.queryByText('A hidden idea')).not.toBeInTheDocument();
@@ -553,14 +603,14 @@ describe('Arena filters and topic standings', () => {
     render(<Arena />);
     expect(screen.getByRole('button', { name: /Rank 1,.*Visible idea/ })).toBeInTheDocument();
     expect(screen.queryByText('A hidden idea')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Muted' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show Muted' })).not.toBeInTheDocument();
   });
 
   it('does not blame muting when muted posts fall outside the timeframe', () => {
     setMutedPost({ indexedAt: Date.UTC(2000, 0, 1) });
     render(<Arena />);
     expect(screen.getByText('No posts found for this tag.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Muted' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show Muted' })).not.toBeInTheDocument();
   });
 
   it('waits for cached posts instead of flashing an empty state', () => {
@@ -570,29 +620,97 @@ describe('Arena filters and topic standings', () => {
     expect(screen.queryByText('No posts found for this tag.')).not.toBeInTheDocument();
   });
 
-  it('waits for the complete candidate scan before mounting standings', () => {
+  it('keeps early contenders mounted while later pages refine the ranking', () => {
     setMutedPost({ author: 'visible', id: 'visible:post', preview: 'Stable contender' });
     const loadMore = vi.fn();
     mocks.stream.mockReturnValue({ ...mocks.stream(), postIds: ['visible:post'], hasMore: true, loadMore });
     const { rerender } = render(<Arena />);
     expect(loadMore).toHaveBeenCalledOnce();
-    expect(screen.getByRole('status', { name: 'Loading Arena' })).toBeInTheDocument();
-    expect(screen.queryByRole('list', { name: 'Idea standings' })).not.toBeInTheDocument();
+    const standings = screen.getByRole('list', { name: 'Idea standings' });
+    expect(standings).toHaveTextContent('Stable contender');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
     mocks.stream.mockReturnValue({ ...mocks.stream(), loadingMore: true });
     mocks.ideas.mockReturnValue({ ...mocks.ideas(), loading: true });
     rerender(<Arena />);
-    expect(screen.getByRole('status', { name: 'Loading Arena' })).toBeInTheDocument();
-    expect(screen.queryByText('Stable contender')).not.toBeInTheDocument();
-
-    mocks.stream.mockReturnValue({ ...mocks.stream(), loadingMore: false, hasMore: false });
-    mocks.ideas.mockReturnValue({ ...mocks.ideas(), loading: false });
-    rerender(<Arena />);
-    const standings = screen.getByRole('list', { name: 'Idea standings' });
+    expect(screen.getByRole('list', { name: 'Idea standings' })).toBe(standings);
     expect(standings).toHaveTextContent('Stable contender');
+    expect(screen.queryByRole('status', { name: 'Loading Arena' })).not.toBeInTheDocument();
+
+    const laterLeader = {
+      ...mocks.ideas().ideas[0],
+      id: 'later:post',
+      author: 'later',
+      preview: 'Later leader',
+      tags: 99,
+    };
+    mocks.stream.mockReturnValue({
+      ...mocks.stream(),
+      postIds: ['visible:post', laterLeader.id],
+      loadingMore: false,
+      hasMore: false,
+    });
+    mocks.ideas.mockReturnValue({ ...mocks.ideas(), ideas: [...mocks.ideas().ideas, laterLeader], loading: false });
+    rerender(<Arena />);
+    expect(screen.getByRole('list', { name: 'Idea standings' })).toBe(standings);
+    expect(standings).toHaveTextContent('Stable contender');
+    expect(within(standings).getByRole('button', { name: /Rank 1,.*Later leader/ })).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Loading Arena' })).not.toBeInTheDocument();
     rerender(<Arena />);
     expect(screen.getByRole('list', { name: 'Idea standings' })).toBe(standings);
+  });
+
+  it('retains loaded contenders if a background page fails and offers retry', () => {
+    setMutedPost({ author: 'visible', id: 'visible:post', preview: 'Loaded contender' });
+    const refresh = vi.fn();
+    mocks.stream.mockReturnValue({ ...mocks.stream(), postIds: ['visible:post'], error: 'Network failed', refresh });
+    render(<Arena />);
+    expect(screen.getByRole('list', { name: 'Idea standings' })).toHaveTextContent('Loaded contender');
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not finish updating the ranking.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('continues loading image candidates across nonmatching pages until the timeframe boundary', async () => {
+    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useHotStore.setState({ reach: REACH.FRIENDS, hasUserSetReach: true });
+    setMutedPost({ id: 'friend:text', author: 'friend', preview: 'Text post' });
+    const textPost = mocks.ideas().ideas[0];
+    const loadMore = vi.fn();
+    mocks.stream.mockReturnValue({ ...mocks.stream(), postIds: [textPost.id], hasMore: true, loadMore });
+    const user = userEvent.setup();
+    const { rerender } = render(<Arena />);
+    await user.click(screen.getByRole('button', { name: 'Content: Content' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Images' }));
+    loadMore.mockClear();
+
+    const nextText = { ...textPost, id: 'another:text' };
+    mocks.stream.mockReturnValue({ ...mocks.stream(), postIds: [textPost.id, nextText.id] });
+    mocks.ideas.mockReturnValue({ ideas: [textPost, nextText], error: null, loading: false });
+    rerender(<Arena />);
+    expect(loadMore).toHaveBeenCalledOnce();
+    expect(screen.queryByText('No posts found for this tag.')).not.toBeInTheDocument();
+
+    mocks.stream.mockReturnValue({ ...mocks.stream(), loadingMore: true });
+    rerender(<Arena />);
+    loadMore.mockClear();
+    const image = { ...textPost, id: 'other:image', kind: 'image', preview: 'Image from another friend' };
+    mocks.stream.mockReturnValue({
+      ...mocks.stream(),
+      loadingMore: false,
+      postIds: [textPost.id, nextText.id, image.id],
+    });
+    mocks.ideas.mockReturnValue({ ideas: [textPost, nextText, image], error: null, loading: false });
+    rerender(<Arena />);
+    expect(loadMore).toHaveBeenCalledOnce();
+
+    loadMore.mockClear();
+    const old = { ...textPost, id: 'friend:old', indexedAt: Date.now() - 31 * 24 * 60 * 60 * 1000 };
+    mocks.stream.mockReturnValue({ ...mocks.stream(), postIds: [textPost.id, nextText.id, image.id, old.id] });
+    mocks.ideas.mockReturnValue({ ideas: [textPost, nextText, image, old], error: null, loading: false });
+    rerender(<Arena />);
+    expect(loadMore).not.toHaveBeenCalled();
+    expect(screen.getByRole('list', { name: 'Idea standings' })).toHaveTextContent('Image from another friend');
   });
 
   it.each([TIMEFRAME.THIS_MONTH, TIMEFRAME.ALL_TIME])('scans past deleted-only pages in %s', (timeframe) => {
@@ -608,13 +726,13 @@ describe('Arena filters and topic standings', () => {
   it('resets the temporary reveal after a topic change and when Reset is clicked', () => {
     setMutedPost();
     render(<Arena />);
-    fireEvent.click(screen.getByRole('button', { name: 'Muted' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show Muted' }));
     chooseAll();
     expect(screen.queryByText('A hidden idea')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Muted' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show Muted' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     expect(screen.queryByText('A hidden idea')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Muted' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show Muted' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     expect(screen.queryByText('A hidden idea')).not.toBeInTheDocument();
   });
@@ -640,7 +758,7 @@ describe('Arena filters and topic standings', () => {
     const selectedTag = screen.getByRole('group', { name: 'Selected tag' });
     const stack = within(selectedTag).getByTestId('arena-topic-taggers-topic0');
     expect(stack.children).toHaveLength(3);
-    expect(stack).not.toHaveTextContent(/\+/);
+    expect(stack).not.toHaveTextContent('+');
     expect(within(selectedTag).getByRole('button', { name: 'topic0 tag (662 posts)' })).not.toContainElement(stack);
     for (const tag of rawTags.slice(1)) {
       expect(screen.queryByTestId(`arena-topic-taggers-${tag.label}`)).not.toBeInTheDocument();
@@ -687,7 +805,7 @@ describe('Arena filters and topic standings', () => {
     });
     const { rerender } = render(<Arena />);
     expect(screen.getByTestId('arena-topic-taggers-pubky').children).toHaveLength(3);
-    expect(screen.getByTestId('arena-topic-taggers-pubky')).not.toHaveTextContent(/\+/);
+    expect(screen.getByTestId('arena-topic-taggers-pubky')).not.toHaveTextContent('+');
     expect(mocks.avatars).toHaveBeenLastCalledWith(['tagger0', 'tagger1', 'tagger2']);
 
     mocks.isMuted.mockImplementation((id) => id === 'tagger0');
@@ -716,14 +834,13 @@ describe('Arena filters and topic standings', () => {
   });
 
   it('keeps avatar loading limited to the arena view', async () => {
-    const user = userEvent.setup();
     mocks.hotTags.mockReturnValue({
       ...mocks.hotTags(),
       rawTags: [{ label: 'pubky', tagged_count: 20, taggers_count: 1, taggers_id: ['one'] }],
     });
     render(<Arena />);
     expect(screen.getByTestId('arena-topic-taggers-pubky')).toBeInTheDocument();
-    await user.click(screen.getByLabelText('Cards'));
+    await chooseView('Graph');
     expect(screen.queryByTestId('arena-topic-taggers-pubky')).not.toBeInTheDocument();
     expect(mocks.avatars).toHaveBeenLastCalledWith([]);
   });
@@ -733,14 +850,20 @@ describe('Arena filters and topic standings', () => {
     expect(mocks.stream).toHaveBeenLastCalledWith({
       streamId: 'timeline:all:all:pubky',
       limit: 50,
+      initialLimit: 10,
       includeMuted: true,
     });
     chooseAll();
-    expect(mocks.stream).toHaveBeenLastCalledWith({ streamId: 'timeline:all:all', limit: 50, includeMuted: true });
-    expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('all');
+    expect(mocks.stream).toHaveBeenLastCalledWith({
+      streamId: 'timeline:all:all',
+      limit: 50,
+      initialLimit: 10,
+      includeMuted: true,
+    });
+    expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('All');
     expect(screen.getByText('No posts found for these filters.')).toBeInTheDocument();
     expect(screen.getByTestId('arena-tag-connectors')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Most popular content tag' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Popular content tag' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Choose tag' }));
     fireEvent.click(
       within(screen.getByRole('list', { name: 'Top tags 1' })).getByRole('button', { name: 'pubky tag (10 posts)' }),
@@ -748,6 +871,7 @@ describe('Arena filters and topic standings', () => {
     expect(mocks.stream).toHaveBeenLastCalledWith({
       streamId: 'timeline:all:all:pubky',
       limit: 50,
+      initialLimit: 10,
       includeMuted: true,
     });
   });
@@ -763,50 +887,121 @@ describe('Arena filters and topic standings', () => {
     render(<Arena />);
     expect(mocks.stream).not.toHaveBeenCalled();
     chooseAll();
-    expect(mocks.stream).toHaveBeenLastCalledWith({ streamId: 'timeline:all:all', limit: 50, includeMuted: true });
+    expect(mocks.stream).toHaveBeenLastCalledWith({
+      streamId: 'timeline:all:all',
+      limit: 50,
+      initialLimit: 10,
+      includeMuted: true,
+    });
     expect(screen.getByText('No posts found for these filters.')).toBeInTheDocument();
   });
 
   it('retains All across content, timeframe, and reach changes, and Reset returns to the top tag', async () => {
     const user = userEvent.setup();
     useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useHotStore.setState({ reach: REACH.ALL, hasUserSetReach: true });
     render(<Arena />);
     chooseAll();
     await user.click(screen.getByRole('button', { name: 'Content: Content' }));
     await user.click(screen.getByRole('menuitem', { name: 'Posts' }));
-    expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('all');
+    expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('All');
     await user.click(screen.getByRole('button', { name: 'Timeframe: This month' }));
     await user.click(screen.getByRole('menuitem', { name: 'All time' }));
     expect(mocks.stream).toHaveBeenLastCalledWith({
       streamId: 'total_engagement:all:all',
       limit: 24,
+      initialLimit: 10,
       includeMuted: true,
     });
-    await user.click(screen.getByRole('button', { name: 'Reach: From everyone' }));
+    await user.click(screen.getByRole('button', { name: 'Reach: Everyone' }));
     await user.click(screen.getByRole('radio', { name: 'My network' }));
     expect(mocks.stream).toHaveBeenLastCalledWith({
       streamId: 'total_engagement:wot:all',
       limit: 24,
+      initialLimit: 10,
       includeMuted: true,
     });
-    expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('all');
+    expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('All');
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('pubky');
     expect(mocks.stream).toHaveBeenLastCalledWith({
-      streamId: 'timeline:all:all:pubky',
+      streamId: 'timeline:friends:all:pubky',
       limit: 50,
+      initialLimit: 10,
       includeMuted: true,
     });
   });
 
-  it('defaults a small network to From everyone', () => {
+  it.each([false, true])(
+    'preserves the selected tag when friends have a different top tag (mobile=%s)',
+    async (isMobile) => {
+      mocks.isMobile.mockReturnValue(isMobile);
+      useAuthStore.setState({ currentUserPubky: 'viewer' });
+      useHotStore.setState({ reach: REACH.ALL, hasUserSetReach: true });
+      mocks.hotTags.mockImplementation(() => {
+        const label = useHotStore.getState().reach === REACH.FRIENDS ? 'ai' : 'pubky';
+        return {
+          tags: [{ name: label, count: 10 }],
+          rawTags: [{ label, tagged_count: 10, taggers_count: 1, taggers_id: [] }],
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        };
+      });
+      const user = userEvent.setup();
+      render(<Arena mobileFiltersOpen={isMobile} />);
+      expect(mocks.stream).toHaveBeenLastCalledWith(expect.objectContaining({ streamId: 'timeline:all:all:pubky' }));
+      await user.click(screen.getByRole('button', { name: 'Reach: Everyone' }));
+      await user.click(screen.getByRole('radio', { name: 'Friends' }));
+      expect(screen.getByRole('button', { name: 'Reach: Friends' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Choose tag' })).toHaveTextContent('pubky');
+      expect(mocks.stream).toHaveBeenLastCalledWith(
+        expect.objectContaining({ streamId: 'timeline:friends:all:pubky' }),
+      );
+    },
+  );
+
+  it('defaults signed-in Arena to Friends without waiting for profile stats', () => {
     useAuthStore.setState({ currentUserPubky: 'viewer' });
     useHotStore.setState({ reach: REACH.NETWORK, hasUserSetReach: false });
-    mocks.profileStats.mockReturnValue({ stats: { followers: 1, following: 1 }, isLoading: false });
+    mocks.profileStats.mockReturnValue({ stats: { followers: 0, following: 0 }, isLoading: true });
 
     render(<Arena />);
 
-    expect(screen.getByRole('button', { name: 'Reach: From everyone' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reach: Friends' })).toBeInTheDocument();
+    expect(mocks.stream).toHaveBeenLastCalledWith(expect.objectContaining({ streamId: 'timeline:friends:all:pubky' }));
+  });
+
+  it('defaults signed-out Arena to Everyone even with Network saved', () => {
+    useHotStore.setState({ reach: REACH.NETWORK, hasUserSetReach: true });
+    render(<Arena />);
+    expect(screen.getByRole('button', { name: 'Reach: Everyone' })).toBeInTheDocument();
+    expect(mocks.stream).toHaveBeenLastCalledWith(expect.objectContaining({ streamId: 'timeline:all:all:pubky' }));
+  });
+
+  it('resets signed-in Arena to Friends after selecting Network', async () => {
+    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useHotStore.setState({ reach: REACH.NETWORK, hasUserSetReach: true });
+    const user = userEvent.setup();
+    render(<Arena />);
+    expect(screen.getByRole('button', { name: 'Reach: My network' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reset filters' }));
+    expect(screen.getByRole('button', { name: 'Reach: Friends' })).toBeInTheDocument();
+    expect(useHotStore.getState().hasUserSetReach).toBe(false);
+  });
+
+  it('honors an explicit Network link for signed-in viewers', () => {
+    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    const previousUrl = window.location.href;
+    const previousState = window.history.state;
+    window.history.replaceState({}, '', '/arena?reach=network&tag=pubky');
+    try {
+      render(<Arena />);
+      expect(screen.getByRole('button', { name: 'Reach: My network' })).toBeInTheDocument();
+      expect(mocks.stream).toHaveBeenLastCalledWith(expect.objectContaining({ streamId: 'timeline:wot:all:pubky' }));
+    } finally {
+      window.history.replaceState(previousState, '', previousUrl);
+    }
   });
 
   it('offers everyone when the selected reach has no topics', async () => {
@@ -819,7 +1014,7 @@ describe('Arena filters and topic standings', () => {
 
     expect(screen.getByText('No topics in this window. Try a wider timeframe or reach.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show from everyone' }));
-    expect(screen.getByRole('button', { name: 'Reach: From everyone' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reach: Everyone' })).toBeInTheDocument();
   });
 
   it('keeps an explicitly selected network reach for a small network', () => {
@@ -829,6 +1024,6 @@ describe('Arena filters and topic standings', () => {
 
     render(<Arena />);
 
-    expect(screen.getByRole('button', { name: 'Reach: From my network' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reach: My network' })).toBeInTheDocument();
   });
 });

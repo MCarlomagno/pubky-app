@@ -42,7 +42,7 @@ export function PostContentBase({
     return isLoading ? <PostContentBaseSkeleton /> : <PostUnavailable message={'Post not found.'} />;
   }
 
-  const isDeleted = isPostDeleted(postDetails.content);
+  const isDeleted = isPostDeleted(postDetails);
   const hasContent = postDetails.content.trim().length > 0;
   const isBlurred = postDetails.is_blurred;
   const isArticle = postDetails.kind === 'long' && isArticleContent(postDetails.content);
@@ -61,6 +61,7 @@ export function PostContentBase({
       <LockedPostContent
         showFullContent={showFullContent}
         mediaVariant={mediaVariant}
+        key={postDetails.lock}
         content={postDetails.content}
         lock={postDetails.lock}
         postId={postId}
@@ -80,6 +81,7 @@ export function PostContentBase({
         localAttachments={localAttachments}
         {...(mediaVariant === 'cards' ? { presentation: 'cards' as const } : {})}
         className={className}
+        textClassName={textClassName}
       />
     );
 

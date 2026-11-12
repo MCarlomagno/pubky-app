@@ -28,7 +28,9 @@ interface ArenaFilterMenuProps<T extends string> {
   onChange: (value: T) => void;
   separatorAfter?: T;
   lowercase?: boolean;
+  iconOnly?: boolean | 'mobile';
   className?: string;
+  menuClassName?: string;
 }
 
 /** Collection picker presentation, composed from the same native menu and button atoms. */
@@ -39,7 +41,9 @@ export function ArenaFilterMenu<T extends string>({
   onChange,
   separatorAfter,
   lowercase = false,
+  iconOnly = false,
   className = '',
+  menuClassName,
 }: ArenaFilterMenuProps<T>) {
   const [open, setOpen] = useState(false);
   const active = options.find((option) => option.value === value) ?? options[0];
@@ -52,13 +56,19 @@ export function ArenaFilterMenu<T extends string>({
           className={`w-auto focus-visible:border-border focus-visible:ring-0 ${className}`}
           aria-label={`${label}: ${active.label}`}
         >
-          <Typography as="span" overrideDefaults>
-            {lowercase ? active.label.toLowerCase() : active.label}
-          </Typography>
+          {iconOnly !== true && (
+            <Typography as="span" overrideDefaults className={iconOnly === 'mobile' ? 'hidden lg:inline' : undefined}>
+              {lowercase ? active.label.toLowerCase() : active.label}
+            </Typography>
+          )}
           <ChevronDown className="size-3.5" aria-hidden="true" />
         </SidebarButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-70" aria-label={label}>
+      <DropdownMenuContent
+        align={iconOnly ? 'end' : 'start'}
+        className={cn(iconOnly ? 'w-40' : 'w-70', menuClassName)}
+        aria-label={label}
+      >
         <Container overrideDefaults className="flex w-full flex-col gap-3">
           {options.map(
             ({ value: optionValue, label: optionLabel, icon: Icon, indicators, disabled, nested }, index) => (

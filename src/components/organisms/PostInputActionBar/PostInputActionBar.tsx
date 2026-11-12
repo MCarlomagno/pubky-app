@@ -1,16 +1,20 @@
 'use client';
 
 import * as React from 'react';
-import { Image, Loader2, Lock, LockOpen, Newspaper, Send, Smile } from 'lucide-react';
+import { Expand, Image, Info, Loader2, Lock, LockOpen, Newspaper, Send, Shrink, Smile } from 'lucide-react';
 import { Button } from '@/atoms/Button/Button';
 import { Container } from '@/atoms/Container/Container';
+import { Popover, PopoverContent, PopoverTrigger } from '@/atoms/Popover/Popover';
 import { Switch } from '@/atoms/Switch/Switch';
 import { Typography } from '@/atoms/Typography/Typography';
 import { useIsMobile } from '@/hooks/useIsMobile/useIsMobile';
 import { cn } from '@/libs/utils/utils';
+import { LocksRegionNotice } from '@/molecules/LocksRegionNotice/LocksRegionNotice';
 import type { PostInputActionBarProps } from './PostInputActionBar.types';
 
 const COMMON_BUTTON_PROPS = { variant: 'secondary', size: 'sm' } as const;
+const LOCK_HELP_HEADING = 'Sell your content';
+const LOCK_HELP_INFO = 'Let people pay to unlock the value you create. Add content first, then switch on the lock.';
 
 interface ActionButtonContentProps {
   Icon: React.ComponentType<{
@@ -35,6 +39,8 @@ export function PostInputActionBar({
   hideArticleButton,
   isArticle,
   lockSwitch,
+  leadingContent,
+  fullscreen,
 }: PostInputActionBarProps) {
   const isMobile = useIsMobile();
   const getButtonDataCy = (ariaLabel: string) => `post-input-action-bar-${ariaLabel.toLowerCase().replace(' ', '-')}`;
@@ -48,6 +54,7 @@ export function PostInputActionBar({
       overrideDefaults
     >
       <Container className="flex items-center gap-2" overrideDefaults>
+        {leadingContent}
         {!isArticle ? (
           <Button
             data-cy={getButtonDataCy('Add emoji')}
@@ -81,6 +88,18 @@ export function PostInputActionBar({
             <ActionButtonContent Icon={Newspaper} />
           </Button>
         ) : null}
+        {fullscreen ? (
+          <Button
+            data-cy="post-input-action-bar-fullscreen"
+            {...COMMON_BUTTON_PROPS}
+            onClick={fullscreen.onToggle}
+            disabled={isSubmitting}
+            aria-label={fullscreen.isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            aria-pressed={fullscreen.isFullscreen}
+          >
+            <ActionButtonContent Icon={fullscreen.isFullscreen ? Shrink : Expand} />
+          </Button>
+        ) : null}
         {lockSwitch ? (
           <Container className="flex h-8 items-center gap-2 rounded-full bg-secondary px-3 shadow-xs" overrideDefaults>
             <ActionButtonContent Icon={lockSwitch.checked ? Lock : LockOpen} />
@@ -92,6 +111,35 @@ export function PostInputActionBar({
               aria-label="Lock content"
               className="data-[state=unchecked]:bg-accent"
             />
+            {lockSwitch.regionNotice ? <LocksRegionNotice variant="icon" cause={lockSwitch.regionNotice} /> : null}
+            {/* TODO: share this info popover with the `icon` variant of `LocksRegionNotice`, which it mirrors. */}
+            {lockSwitch.showHelp && !lockSwitch.regionNotice ? (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-6 text-muted-foreground"
+                    aria-label={LOCK_HELP_HEADING}
+                    data-testid="lock-switch-help"
+                  >
+                    <Info aria-hidden />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent side="top" align="start" sideOffset={6} className="flex flex-col gap-2 p-3">
+                  <Typography overrideDefaults className="text-sm font-bold text-popover-foreground">
+                    {LOCK_HELP_HEADING}
+                  </Typography>
+                  <Typography
+                    overrideDefaults
+                    className="text-sm text-popover-foreground"
+                    data-testid="lock-switch-help-info"
+                  >
+                    {LOCK_HELP_INFO}
+                  </Typography>
+                </PopoverContent>
+              </Popover>
+            ) : null}
           </Container>
         ) : null}
       </Container>
@@ -100,7 +148,7 @@ export function PostInputActionBar({
           data-cy={getButtonDataCy(postButtonAriaText)}
           {...COMMON_BUTTON_PROPS}
           onClick={onPostClick}
-          disabled={isPostDisabled || !onPostClick}
+          disabled={isSubmitting || isPostDisabled || !onPostClick}
           aria-label={postButtonAriaText}
           variant={'default'}
           size={isMobile ? 'default' : 'sm'}

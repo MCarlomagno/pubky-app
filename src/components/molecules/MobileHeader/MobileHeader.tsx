@@ -6,6 +6,7 @@ import { Container } from '@/atoms/Container/Container';
 import { CONTENT_GUTTER_CLASS } from '@/config/layoutClasses';
 import { usePublicRoute } from '@/hooks/usePublicRoute/usePublicRoute';
 import { cn } from '@/libs/utils/utils';
+import { selectDisplayUserPubky } from '@/stores/auth/auth.selectors';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { Logo } from '../Logo/Logo';
 
@@ -14,6 +15,7 @@ export interface MobileHeaderProps {
   onRightIconClick?: () => void;
   showLeftButton?: boolean;
   showRightButton?: boolean;
+  rightContent?: React.ReactNode;
   hasGradientBackground?: boolean;
   fixed?: boolean;
   containerClassName?: string;
@@ -29,11 +31,12 @@ export function MobileHeader({
   onRightIconClick,
   showLeftButton = true,
   showRightButton = true,
+  rightContent,
   hasGradientBackground = true,
   fixed = false,
   containerClassName,
 }: MobileHeaderProps) {
-  const isAuthenticated = useAuthStore((state) => Boolean(state.currentUserPubky));
+  const isAuthenticated = useAuthStore((state) => Boolean(selectDisplayUserPubky(state)));
   const setShowSignInDialog = useAuthStore((state) => state.setShowSignInDialog);
   const { isPublicExploreRoute } = usePublicRoute();
   // Layout filters drawer: signed-in users and guests on explore/public routes (/home, /post/..., etc.)
@@ -60,7 +63,13 @@ export function MobileHeader({
       >
         <SideSlot>
           {showLeftIcon ? (
-            <Button variant="ghost" size="icon" onClick={onLeftIconClick} aria-label="Open filters">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onLeftIconClick}
+              aria-label="Open filters"
+              data-cy="mobile-header-left-btn"
+            >
               <SlidersHorizontal className="size-6" />
             </Button>
           ) : null}
@@ -68,8 +77,10 @@ export function MobileHeader({
 
         <Logo />
 
-        {/* Right icon - always Lightbulb; action depends on auth */}
-        {showRightButton ? (
+        {/* Custom page controls take precedence over the default right action. */}
+        {rightContent ? (
+          <SideSlot>{rightContent}</SideSlot>
+        ) : showRightButton ? (
           <Button
             variant="ghost"
             size="icon"
@@ -82,6 +93,7 @@ export function MobileHeader({
               onRightIconClick?.();
             }}
             aria-label={rightButtonLabel}
+            data-cy="mobile-header-right-btn"
           >
             <Lightbulb className="size-6" />
           </Button>

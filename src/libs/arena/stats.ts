@@ -10,6 +10,7 @@ export function arenaPostRankingStats(
   metric: ArenaMetric,
 ): ArenaStatValue[] {
   if (metric === 'newest') return [];
+  if (metric === 'gems') return [{ kind: 'popular', count: getArenaPopularityScore(idea) }];
   return [{ kind: metric, count: metric === 'popular' ? getArenaPopularityScore(idea) : idea[metric] }];
 }
 

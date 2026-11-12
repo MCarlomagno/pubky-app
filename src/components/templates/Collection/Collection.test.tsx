@@ -40,7 +40,11 @@ vi.mock('@/organisms/Collections/CollectionsSections/CollectionsSections', () =>
 }));
 
 vi.mock('@/organisms/ContentLayout/ContentLayout', () => ({
-  ContentLayout: ({ children }: { children: ReactNode }) => <div data-testid="content-layout">{children}</div>,
+  ContentLayout: ({ children, className }: { children: ReactNode; className?: string }) => (
+    <div data-testid="content-layout" className={className}>
+      {children}
+    </div>
+  ),
 }));
 
 // ---------------------------------------------------------------------------
@@ -142,10 +146,9 @@ describe('Collection (template)', () => {
     expect(mockUsePostDetails).toHaveBeenCalledWith('garbage', { enabled: false });
   });
 
-  it('matches the snapshot for the resolved collection state', () => {
-    setPostDetails(COLLECTION_CONTENT, false);
+  it('keeps bottom clearance for the floating action button on mobile only', () => {
+    render(<Collection postId={COMPOSITE} />);
 
-    const { container } = render(<Collection postId={COMPOSITE} />);
-    expect(container.firstChild).toMatchSnapshot();
+    expect(screen.getByTestId('content-layout')).toHaveClass('pb-44', 'lg:pb-12');
   });
 });

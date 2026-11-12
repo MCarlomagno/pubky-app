@@ -5,14 +5,14 @@ import { ErrorService } from '@/libs/error/error.types';
 import { Logger } from '@/libs/logger/logger';
 import { ChatwootService } from '@/services/chatwoot/chatwoot';
 import { CHATWOOT_FEEDBACK_MESSAGE_PREFIX, CHATWOOT_INBOX_IDS } from '@/services/chatwoot/chatwoot.constants';
-import { buildChatwootEmail, extractSourceId } from '@/services/chatwoot/chatwoot.utils';
+import { buildAnonymousChatwootIdentity, extractSourceId } from '@/services/chatwoot/chatwoot.utils';
 import type { TFeedbackSubmitInput } from './feedback.types';
 
 /**
  * Feedback application service.
  *
  * Orchestrates feedback submission workflow:
- * 1. Builds email from pubky
+ * 1. Creates an anonymous contact identity
  * 2. Determines inbox ID for feedback
  * 3. Formats message with feedback prefix
  * 4. Calls Chatwoot service to create contact and conversation
@@ -37,7 +37,7 @@ export class FeedbackApplication {
    * Submit feedback to Chatwoot
    *
    * Orchestrates the feedback submission by:
-   * 1. Building email from pubky
+   * 1. Creating an anonymous contact identity
    * 2. Creating or finding contact in Chatwoot
    * 3. Creating conversation with formatted message
    *
@@ -47,10 +47,10 @@ export class FeedbackApplication {
    * @param params.name - User's display name
    * @throws AppError if submission fails
    */
-  static async submit({ pubky, comment, name }: TFeedbackSubmitInput): Promise<void> {
+  static async submit({ comment }: TFeedbackSubmitInput): Promise<void> {
     try {
-      // Build email from pubky
-      const email = buildChatwootEmail(pubky);
+      // The request does not prove account ownership; never attach it to a claimed account.
+      const { email, name: contactName } = buildAnonymousChatwootIdentity();
 
       // Get inbox ID for feedback
       const inboxId = CHATWOOT_INBOX_IDS.FEEDBACK;
@@ -59,13 +59,18 @@ export class FeedbackApplication {
       const content = this.formatMessageContent(comment);
 
       // Create or find contact in Chatwoot
-      const contact = await ChatwootService.createOrFindContact(email, name, inboxId);
+      const contact = await ChatwootService.createOrFindContact(email, contactName, inboxId);
 
       // Extract source ID (validates inbox associations)
       const sourceId = extractSourceId(contact, email);
 
       // Create conversation with formatted message
-      await ChatwootService.createConversation(sourceId, contact.id, inboxId, content);
+      await ChatwootService.createConversation(
+        sourceId,
+        contact.id,
+        inboxId,
+        `Anonymous submission. Sender identity has not been verified.\n\n${content}`,
+      );
     } catch (error) {
       // Log error for observability
       if (error instanceof AppError) {

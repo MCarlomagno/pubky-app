@@ -1,11 +1,10 @@
 'use client';
 import { useState } from 'react';
-import { ArrowLeft, CircleUserRound, ExternalLink, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { ArrowLeft, Check, CircleUserRound, ExternalLink, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { POST_ROUTES, PROFILE_ROUTES } from '@/app/routes';
 import { Button } from '@/atoms/Button/Button';
 import { Card } from '@/atoms/Card/Card';
 import { Container } from '@/atoms/Container/Container';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/atoms/Dialog/Dialog';
 import { Label } from '@/atoms/Label/Label';
 import { Link } from '@/atoms/Link/Link';
 import { useAwards } from '@/hooks/useAwards/useAwards';
@@ -13,6 +12,7 @@ import { useUserProfile } from '@/hooks/useUserProfile/useUserProfile';
 import { type AwardReceipt, badgeById, type BadgeId } from '@/libs/awards/awards';
 import { isAwardVisible } from '@/libs/awards/visibility';
 import type { Pubky } from '@/models/models.types';
+import { ArenaBackdrop } from '../Arena/ArenaBackdrop';
 import { AwardArt } from './AwardArt';
 import styles from './Awards.module.css';
 
@@ -31,33 +31,54 @@ function UserIssuer({ user }: { user: string }) {
 export function AwardActions({
   award,
   awards,
-  back,
   details,
 }: {
   award: AwardReceipt;
   awards: ReturnType<typeof useAwards>;
-  back?: () => void;
   details?: () => void;
 }) {
   const [confirmHide, setConfirmHide] = useState(false);
-  if (!awards.isOwn && !back) return null;
+  if (!awards.isOwn) return null;
   const status = awards.state?.choices[award.id];
   const worn = awards.state?.worn.includes(award.id);
   const loadingAction = awards.choiceLoading?.id === award.id ? awards.choiceLoading.action : undefined;
   const wearingLoading = loadingAction === 'wear' || loadingAction === 'remove';
   const hidingLoading = loadingAction === 'hide' || loadingAction === 'show';
   const disabled = awards.busy || awards.pending || !!loadingAction;
+  if (confirmHide)
+    return (
+      <section aria-label="Hide award confirmation" className="w-full space-y-4 rounded-md bg-card p-6">
+        <h3 className="font-semibold">Hide ‘{badgeById(award.badge).name}’?</h3>
+        <p className="text-sm text-muted-foreground">
+          This removes it from your public awards and profile across the platform. You can later choose to make it
+          visible again.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button autoFocus variant="secondary" size="sm" onClick={() => setConfirmHide(false)}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={() => {
+              setConfirmHide(false);
+              void awards.choose(award, 'hide');
+            }}
+          >
+            Hide
+          </Button>
+        </div>
+      </section>
+    );
   return (
-    <div
-      className={details ? 'flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center justify-between gap-3'}
-    >
+    <div className={details ? 'flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center justify-center gap-3'}>
       {details && (
         <Button size="sm" variant="secondary" onClick={details}>
           <Eye className="size-4" aria-hidden="true" /> Details
         </Button>
       )}
       {awards.isOwn && (
-        <div className={details ? 'contents' : 'flex flex-wrap gap-2'}>
+        <div className={details ? 'contents' : 'flex flex-wrap justify-center gap-2'}>
           {isAwardVisible(status) && (
             <Button
               size="sm"
@@ -93,38 +114,6 @@ export function AwardActions({
           </Button>
         </div>
       )}
-      <div className={details ? 'contents' : 'ml-auto flex flex-wrap gap-2'}>
-        {back && (
-          <Button variant="ghost" size="sm" onClick={back}>
-            <ArrowLeft className="size-4" aria-hidden="true" /> All awards
-          </Button>
-        )}
-      </div>
-      <Dialog open={confirmHide} onOpenChange={setConfirmHide}>
-        <DialogContent className="w-xl" hiddenTitle="Hide award?">
-          <DialogHeader>
-            <DialogTitle>Hide ‘{badgeById(award.badge).name}’?</DialogTitle>
-          </DialogHeader>
-          <p className="text-base text-muted-foreground">
-            This removes it from your public awards and profile across the platform. You can later choose to make it
-            visible again.
-          </p>
-          <DialogFooter>
-            <Button variant="secondary" onClick={() => setConfirmHide(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={disabled}
-              onClick={() => {
-                setConfirmHide(false);
-                void awards.choose(award, 'hide');
-              }}
-            >
-              Hide
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
@@ -142,105 +131,130 @@ export function AwardDetails({
   showRecipient?: boolean;
 }) {
   const definition = badgeById(badge);
+  const unearned = !award && !awards.state?.awards.some((received) => received.badge === badge);
+  const detailsColumns =
+    award?.postId && showRecipient ? 'grid-cols-5' : award?.postId || showRecipient ? 'grid-cols-4' : 'grid-cols-3';
   return (
-    <div className="space-y-4">
-      <Card className="items-center gap-0 rounded-md px-6 text-center">
-        <AwardArt badge={badge} size={220} className={`${styles.detailArt} size-44 sm:size-52`} />
-        <h3 className="mt-2 text-2xl font-semibold">{definition.name}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">{definition.description}</p>
-      </Card>
-      <Container display="grid" className="gap-4">
-        {!award && (
-          <div className="min-w-0 text-sm wrap-break-word">
-            <p className="mb-1 text-xs font-semibold text-muted-foreground">HOW IT’S EARNED</p>
-            {definition.criteria}
+    <div className="relative isolate flex flex-col gap-4">
+      <div className={styles.detailBackdrop}>
+        <ArenaBackdrop />
+      </div>
+      <Button variant="ghost" size="sm" className="self-start" onClick={back}>
+        <ArrowLeft className="size-4" aria-hidden="true" /> All awards
+      </Button>
+      <div className="mx-auto w-full max-w-lg space-y-4 text-center">
+        <Card className="items-center gap-0 rounded-md bg-transparent px-6 text-center shadow-none">
+          <div className={styles.detailArtShadow}>
+            <AwardArt
+              badge={badge}
+              size={330}
+              className={`${styles.detailArt} size-66 sm:size-78`}
+              unearned={unearned}
+            />
           </div>
-        )}
-        {award && (
-          <div className="flex min-w-0 flex-col gap-4">
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-              <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                <dt>Date</dt>
-              </Label>
-              <dd>{new Date(award.issuedAt).toLocaleDateString()}</dd>
-              <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                <dt>Status</dt>
-              </Label>
-              <dd className="flex items-center gap-2 capitalize">
-                {awards.state?.worn.includes(award.id)
-                  ? 'Wearing'
-                  : isAwardVisible(awards.state?.choices[award.id])
-                    ? 'Received'
-                    : 'Hidden'}
-                {!isAwardVisible(awards.state?.choices[award.id]) && <EyeOff className="size-3" aria-hidden="true" />}
-              </dd>
-              <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                <dt>Awarded by</dt>
-              </Label>
-              <dd>
-                <AwardIssuer award={award} />
-              </dd>
-              {showRecipient && (
-                <>
-                  <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                    <dt>Awarded to</dt>
-                  </Label>
-                  <dd>
-                    <UserIssuer user={award.recipient} />
-                  </dd>
-                </>
-              )}
-              <Label
-                asChild
-                className="self-start pt-1 text-xs font-medium tracking-wide text-muted-foreground uppercase"
-              >
-                <dt>Why</dt>
-              </Label>
-              <dd className="min-w-0 wrap-break-word">
-                {award.source === 'arena' ? definition.achievement : award.reason}
-              </dd>
-              {award.postId && (
-                <>
-                  <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                    <dt>Source</dt>
-                  </Label>
-                  <dd>
-                    <Link
-                      className="text-[length:inherit] no-underline"
-                      href={`${POST_ROUTES.POST}/${award.postId.replace(':', '/')}`}
-                    >
-                      See contribution
-                    </Link>
-                  </dd>
-                </>
-              )}
-            </dl>
-            <div className="flex flex-wrap gap-4 text-sm empty:hidden">
-              {award.artifact && (
-                <Link
-                  className="inline-flex items-center gap-1 text-[length:inherit] no-underline"
-                  href={award.artifact}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  What they made <ExternalLink className="size-3" />
-                </Link>
-              )}
+          <h3 className="mt-2 text-2xl font-semibold">{definition.name}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {unearned ? definition.unearnedDescription : definition.description}
+          </p>
+        </Card>
+        <Container display="grid" className="gap-4">
+          {!award && (
+            <div className="min-w-0 text-sm wrap-break-word">
+              <p className="mb-1 text-xs font-semibold text-muted-foreground">HOW TO EARN</p>
+              {definition.criteria}
             </div>
+          )}
+          {award && (
+            <div className="flex min-w-0 flex-col gap-4">
+              <dl
+                className={`grid ${detailsColumns} gap-x-4 gap-y-8 text-sm [&_dt]:justify-center [&>div]:min-w-0 [&>div]:space-y-1 [&>div]:wrap-break-word`}
+              >
+                <div>
+                  <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    <dt>Date</dt>
+                  </Label>
+                  <dd>{new Date(award.issuedAt).toLocaleDateString()}</dd>
+                </div>
+                <div>
+                  <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    <dt>Status</dt>
+                  </Label>
+                  <dd className="flex items-center justify-center gap-2 capitalize">
+                    {awards.state?.worn.includes(award.id) ? (
+                      <CircleUserRound className="size-4 shrink-0 text-brand" aria-hidden="true" />
+                    ) : isAwardVisible(awards.state?.choices[award.id]) ? (
+                      <Check className="size-4 shrink-0 text-brand" aria-hidden="true" />
+                    ) : (
+                      <EyeOff className="size-4 shrink-0 text-brand" aria-hidden="true" />
+                    )}
+                    {awards.state?.worn.includes(award.id)
+                      ? 'Wearing'
+                      : isAwardVisible(awards.state?.choices[award.id])
+                        ? 'Received'
+                        : 'Hidden'}
+                  </dd>
+                </div>
+                <div>
+                  <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    <dt>Awarded by</dt>
+                  </Label>
+                  <dd>
+                    <AwardIssuer award={award} />
+                  </dd>
+                </div>
+                {award.postId && (
+                  <div>
+                    <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      <dt>Source</dt>
+                    </Label>
+                    <dd>
+                      <Link
+                        className="text-[length:inherit] no-underline"
+                        href={`${POST_ROUTES.POST}/${award.postId.replace(':', '/')}`}
+                      >
+                        See contribution
+                      </Link>
+                    </dd>
+                  </div>
+                )}
+                {showRecipient && (
+                  <div>
+                    <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      <dt>Awarded to</dt>
+                    </Label>
+                    <dd>
+                      <UserIssuer user={award.recipient} />
+                    </dd>
+                  </div>
+                )}
+                <div className="col-span-full">
+                  <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    <dt>Why</dt>
+                  </Label>
+                  <dd>{award.source === 'arena' ? definition.achievement : award.reason}</dd>
+                </div>
+              </dl>
+              <div className="flex flex-wrap justify-center gap-4 text-sm empty:hidden">
+                {award.artifact && (
+                  <Link
+                    className="inline-flex items-center gap-1 text-[length:inherit] no-underline"
+                    href={award.artifact}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    What they made <ExternalLink className="size-3" />
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
+        </Container>
+        {award && awards.isOwn && (
+          <div className="pt-4">
+            <AwardActions award={award} awards={awards} />
           </div>
         )}
-      </Container>
-      {award ? (
-        <div className="pt-4">
-          <AwardActions award={award} awards={awards} back={back} />
-        </div>
-      ) : (
-        <div className="flex justify-end pt-4">
-          <Button variant="ghost" size="sm" onClick={back}>
-            <ArrowLeft className="size-4" aria-hidden="true" /> All awards
-          </Button>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -173,6 +173,11 @@ export const getLockServer = (): string | undefined => getRuntimeConfig().lockSe
 
 // Optional Paykit Server address for the creator's payout setup (undefined = Locks disabled).
 export const getPaykitServerUrl = (): string | undefined => getRuntimeConfig().paykitServerUrl;
+/** The `SELECTOR=MODE` list of regions where paid unlocks are held; `undefined` = no region check. */
+export const getRegionModes = (): string | undefined => getRuntimeConfig().regionModes;
+
+// Cypress E2E only: the stubbed Lock Server origin (undefined = the real Locks SDK).
+export const getE2eLocksStubUrl = (): string | undefined => getRuntimeConfig().e2eLocksStubUrl;
 
 // Optional observability tier (absent DSN = Sentry disabled; rates fall back to schema defaults).
 export const getPulseClientKey = (): string | undefined => getRuntimeConfig().pulseClientKey;
@@ -197,6 +202,8 @@ export const getTtlBatchIntervalMs = (): number => getRuntimeConfig().ttlBatchIn
 export const getTtlPostMaxBatchSize = (): number => getRuntimeConfig().ttlPostMaxBatchSize;
 export const getTtlUserMaxBatchSize = (): number => getRuntimeConfig().ttlUserMaxBatchSize;
 export const getTtlRetryDelayMs = (): number => getRuntimeConfig().ttlRetryDelayMs;
+/** Indexing protection after a local profile write, independent of the normal refresh TTL. */
+export const getProfileLocalEditTtlMs = (): number => getRuntimeConfig().profileLocalEditTtlMs;
 export const getModerationId = (): string | undefined => getRuntimeConfig().moderationId;
 export const getModeratedTags = (): string[] => getRuntimeConfig().moderatedTags;
 export const getExchangeRateApi = (): string => getRuntimeConfig().exchangeRateApi;
@@ -206,6 +213,10 @@ export const getPlausibleDomain = (): string | undefined => getRuntimeConfig().p
 export const getPlausibleScriptUrl = (): string | undefined => getRuntimeConfig().plausibleScriptUrl;
 /** Pubky Passport signer origin; `undefined` disables every "Continue with Google" entry point. */
 export const getPassportUrl = (): string | undefined => getRuntimeConfig().passportUrl;
+/** Whether the Passport button shows Google and Apple provider marks (`PUBKY_RUNTIME_PASSPORT_APPLE`, default off). */
+export const getPassportApple = (): boolean => getRuntimeConfig().passportApple;
+/** Marketplace transaction service origin; `undefined` leaves sign-out unable to revoke Shop sessions there. */
+export const getMarketplaceUrl = (): string | undefined => getRuntimeConfig().marketplaceUrl;
 export const getPreviewImage = (): string => getRuntimeConfig().previewImage;
 export const getSiteName = (): string => getRuntimeConfig().siteName;
 export const getLocale = (): string => getRuntimeConfig().locale;
@@ -215,7 +226,8 @@ export const getType = (): string => getRuntimeConfig().type;
 export const getCreator = (): string => getRuntimeConfig().creator;
 export const getDefaultUrl = (): string => getRuntimeConfig().defaultUrl;
 export const getPubkyRingUrl = (): string => getRuntimeConfig().pubkyRingUrl;
-export const getPubkyCoreUrl = (): string => getRuntimeConfig().pubkyCoreUrl;
+/** Pubky protocol link; the config key mirrors its deploy variable `PUBKY_RUNTIME_PUBKY_CORE_URL`. */
+export const getPubkyProtocolUrl = (): string => getRuntimeConfig().pubkyCoreUrl;
 export const getNexusScoutUrl = (): string => getRuntimeConfig().nexusScoutUrl;
 export const getTwitterUrl = (): string => getRuntimeConfig().twitterUrl;
 export const getTwitterGetpubkyUrl = (): string => getRuntimeConfig().twitterGetpubkyUrl;
@@ -224,3 +236,9 @@ export const getGithubUrl = (): string => getRuntimeConfig().githubUrl;
 export const getEmail = (): string => getRuntimeConfig().email;
 export const getAppStoreUrl = (): string => getRuntimeConfig().appStoreUrl;
 export const getPlayStoreUrl = (): string => getRuntimeConfig().playStoreUrl;
+
+/** Stable signer-facing app identity; never derived from a preview hostname. */
+export const getAuthClientId = (): string => {
+  const config = getRuntimeConfig();
+  return config.authClientId ?? (config.deployEnv === 'production' ? 'pubky.app' : 'staging.pubky.app');
+};

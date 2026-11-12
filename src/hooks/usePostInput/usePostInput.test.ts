@@ -70,7 +70,13 @@ vi.mock('@/hooks/useCurrentUserProfile/useCurrentUserProfile', () => ({
   })),
 }));
 
-const mockInlineImageUpload = vi.fn();
+const mockInlineMediaUpload = vi.fn();
+const mockGetMediaType = vi.fn((): string | null => null);
+const mockGetMediaName = vi.fn((): string | null => null);
+const mockUseAttachmentsMetadata = vi.fn((_params: { fileUris: readonly string[] }) => ({
+  files: [] as { uri: string; content_type: string; name?: string }[],
+  isLoading: false,
+}));
 
 vi.mock('@/hooks/usePost/usePost', () => ({
   usePost: vi.fn(() => ({
@@ -88,15 +94,25 @@ vi.mock('@/hooks/usePost/usePost', () => ({
     setArticleTitle: mockSetArticleTitle,
     lockTitle: mockLockTitle,
     setLockTitle: mockSetLockTitle,
+    restoreComposerDraft: vi.fn(),
     reply: mockReply,
     post: mockPost,
     repost: mockRepost,
     edit: mockEdit,
     isSubmitting: mockIsSubmitting,
-    inlineImages: { upload: mockInlineImageUpload, getPreviewUrl: vi.fn(() => null) },
-    uploadingCount: 0,
+    inlineMedia: {
+      upload: mockInlineMediaUpload,
+      getPreviewUrl: vi.fn(() => null),
+      getMediaType: mockGetMediaType,
+      getMediaName: mockGetMediaName,
+    },
     serializeArticleForLock: vi.fn(() => null),
   })),
+}));
+
+// The inline slots of an edited article are typed through this hook; its own tests cover the read.
+vi.mock('@/hooks/useAttachmentsMetadata/useAttachmentsMetadata', () => ({
+  useAttachmentsMetadata: (params: { fileUris: readonly string[] }) => mockUseAttachmentsMetadata(params),
 }));
 
 // Seeding/resolution of existing attachments is covered by useEditAttachments' own tests.
@@ -499,6 +515,7 @@ describe('usePostInput', () => {
         });
 
         expect(useDeletePost).toHaveBeenCalledWith({
+          outlivesOwner: true,
           toastMessages: { deleted: `${label} removed`, deleteFailed: `Could not remove ${failure}. Try again.` },
         });
         const { onUndo } = mockRepost.mock.calls[0][0];
@@ -556,6 +573,25 @@ describe('usePostInput', () => {
         isLockAnnouncement: true,
         onSuccess: expect.any(Function),
       });
+    });
+
+    it('passes the stored lock content kind to the edit method (#2433)', async () => {
+      mockContent = 'Updated teaser';
+      const editLock = {
+        lockUrl: 'pubky://author/pub/app.locks/LOCK1.json',
+        title: 'Private note',
+        contentKind: 'article',
+      };
+
+      const { result } = renderHook(() => usePostInput({ variant: 'edit', editPostId: 'post-to-edit-id', editLock }));
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(mockEdit).toHaveBeenCalledWith(
+        expect.objectContaining({ isLockAnnouncement: true, lockContentKind: 'article' }),
+      );
     });
 
     it('passes the seeded attachment snapshot to edit as originalAttachmentUris', async () => {
@@ -764,6 +800,172 @@ describe('usePostInput', () => {
       expect(mockPost).not.toHaveBeenCalled();
     });
 
+    it('publishes the article title and body the inputs hold, ahead of the debounced state', async () => {
+      mockContent = 'Stale body';
+      mockIsArticle = true;
+      mockArticleTitle = 'Stale title';
+
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      // Neither debounce has fired: the state still holds the stale values
+      act(() => {
+        result.current.handleArticleTitleChange({
+          target: { value: 'Fresh title' },
+        } as React.ChangeEvent<HTMLInputElement>);
+        result.current.handleArticleBodyChange('Fresh body ![a](pubky://user/pub/pubky.app/files/NEW)', false);
+      });
+      expect(mockSetContent).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(mockPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          article: { title: 'Fresh title', body: 'Fresh body ![a](pubky://user/pub/pubky.app/files/NEW)' },
+        }),
+      );
+    });
+
+    it('consumes the pending article values on submit, so a trailing debounce commit cannot refill the composer', async () => {
+      vi.useFakeTimers();
+      try {
+        mockContent = '';
+        mockIsArticle = true;
+        mockArticleTitle = 'Title';
+
+        const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+        act(() => {
+          result.current.handleArticleBodyChange('Typed just now', false);
+        });
+
+        await act(async () => {
+          await result.current.handleSubmit();
+        });
+
+        // The state catches up with the editor at submit, not half a second later
+        expect(mockSetContent).toHaveBeenCalledTimes(1);
+        expect(mockSetContent).toHaveBeenCalledWith('Typed just now');
+        mockSetContent.mockClear();
+
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+
+        // The publish has emptied the composer by now: the timer must not write the old body back
+        expect(mockSetContent).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops a pending commit when the composer leaves article mode, as after a lock capture', () => {
+      vi.useFakeTimers();
+      try {
+        mockContent = '';
+        mockIsArticle = true;
+        mockArticleTitle = 'Title';
+
+        const { result, rerender } = renderHook(() => usePostInput({ variant: 'post' }));
+        act(() => {
+          result.current.handleArticleBodyChange('Locked body', false);
+        });
+        expect(result.current.getLatestArticle().body).toBe('Locked body');
+
+        // The lock applied and emptied the composer before the debounce fired
+        mockIsArticle = false;
+        rerender();
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+
+        expect(mockSetContent).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('discards the pending title and body at once, including a timer an earlier render armed', () => {
+      vi.useFakeTimers();
+      try {
+        mockContent = '';
+        mockIsArticle = true;
+        mockArticleTitle = 'Title';
+
+        const { result, rerender } = renderHook(() => usePostInput({ variant: 'post' }));
+        act(() => {
+          result.current.handleArticleTitleChange({
+            target: { value: 'Edited title' },
+          } as React.ChangeEvent<HTMLInputElement>);
+          result.current.handleArticleBodyChange('Edited body', false);
+        });
+        // A render in between hands out new debounces; the timers armed above are still running
+        rerender();
+
+        // The composer is emptied for the lock with article mode still on: no render has run yet
+        act(() => {
+          result.current.discardPendingArticle();
+        });
+        expect(result.current.getLatestArticle()).toEqual({ title: 'Title', body: '' });
+
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+
+        expect(mockSetContent).not.toHaveBeenCalled();
+        expect(mockSetArticleTitle).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('submits an article whose body only the editor holds yet', async () => {
+      // The first keystrokes have not reached `content` through the debounce
+      mockContent = '';
+      mockIsArticle = true;
+      mockArticleTitle = 'Test Title';
+
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+      act(() => {
+        result.current.handleArticleBodyChange('Typed just now', false);
+      });
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(mockPost).toHaveBeenCalledWith(
+        expect.objectContaining({ article: { title: 'Test Title', body: 'Typed just now' } }),
+      );
+    });
+
+    it('passes the latest article values to an edit as well', async () => {
+      mockContent = 'Stale body';
+      mockIsArticle = true;
+      mockArticleTitle = 'Title';
+
+      const { result } = renderHook(() =>
+        usePostInput({
+          variant: 'edit',
+          editPostId: 'post-to-edit-id',
+          editAttachmentUris: [],
+          editIsArticle: true,
+          editContent: JSON.stringify({ title: 'Title', body: 'Stale body' }),
+        }),
+      );
+      act(() => {
+        result.current.handleArticleBodyChange('Edited body', false);
+      });
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(mockEdit).toHaveBeenCalledWith(
+        expect.objectContaining({ article: { title: 'Title', body: 'Edited body' } }),
+      );
+    });
+
     it('does not submit article when content is empty', async () => {
       mockContent = '';
       mockIsArticle = true;
@@ -836,6 +1038,7 @@ describe('usePostInput', () => {
       });
 
       expect(mockPost).toHaveBeenCalledWith({
+        article: { title: 'Test Title', body: 'Test content' },
         onSuccess: expect.any(Function),
       });
     });
@@ -892,6 +1095,29 @@ describe('usePostInput', () => {
       });
       expect(mockPrependPosts).not.toHaveBeenCalled();
       expect(mockOnSuccess).toHaveBeenCalledWith('created-post-id');
+    });
+
+    it('does not prependPosts a post without a lock on a Locks stream', async () => {
+      mockContent = 'Test content';
+      mockPost.mockImplementation(async ({ onSuccess }) => {
+        onSuccess('created-post-id');
+      });
+      vi.mocked(useTimelineFeedContext).mockReturnValue({
+        ...mockTimelineFeedContext,
+        streamId: PostStreamTypes.TIMELINE_ALL_LOCKED,
+      });
+      vi.mocked(PostController.getDetails).mockResolvedValue({ kind: 'short', lock: null } as never);
+
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      await waitFor(() => {
+        expect(PostController.getDetails).toHaveBeenCalledWith({ compositeId: 'created-post-id' });
+      });
+      expect(mockPrependPosts).not.toHaveBeenCalled();
     });
 
     /*
@@ -1534,6 +1760,34 @@ describe('usePostInput', () => {
   });
 
   describe('click outside collapse behavior', () => {
+    it('keeps a new article open while its first keystrokes are still pending in the debounce', () => {
+      vi.useFakeTimers();
+      try {
+        mockContent = '';
+        mockArticleTitle = '';
+        mockIsArticle = true;
+
+        const { result } = renderHook(() => usePostInput({ variant: 'post', expanded: false }));
+        act(() => {
+          result.current.handleArticleBodyChange('First words', false);
+        });
+
+        // Outside click before the debounce fired: the state is still empty, the editor is not
+        act(() => {
+          document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        });
+
+        expect(mockSetIsArticle).not.toHaveBeenCalledWith(false);
+
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+        expect(mockSetContent).toHaveBeenCalledWith('First words');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('adds event listener when expanded prop is false', () => {
       const addEventListenerSpy = vi.spyOn(document, 'addEventListener');
 
@@ -2272,7 +2526,7 @@ describe('usePostInput', () => {
       expect(result.current.getLatestArticle().body).toBe('first, then more');
     });
 
-    it('keeps the latest value when a debounce from an earlier render fires first', () => {
+    it('skips a stale commit from an earlier render and lands the latest value', () => {
       const { result, rerender } = renderHook(() => usePostInput({ variant: 'post' }));
       act(() => {
         result.current.handleArticleBodyChange('first', false);
@@ -2290,14 +2544,24 @@ describe('usePostInput', () => {
         vi.advanceTimersByTime(300);
       });
 
-      expect(mockSetContent).toHaveBeenLastCalledWith('first');
+      // The first timer found a newer pending value and did nothing
+      expect(mockSetContent).not.toHaveBeenCalled();
       expect(result.current.getLatestArticle().body).toBe('first, then more');
+
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+
+      expect(mockSetContent).toHaveBeenCalledTimes(1);
+      expect(mockSetContent).toHaveBeenLastCalledWith('first, then more');
     });
 
-    it('goes back to the composer state once the debounce has fired', () => {
+    it('returns the typed values after the debounce fired, until that commit has rendered (#3030)', () => {
+      mockArticleTitle = 'Stored title';
       mockContent = 'Stored body';
-      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+      const { result, rerender } = renderHook(() => usePostInput({ variant: 'post' }));
       act(() => {
+        result.current.handleArticleTitleChange(titleEvent('Typed title'));
         result.current.handleArticleBodyChange('Typed body', false);
       });
 
@@ -2305,9 +2569,40 @@ describe('usePostInput', () => {
         vi.advanceTimersByTime(500);
       });
 
-      // The mocked state never changes, so a stale pending value would still read 'Typed body'.
+      // The mocked state has not changed: this is the render the commits are still waiting for
+      expect(mockSetArticleTitle).toHaveBeenCalledWith('Typed title');
       expect(mockSetContent).toHaveBeenCalledWith('Typed body');
-      expect(result.current.getLatestArticle().body).toBe('Stored body');
+      expect(result.current.getLatestArticle()).toEqual({ title: 'Typed title', body: 'Typed body' });
+
+      mockArticleTitle = 'Typed title';
+      mockContent = 'Typed body';
+      rerender();
+      // A later write from elsewhere (a draft restore) is not hidden behind the old pending values
+      mockArticleTitle = 'Restored title';
+      mockContent = 'Restored body';
+      rerender();
+
+      expect(result.current.getLatestArticle()).toEqual({ title: 'Restored title', body: 'Restored body' });
+    });
+
+    it('keeps a newer value pending when an older commit renders', () => {
+      mockContent = 'Stored body';
+      const { result, rerender } = renderHook(() => usePostInput({ variant: 'post' }));
+      act(() => {
+        result.current.handleArticleBodyChange('first', false);
+      });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+      // Typed again before the commit of 'first' rendered
+      act(() => {
+        result.current.handleArticleBodyChange('first, then more', false);
+      });
+      mockContent = 'first';
+      rerender();
+
+      expect(result.current.getLatestArticle().body).toBe('first, then more');
     });
 
     it('ignores a title over the character limit, as the state does', () => {
@@ -2324,9 +2619,9 @@ describe('usePostInput', () => {
 
   describe('inline image session', () => {
     it('tells usePost to keep the uploaded images while a lock draft holds them', () => {
-      renderHook(() => usePostInput({ variant: 'post', keepInlineImages: true }));
+      renderHook(() => usePostInput({ variant: 'post', keepInlineMedia: true }));
 
-      expect(usePost).toHaveBeenLastCalledWith({ keepInlineImages: true });
+      expect(usePost).toHaveBeenLastCalledWith({ keepInlineMedia: true, active: true });
     });
   });
 
@@ -2866,58 +3161,162 @@ describe('usePostInput', () => {
         expect(mockSetAttachments).toHaveBeenCalled();
       });
 
-      it('routes article drops landing inside the rich-text editor to inline insertion', async () => {
-        mockIsArticle = true;
-        mockInlineImageUpload.mockResolvedValue('pubky://author/pub/pubky.app/files/img1');
-
-        const { result } = renderHook(() =>
-          usePostInput({
-            variant: 'post',
-          }),
-        );
-
+      /**
+       * Drops `files` on a non-editable island inside the rich-text editor root, where Lexical
+       * ignores the drop and the composer's fallback stages and inserts them itself.
+       */
+      const dropOnEditorIsland = (
+        result: { current: ReturnType<typeof usePostInput> },
+        files: File[],
+        islandTag = 'img',
+      ) => {
         const insertMarkdown = vi.fn();
         const focus = vi.fn();
         result.current.markdownEditorRef.current = asOpaque<
           NonNullable<(typeof result.current.markdownEditorRef)['current']>
         >({ insertMarkdown, focus });
 
-        // Lexical ignores drops on non-editable islands (already-inserted
-        // images), so the event reaches the container un-prevented with a
-        // target inside the editor root
         const editorRoot = document.createElement('div');
         editorRoot.className = 'mdxeditor dark-theme';
-        const droppedOnImage = document.createElement('img');
-        editorRoot.appendChild(droppedOnImage);
+        const island = document.createElement(islandTag);
+        editorRoot.appendChild(island);
         document.body.appendChild(editorRoot);
 
-        const mockFile = new File(['test'], 'pic.png', { type: 'image/png' });
         const dropEvent = mockDragEvent({
           preventDefault: vi.fn(),
           stopPropagation: vi.fn(),
-          target: droppedOnImage,
+          target: island,
           dataTransfer: asOpaque<DataTransfer>({
-            items: [
-              {
-                kind: 'file',
-                getAsFile: () => mockFile,
-              },
-            ],
+            items: files.map((file) => ({ kind: 'file', getAsFile: () => file })),
           }),
         });
+        act(() => {
+          result.current.handleDrop(dropEvent);
+        });
+        return { insertMarkdown, focus, cleanup: () => editorRoot.remove() };
+      };
 
+      it('routes a video dropped inside the rich-text editor to inline insertion too', async () => {
+        mockIsArticle = true;
+        mockInlineMediaUpload.mockResolvedValue('pubky://author/pub/pubky.app/files/clip1');
+        const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+        const clip = new File(['test'], 'clip.mp4', { type: 'video/mp4' });
+
+        const { insertMarkdown, cleanup } = dropOnEditorIsland(result, [clip], 'video');
         try {
-          act(() => {
-            result.current.handleDrop(dropEvent);
+          await waitFor(() => {
+            expect(insertMarkdown).toHaveBeenCalledWith('![](pubky://author/pub/pubky.app/files/clip1)');
           });
+          expect(mockInlineMediaUpload).toHaveBeenCalledWith(clip);
+          expect(mockSetAttachments).not.toHaveBeenCalled();
+        } finally {
+          cleanup();
+        }
+      });
 
+      it('routes article drops landing inside the rich-text editor to inline insertion', async () => {
+        mockIsArticle = true;
+        mockInlineMediaUpload.mockResolvedValue('pubky://author/pub/pubky.app/files/img1');
+        const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+        // Lexical ignores drops on non-editable islands (already-inserted images), so the event
+        // reaches the container un-prevented with a target inside the editor root
+        const mockFile = new File(['test'], 'pic.png', { type: 'image/png' });
+
+        const { insertMarkdown, cleanup } = dropOnEditorIsland(result, [mockFile]);
+        try {
           await waitFor(() => {
             expect(insertMarkdown).toHaveBeenCalledWith('![](pubky://author/pub/pubky.app/files/img1)');
           });
-          expect(mockInlineImageUpload).toHaveBeenCalledWith(mockFile);
+          expect(mockInlineMediaUpload).toHaveBeenCalledWith(mockFile);
           expect(mockSetAttachments).not.toHaveBeenCalled();
         } finally {
-          editorRoot.remove();
+          cleanup();
+        }
+      });
+
+      it('stages every file of a drop in one tick, so the session budget sees the whole batch', async () => {
+        mockIsArticle = true;
+        const resolvers: ((uri: string) => void)[] = [];
+        mockInlineMediaUpload.mockImplementation(() => new Promise<string>((resolve) => resolvers.push(resolve)));
+        const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+        const first = new File(['a'], 'a.png', { type: 'image/png' });
+        const second = new File(['b'], 'b.png', { type: 'image/png' });
+
+        const { insertMarkdown, cleanup } = dropOnEditorIsland(result, [first, second]);
+        try {
+          // Both files reached the session before either resolved
+          expect(mockInlineMediaUpload).toHaveBeenCalledTimes(2);
+          expect(insertMarkdown).not.toHaveBeenCalled();
+
+          resolvers[0]('pubky://author/pub/pubky.app/files/draft-a');
+          resolvers[1]('pubky://author/pub/pubky.app/files/draft-b');
+          await waitFor(() => expect(insertMarkdown).toHaveBeenCalledTimes(2));
+          expect(insertMarkdown).toHaveBeenNthCalledWith(1, '![](pubky://author/pub/pubky.app/files/draft-a)');
+          expect(insertMarkdown).toHaveBeenNthCalledWith(2, '![](pubky://author/pub/pubky.app/files/draft-b)');
+        } finally {
+          cleanup();
+        }
+      });
+
+      it('inserts the files the session accepted when it refuses one of the batch', async () => {
+        mockIsArticle = true;
+        mockInlineMediaUpload
+          .mockRejectedValueOnce(new Error('refused'))
+          .mockResolvedValueOnce('pubky://author/pub/pubky.app/files/draft-b');
+        const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+        const { insertMarkdown, cleanup } = dropOnEditorIsland(result, [
+          new File(['a'], 'a.png', { type: 'image/png' }),
+          new File(['b'], 'b.png', { type: 'image/png' }),
+        ]);
+        try {
+          await waitFor(() => expect(insertMarkdown).toHaveBeenCalledTimes(1));
+          expect(insertMarkdown).toHaveBeenCalledWith('![](pubky://author/pub/pubky.app/files/draft-b)');
+        } finally {
+          cleanup();
+        }
+      });
+
+      it('toasts when the editor refuses the insert of a staged file', async () => {
+        mockIsArticle = true;
+        mockInlineMediaUpload.mockResolvedValue('pubky://author/pub/pubky.app/files/draft-a');
+        const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+        const { insertMarkdown, cleanup } = dropOnEditorIsland(result, [
+          new File(['a'], 'a.png', { type: 'image/png' }),
+        ]);
+        insertMarkdown.mockImplementation(() => {
+          throw new Error('editor torn down');
+        });
+        try {
+          await waitFor(() => expect(insertMarkdown).toHaveBeenCalledTimes(1));
+          await waitFor(() =>
+            expect(vi.mocked(toast)).toHaveBeenCalledWith({
+              variant: 'error',
+              description: 'Could not insert the file. Try again.',
+            }),
+          );
+        } finally {
+          cleanup();
+        }
+      });
+
+      it('touches the editor not at all when the session refuses the whole batch', async () => {
+        mockIsArticle = true;
+        mockInlineMediaUpload.mockRejectedValue(new Error('over budget'));
+        const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+        const { insertMarkdown, focus, cleanup } = dropOnEditorIsland(result, [
+          new File(['a'], 'a.png', { type: 'image/png' }),
+          new File(['b'], 'b.png', { type: 'image/png' }),
+        ]);
+        try {
+          await waitFor(() => expect(mockInlineMediaUpload).toHaveBeenCalledTimes(2));
+          await act(async () => {});
+          expect(insertMarkdown).not.toHaveBeenCalled();
+          expect(focus).not.toHaveBeenCalled();
+        } finally {
+          cleanup();
         }
       });
 
@@ -3232,6 +3631,222 @@ describe('usePostInput', () => {
       expect(pasteEvent.preventDefault).not.toHaveBeenCalled();
       expect(mockSetAttachments).not.toHaveBeenCalled();
     });
+    it('converts a pasted raw pubky key into a mention', () => {
+      const validPubky = '8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo';
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      const pasteEvent = mockClipboardEvent({
+        clipboardData: asOpaque<DataTransfer>({
+          items: [],
+          getData: () => validPubky,
+        }),
+        preventDefault: vi.fn(),
+      });
+
+      act(() => {
+        result.current.handlePaste(pasteEvent);
+      });
+
+      expect(pasteEvent.preventDefault).toHaveBeenCalled();
+      expect(mockSetContent).toHaveBeenCalledWith(`pubky${validPubky} `);
+    });
+
+    it('converts a pasted pubky:// URL into a mention', () => {
+      const validPubky = '8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo';
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      const pasteEvent = mockClipboardEvent({
+        clipboardData: asOpaque<DataTransfer>({
+          items: [],
+          getData: () => `pubky://${validPubky}`,
+        }),
+        preventDefault: vi.fn(),
+      });
+
+      act(() => {
+        result.current.handlePaste(pasteEvent);
+      });
+
+      expect(pasteEvent.preventDefault).toHaveBeenCalled();
+      expect(mockSetContent).toHaveBeenCalledWith(`pubky${validPubky} `);
+    });
+
+    it('does not convert a non-key text paste', () => {
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      const pasteEvent = mockClipboardEvent({
+        clipboardData: asOpaque<DataTransfer>({
+          items: [],
+          getData: () => 'hello world',
+        }),
+        preventDefault: vi.fn(),
+      });
+
+      act(() => {
+        result.current.handlePaste(pasteEvent);
+      });
+
+      expect(pasteEvent.preventDefault).not.toHaveBeenCalled();
+      expect(mockSetContent).not.toHaveBeenCalled();
+    });
+
+    it('routes the mention through execCommand so the paste is undoable', () => {
+      const validPubky = '8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo';
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      const focus = vi.fn();
+      const setSelectionRange = vi.fn();
+      result.current.textareaRef.current = asOpaque<HTMLTextAreaElement>({
+        selectionStart: 0,
+        selectionEnd: 0,
+        focus,
+        setSelectionRange,
+      });
+
+      // jsdom does not define document.execCommand at all, so vi.spyOn fails. Assign
+      // it directly so the production guard (`typeof document.execCommand === 'function'`)
+      // takes the native-insertion branch. Restore whatever was there afterwards.
+      const doc = document as typeof document & {
+        execCommand?: (cmd: string, ui?: boolean, value?: string) => boolean;
+      };
+      const original = doc.execCommand;
+      const execCommand = vi.fn().mockReturnValue(true);
+      doc.execCommand = execCommand;
+
+      try {
+        const pasteEvent = mockClipboardEvent({
+          clipboardData: asOpaque<DataTransfer>({ items: [], getData: () => validPubky }),
+          preventDefault: vi.fn(),
+        });
+
+        act(() => {
+          result.current.handlePaste(pasteEvent);
+        });
+
+        expect(focus).toHaveBeenCalled();
+        expect(setSelectionRange).toHaveBeenCalledWith(0, 0);
+        expect(execCommand).toHaveBeenCalledWith('insertText', false, `pubky${validPubky} `);
+      } finally {
+        if (original === undefined) {
+          Reflect.deleteProperty(doc, 'execCommand');
+        } else {
+          doc.execCommand = original;
+        }
+      }
+    });
+
+    it('passes selectionStart and selectionEnd to the native insertion', () => {
+      const validPubky = '8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo';
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      const setSelectionRange = vi.fn();
+      result.current.textareaRef.current = asOpaque<HTMLTextAreaElement>({
+        selectionStart: 6,
+        selectionEnd: 11,
+        focus: vi.fn(),
+        setSelectionRange,
+      });
+
+      const doc = document as Document & {
+        execCommand?: (cmd: string, ui?: boolean, value?: string) => boolean;
+      };
+      const original = doc.execCommand;
+      doc.execCommand = vi.fn().mockReturnValue(true);
+
+      try {
+        const pasteEvent = mockClipboardEvent({
+          clipboardData: asOpaque<DataTransfer>({ items: [], getData: () => validPubky }),
+          preventDefault: vi.fn(),
+        });
+
+        act(() => {
+          result.current.handlePaste(pasteEvent);
+        });
+
+        expect(setSelectionRange).toHaveBeenCalledWith(6, 11);
+      } finally {
+        if (original === undefined) {
+          Reflect.deleteProperty(doc, 'execCommand');
+        } else {
+          doc.execCommand = original;
+        }
+      }
+    });
+    it('does not intercept the paste when the normalized mention would exceed maxLength', () => {
+      const validPubky = '8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo';
+      // Fill the composer so a 58-char `pubky<key> ` cannot fit, but the 55-char
+      // `pk:<key>` form could. 1985 + 58 > 2000, 1985 + 55 = 2040 (still over) —
+      // just needs to be within 58 of the limit.
+      mockContent = 'a'.repeat(1985);
+
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      result.current.textareaRef.current = asOpaque<HTMLTextAreaElement>({
+        selectionStart: 1985,
+        selectionEnd: 1985,
+        maxLength: 2000,
+        focus: vi.fn(),
+        setSelectionRange: vi.fn(),
+      });
+
+      const pasteEvent = mockClipboardEvent({
+        clipboardData: asOpaque<DataTransfer>({ items: [], getData: () => validPubky }),
+        preventDefault: vi.fn(),
+      });
+
+      act(() => {
+        result.current.handlePaste(pasteEvent);
+      });
+
+      // The handler let the native paste happen.
+      expect(pasteEvent.preventDefault).not.toHaveBeenCalled();
+      expect(mockSetContent).not.toHaveBeenCalled();
+    });
+
+    it('adds the separator when the textarea value differs from content by CRLF normalization', () => {
+      const validPubky = '8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo';
+      // content still holds the CRLF share-target draft; the DOM value has been
+      // normalized to LF by the browser.
+      mockContent = 'A\r\nB';
+
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      result.current.textareaRef.current = asOpaque<HTMLTextAreaElement>({
+        value: 'A\nB',
+        selectionStart: 3,
+        selectionEnd: 3,
+        maxLength: 2000,
+        focus: vi.fn(),
+        setSelectionRange: vi.fn(),
+      });
+
+      const doc = document as Document & {
+        execCommand?: (cmd: string, ui?: boolean, value?: string) => boolean;
+      };
+      const original = doc.execCommand;
+      const execCommand = vi.fn().mockReturnValue(true);
+      doc.execCommand = execCommand;
+
+      try {
+        const pasteEvent = mockClipboardEvent({
+          clipboardData: asOpaque<DataTransfer>({ items: [], getData: () => validPubky }),
+          preventDefault: vi.fn(),
+        });
+
+        act(() => {
+          result.current.handlePaste(pasteEvent);
+        });
+
+        // Separator must be present — the char before the caret is `B`, not whitespace.
+        expect(execCommand).toHaveBeenCalledWith('insertText', false, ` pubky${validPubky} `);
+      } finally {
+        if (original === undefined) {
+          Reflect.deleteProperty(doc, 'execCommand');
+        } else {
+          doc.execCommand = original;
+        }
+      }
+    });
   });
   describe('mention autocomplete', () => {
     /** A real textarea so the hook can read the live selection, as the composer does */
@@ -3315,6 +3930,107 @@ describe('usePostInput', () => {
 
       expect(mockSetContent).not.toHaveBeenCalled();
       textarea.remove();
+    });
+  });
+
+  describe('inline media types for the editor', () => {
+    const COVER = 'pubky://user/pub/pubky.app/files/COVER';
+    const CLIP = 'pubky://user/pub/pubky.app/files/CLIP';
+    const editArticle = () =>
+      renderHook(() =>
+        usePostInput({
+          variant: 'edit',
+          editPostId: 'post-to-edit-id',
+          editAttachmentUris: [COVER, CLIP],
+          editIsArticle: true,
+          editContent: JSON.stringify({ title: 'Title', body: 'Text with ![a](attachment:1)' }),
+        }),
+      );
+
+    beforeEach(() => {
+      mockUseAttachmentsMetadata.mockReturnValue({ files: [], isLoading: false });
+      mockGetMediaType.mockReturnValue(null);
+      mockGetMediaName.mockReturnValue(null);
+    });
+
+    it('types the inline slots of an edited article from their file rows, not the cover', () => {
+      mockUseAttachmentsMetadata.mockReturnValue({
+        files: [{ uri: CLIP, content_type: 'video/mp4' }],
+        isLoading: false,
+      });
+
+      const { result } = editArticle();
+
+      expect(mockUseAttachmentsMetadata).toHaveBeenLastCalledWith({ fileUris: [CLIP] });
+      expect(result.current.inlineMedia.getMediaType(CLIP)).toBe('video/mp4');
+      expect(result.current.inlineMedia.getMediaType(` ${CLIP} `)).toBe('video/mp4');
+      expect(result.current.inlineMedia.getMediaType(COVER)).toBeNull();
+      expect(result.current.isEditInlineMediaLoading).toBe(false);
+    });
+
+    it('names an inline slot from its row, with a same-session upload answering first', () => {
+      mockUseAttachmentsMetadata.mockReturnValue({
+        files: [{ uri: CLIP, content_type: 'video/mp4', name: 'clip.mp4' }],
+        isLoading: false,
+      });
+
+      const { result } = editArticle();
+      expect(result.current.inlineMedia.getMediaName(CLIP)).toBe('clip.mp4');
+      expect(result.current.inlineMedia.getMediaName(COVER)).toBeNull();
+
+      mockGetMediaName.mockReturnValue('fresh.mp4');
+      expect(result.current.inlineMedia.getMediaName(CLIP)).toBe('fresh.mp4');
+    });
+
+    it('lets a same-session upload answer before the edited post rows', () => {
+      mockUseAttachmentsMetadata.mockReturnValue({
+        files: [{ uri: CLIP, content_type: 'video/mp4' }],
+        isLoading: false,
+      });
+      mockGetMediaType.mockReturnValue('audio/wav');
+
+      const { result } = editArticle();
+
+      expect(result.current.inlineMedia.getMediaType(CLIP)).toBe('audio/wav');
+    });
+
+    it('reports the editor as loading while the rows are still resolving', () => {
+      mockUseAttachmentsMetadata.mockReturnValue({ files: [], isLoading: true });
+
+      const { result } = editArticle();
+
+      expect(result.current.isEditInlineMediaLoading).toBe(true);
+    });
+
+    it('opens the editor after the wait cap even when the rows never settle', () => {
+      vi.useFakeTimers();
+      try {
+        mockUseAttachmentsMetadata.mockReturnValue({ files: [], isLoading: true });
+
+        const { result } = editArticle();
+        expect(result.current.isEditInlineMediaLoading).toBe(true);
+
+        act(() => {
+          vi.advanceTimersByTime(4999);
+        });
+        expect(result.current.isEditInlineMediaLoading).toBe(true);
+
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(result.current.isEditInlineMediaLoading).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('never gates a new article: nothing is requested, so nothing is pending', () => {
+      mockIsArticle = true;
+
+      const { result } = renderHook(() => usePostInput({ variant: 'post' }));
+
+      expect(mockUseAttachmentsMetadata).toHaveBeenLastCalledWith({ fileUris: [] });
+      expect(result.current.isEditInlineMediaLoading).toBe(false);
     });
   });
 });

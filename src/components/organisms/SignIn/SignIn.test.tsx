@@ -1,9 +1,15 @@
 import React from 'react';
+import { Keypair } from '@synonymdev/pubky';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useMobileAuth } from '@/hooks/useMobileAuth/useMobileAuth';
 import type { PassportAttemptSettledEvent } from '@/hooks/usePassportAuth/usePassportAuth.types';
 import { toast } from '@/molecules/Toaster/toast';
+import type { PassportMethodCardProps } from '@/organisms/PassportMethodCard/PassportMethodCard.types';
+import { useAuthStore } from '@/stores/auth/auth.store';
+import { authInitialState } from '@/stores/auth/auth.types';
+import { useOnboardingStore } from '@/stores/onboarding/onboarding.store';
+import { ONBOARDING_PERSIST_KEY } from '@/stores/persistedKeys';
 import { asOpaque } from '@/test-utils/type-assertions';
 import { SignInContent, SignInFooter } from './SignIn';
 
@@ -59,13 +65,6 @@ const resetMockSignInState = () => {
 };
 
 // Mock dependencies
-vi.mock('@/stores/onboarding/onboarding.store', () => ({
-  useOnboardingStore: {
-    getState: vi.fn().mockReturnValue({
-      reset: vi.fn(),
-    }),
-  },
-}));
 vi.mock('@/stores/signIn/signIn.store', () => ({
   useSignInStore: vi.fn((selector) => {
     if (typeof selector === 'function') {
@@ -76,10 +75,11 @@ vi.mock('@/stores/signIn/signIn.store', () => ({
 }));
 
 // Mock useMobileAuth hook - use vi.hoisted so values are available in vi.mock
-const { mockFetchUrl, mockCopyAuthUrl, mockOnAuthorizeClick } = vi.hoisted(() => ({
+const { mockFetchUrl, mockCopyAuthUrl, mockOnAuthorizeClick, mockOnAuthorizeBitkitClick } = vi.hoisted(() => ({
   mockFetchUrl: vi.fn(),
   mockCopyAuthUrl: vi.fn().mockResolvedValue(undefined),
   mockOnAuthorizeClick: vi.fn(),
+  mockOnAuthorizeBitkitClick: vi.fn(),
 }));
 vi.mock('@/hooks/useMobileAuth/useMobileAuth', () => ({
   useMobileAuth: vi.fn(() => ({
@@ -89,6 +89,8 @@ vi.mock('@/hooks/useMobileAuth/useMobileAuth', () => ({
     fetchUrl: mockFetchUrl,
     copyAuthUrl: mockCopyAuthUrl,
     isOpeningRing: false,
+    isOpeningBitkit: false,
+    onAuthorizeBitkitClick: mockOnAuthorizeBitkitClick,
     onAuthorizeClick: mockOnAuthorizeClick,
   })),
 }));
@@ -101,6 +103,8 @@ const resetMobileAuthMock = () => {
     fetchUrl: mockFetchUrl,
     copyAuthUrl: mockCopyAuthUrl,
     isOpeningRing: false,
+    isOpeningBitkit: false,
+    onAuthorizeBitkitClick: mockOnAuthorizeBitkitClick,
     onAuthorizeClick: mockOnAuthorizeClick,
   });
 };
@@ -124,14 +128,14 @@ vi.mock('@/hooks/usePassportAuth/usePassportAuth', () => ({
   },
 }));
 vi.mock('@/organisms/PassportMethodCard/PassportMethodCard', () => ({
-  PassportMethodCard: ({ onContinue, isPending }: { onContinue: () => void; isPending: boolean }) => (
+  PassportMethodCard: ({ onContinue, isPending }: PassportMethodCardProps) => (
     <div data-testid="passport-method-card">
       <button data-testid="continue-with-google" onClick={onContinue} disabled={isPending}>
         {'Continue with Google'}
       </button>
     </div>
   ),
-  PassportMethodSection: ({ onContinue, isPending }: { onContinue: () => void; isPending: boolean }) => (
+  PassportMethodSection: ({ onContinue, isPending }: PassportMethodCardProps) => (
     <div data-testid="passport-method-section">
       <button data-testid="continue-with-google" onClick={onContinue} disabled={isPending}>
         {'Continue with Google'}
@@ -192,8 +196,10 @@ const { mockCopyToClipboard } = vi.hoisted(() => ({
 }));
 
 // Mock atoms
-vi.mock('@/atoms/Button/Button', () => {
+vi.mock('@/atoms/Button/Button', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/atoms/Button/Button')>();
   return {
+    ...actual,
     Button: ({
       asChild,
       children,
@@ -297,6 +303,23 @@ vi.mock('@/atoms/Typography/Typography', () => {
 });
 
 describe('SignInContent', () => {
+  it.each(['reauth-required', 'temporary-error', 'restoring'] as const)(
+    'preserves the browser recovery key on sign-in mount during %s',
+    (restoreStatus) => {
+      const keypair = Keypair.random();
+      const secretKey = Buffer.from(keypair.secret()).toString('hex');
+      useAuthStore.setState({ ...authInitialState, currentUserPubky: keypair.publicKey.z32(), restoreStatus });
+      useOnboardingStore.setState({ secretKey, mnemonic: 'saved recovery phrase', hasHydrated: true });
+      const persisted = localStorage.getItem(ONBOARDING_PERSIST_KEY);
+      const { unmount } = render(<SignInContent />);
+      expect(useOnboardingStore.getState()).toMatchObject({ secretKey, mnemonic: 'saved recovery phrase' });
+      expect(localStorage.getItem(ONBOARDING_PERSIST_KEY)).toBe(persisted);
+      unmount();
+      useOnboardingStore.getState().reset();
+      useAuthStore.setState(authInitialState);
+    },
+  );
+
   const originalLocation = window.location;
   const clipboardMock = { writeText: vi.fn().mockResolvedValue(undefined) };
 
@@ -386,7 +409,7 @@ describe('SignInContent', () => {
 
     // Wait for the component to finish loading
     await waitFor(() => {
-      expect(screen.getByText('Authorize with Pubky Ring')).toBeInTheDocument();
+      expect(screen.getByText('Continue with Pubky Ring')).toBeInTheDocument();
     });
 
     const images = screen.getAllByTestId('next-image');
@@ -397,7 +420,7 @@ describe('SignInContent', () => {
     expect(logoImage).toHaveAttribute('width', '137');
     expect(logoImage).toHaveAttribute('height', '30');
 
-    expect(screen.getByRole('button', { name: /Authorize with Pubky Ring/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Continue with Pubky Ring/i })).toBeInTheDocument();
   });
 
   it('calls mobile authorize handler when button is tapped', async () => {
@@ -406,15 +429,49 @@ describe('SignInContent', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Authorize with Pubky Ring/i })).not.toBeDisabled();
+      expect(screen.getByRole('button', { name: /Continue with Pubky Ring/i })).not.toBeDisabled();
     });
 
-    const authorizeButton = screen.getByRole('button', { name: /Authorize with Pubky Ring/i });
+    const authorizeButton = screen.getByRole('button', { name: /Continue with Pubky Ring/i });
     await act(async () => {
       fireEvent.click(authorizeButton);
     });
 
     expect(mockOnAuthorizeClick).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['enabled', 'disabled'] as const)(
+    'offers Bitkit with Passport %s using the existing auth hook',
+    (eligibility) => {
+      passportMocks.eligibility = eligibility;
+      render(<SignInContent />);
+      fireEvent.click(screen.getByRole('button', { name: 'Continue with Bitkit' }));
+      expect(mockOnAuthorizeBitkitClick).toHaveBeenCalledTimes(1);
+      expect(mockOnAuthorizeClick).not.toHaveBeenCalled();
+      expect(mockFetchUrl).not.toHaveBeenCalled();
+    },
+  );
+
+  it('allows choosing Bitkit when the Ring deeplink did not open an app', () => {
+    vi.mocked(useMobileAuth).mockReturnValue({ ...useMobileAuth(), isOpeningRing: true });
+    render(<SignInContent />);
+    expect(screen.getByRole('button', { name: 'Opening Pubky Ring...' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with Bitkit' }));
+    expect(mockOnAuthorizeBitkitClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the Bitkit opening state without relabelling Ring', () => {
+    vi.mocked(useMobileAuth).mockReturnValue({ ...useMobileAuth(), isOpeningBitkit: true });
+    render(<SignInContent />);
+    expect(screen.getByRole('button', { name: 'Opening Bitkit...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Continue with Pubky Ring' })).toBeEnabled();
+  });
+
+  it('disables both signer buttons before a URL is ready', () => {
+    vi.mocked(useMobileAuth).mockReturnValue({ ...useMobileAuth(), url: '' });
+    render(<SignInContent />);
+    expect(screen.getByRole('button', { name: 'Continue with Pubky Ring' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Continue with Bitkit' })).toBeDisabled();
   });
 
   // Note: Retry logic and error handling for auth URL generation are now tested
@@ -430,6 +487,8 @@ describe('SignInContent', () => {
       fetchUrl: mockFetchUrl,
       copyAuthUrl: mockCopyAuthUrl,
       isOpeningRing: false,
+      isOpeningBitkit: false,
+      onAuthorizeBitkitClick: mockOnAuthorizeBitkitClick,
       onAuthorizeClick: mockOnAuthorizeClick,
     });
 
@@ -437,8 +496,9 @@ describe('SignInContent', () => {
       render(<SignInContent />);
     });
 
-    const button = screen.getByRole('button', { name: /Generating/i });
-    expect(button).toBeDisabled();
+    const buttons = screen.getAllByRole('button', { name: /Generating/i });
+    expect(buttons).toHaveLength(2);
+    buttons.forEach((button) => expect(button).toBeDisabled());
   });
 
   it('renders content cards with column layout', async () => {
@@ -462,6 +522,8 @@ describe('SignInContent', () => {
       fetchUrl: mockFetchUrl,
       copyAuthUrl: mockCopyAuthUrl,
       isOpeningRing: false,
+      isOpeningBitkit: false,
+      onAuthorizeBitkitClick: mockOnAuthorizeBitkitClick,
       onAuthorizeClick: mockOnAuthorizeClick,
     });
 
@@ -491,6 +553,8 @@ describe('SignInContent', () => {
       fetchUrl: mockFetchUrl,
       copyAuthUrl: mockCopyAuthUrl,
       isOpeningRing: false,
+      isOpeningBitkit: false,
+      onAuthorizeBitkitClick: mockOnAuthorizeBitkitClick,
       onAuthorizeClick: mockOnAuthorizeClick,
     });
 
@@ -518,6 +582,8 @@ describe('SignInContent', () => {
       fetchUrl: mockFetchUrl,
       copyAuthUrl: mockCopyAuthUrl,
       isOpeningRing: false,
+      isOpeningBitkit: false,
+      onAuthorizeBitkitClick: mockOnAuthorizeBitkitClick,
       onAuthorizeClick: mockOnAuthorizeClick,
     });
 
@@ -538,6 +604,8 @@ describe('SignInContent', () => {
       fetchUrl: mockFetchUrl,
       copyAuthUrl: mockCopyAuthUrl,
       isOpeningRing: false,
+      isOpeningBitkit: false,
+      onAuthorizeBitkitClick: mockOnAuthorizeBitkitClick,
       onAuthorizeClick: mockOnAuthorizeClick,
     });
 
@@ -552,34 +620,6 @@ describe('SignInContent', () => {
     expect(mockFetchUrl).toHaveBeenCalledTimes(1);
   });
 });
-
-describe('SignInContent - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    resetMockSignInState();
-    resetMobileAuthMock();
-  });
-
-  it('matches snapshot for the QR sign-in layout', () => {
-    const { container } = render(<SignInContent />);
-
-    expect(container).toMatchSnapshot();
-  });
-
-  it('does not render Passport while eligibility is pending or disabled', () => {
-    passportMocks.eligibility = 'pending';
-    const { unmount } = render(<SignInContent />);
-    expect(screen.queryByTestId('passport-method-card')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('passport-method-section')).not.toBeInTheDocument();
-    expect(screen.getByTestId('sign-in-qr-card')).toBeInTheDocument();
-    unmount();
-
-    passportMocks.eligibility = 'disabled';
-    render(<SignInContent />);
-    expect(screen.queryByTestId('passport-method-card')).not.toBeInTheDocument();
-  });
-});
-
 describe('SignInContent - Passport enabled', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -589,20 +629,19 @@ describe('SignInContent - Passport enabled', () => {
     passportMocks.eligibility = 'enabled';
   });
 
-  it('renders the two-card desktop layout and the sectioned mobile layout', () => {
-    const { container } = render(<SignInContent />);
+  it('renders the desktop method cards and the compact mobile Passport card', () => {
+    render(<SignInContent />);
 
-    // Desktop: sovereign card + Passport card; mobile: labelled sections (Container mock drops test ids).
+    // The Container mock drops test ids; the Passport mock identifies each layout.
     expect(screen.getByTestId('sign-in-ring-card')).toBeInTheDocument();
     expect(screen.getByTestId('passport-method-card')).toBeInTheDocument();
     expect(screen.getByTestId('passport-method-section')).toBeInTheDocument();
     expect(screen.queryByTestId('sign-in-qr-card')).not.toBeInTheDocument();
     expect(screen.getAllByText('Choose your preferred method to sign in.')).toHaveLength(2);
     expect(screen.getAllByText('Sovereign & Secure')).toHaveLength(2);
-    expect(container).toMatchSnapshot();
   });
 
-  it('starts Passport from the Google button', () => {
+  it('starts Passport from the provider button', () => {
     render(<SignInContent />);
 
     fireEvent.click(screen.getAllByTestId('continue-with-google')[0]!);
@@ -614,7 +653,10 @@ describe('SignInContent - Passport enabled', () => {
     render(<SignInContent />);
 
     expect(screen.getByRole('button', { name: 'Copy authentication link' })).toBeDisabled();
-    expect(screen.getByText('Authorize with Pubky Ring').closest('button')).toBeDisabled();
+    expect(screen.getByText('Continue with Pubky Ring').closest('button')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Continue with Bitkit' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with Bitkit' }));
+    expect(mockOnAuthorizeBitkitClick).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy authentication link' }));
     fireEvent.click(screen.getByRole('button', { name: 'Copy authentication link' }));
@@ -680,6 +722,8 @@ describe('SignInContent - Passport enabled', () => {
       fetchUrl: mockFetchUrl,
       copyAuthUrl: mockCopyAuthUrl,
       isOpeningRing: false,
+      isOpeningBitkit: false,
+      onAuthorizeBitkitClick: mockOnAuthorizeBitkitClick,
       onAuthorizeClick: mockOnAuthorizeClick,
     });
     render(<SignInContent />);
@@ -716,6 +760,7 @@ describe('SignInContent - Progress View', () => {
     });
 
     expect(screen.getByText('Signing in.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continue with Bitkit' })).not.toBeInTheDocument();
     expect(screen.getByText('Please wait while your Pubky experience loads.')).toBeInTheDocument();
 
     // Should show all 4 step labels
@@ -788,7 +833,7 @@ describe('SignInContent - Progress View', () => {
     });
 
     // Should not have the authorize button
-    expect(screen.queryByText('Authorize with Pubky Ring')).not.toBeInTheDocument();
+    expect(screen.queryByText('Continue with Pubky Ring')).not.toBeInTheDocument();
 
     // Should not have the desktop/mobile specific containers
     const containers = screen.getAllByTestId('container');
@@ -831,5 +876,26 @@ describe('SignInFooter', () => {
     render(<SignInFooter />);
 
     expect(screen.queryByTestId('footer-links')).not.toBeInTheDocument();
+  });
+});
+
+describe('SignInContent - Passport eligibility', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetMockSignInState();
+    resetMobileAuthMock();
+  });
+
+  it('does not render Passport while eligibility is pending or disabled', () => {
+    passportMocks.eligibility = 'pending';
+    const { unmount } = render(<SignInContent />);
+    expect(screen.queryByTestId('passport-method-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('passport-method-section')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sign-in-qr-card')).toBeInTheDocument();
+    unmount();
+
+    passportMocks.eligibility = 'disabled';
+    render(<SignInContent />);
+    expect(screen.queryByTestId('passport-method-card')).not.toBeInTheDocument();
   });
 });

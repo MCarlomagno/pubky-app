@@ -8,6 +8,8 @@ import { HttpStatusCode } from '@/libs/http/http.types';
 import { Logger } from '@/libs/logger/logger';
 import { GET, OPTIONS, POST } from './route';
 
+vi.mock('@/server/support/rate-limit', () => ({ allowSupportRequest: vi.fn(async () => true) }));
+
 const testData = {
   nameOwner: 'John Doe',
   originalContentUrls: 'https://example.com/original',
@@ -112,7 +114,7 @@ describe('API Route: /api/copyright', () => {
       const response = await OPTIONS();
 
       expect(response.status).toBe(200);
-      expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+      expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
       expect(response.headers.get('Access-Control-Allow-Methods')).toBe('POST, OPTIONS');
       expect(response.headers.get('Access-Control-Allow-Headers')).toBe('Content-Type');
     });

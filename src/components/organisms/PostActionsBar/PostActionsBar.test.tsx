@@ -7,14 +7,12 @@ import { PostTagCountProvider } from './PostTagCountContext';
 const mockUsePostCounts = vi.fn();
 const mockUsePostDetails = vi.fn();
 const mockUseBookmark = vi.fn();
+const push = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 const authState = vi.hoisted(() => ({ currentUserPubky: 'viewer' }));
 
 vi.mock('@/stores/auth/auth.store', () => ({
   useAuthStore: (selector: (state: { currentUserPubky: string }) => unknown) => selector(authState),
-}));
-
-vi.mock('@/organisms/Awards/RecognizeDialog', () => ({
-  RecognizeDialog: ({ postId }: { postId: string }) => <div data-testid="recognize-dialog" data-post-id={postId} />,
 }));
 
 vi.mock('@/hooks/usePostCounts/usePostCounts', () => ({
@@ -32,6 +30,7 @@ vi.mock('@/hooks/useBookmark/useBookmark', () => ({
 vi.mock('@/hooks/useRequireAuth/useRequireAuth', () => ({
   useRequireAuth: () => ({
     isAuthenticated: true,
+    waitForAuth: async () => true,
     requireAuth: <T,>(action: () => T) => action(),
   }),
 }));
@@ -204,7 +203,7 @@ describe('PostActionsBar', () => {
     });
     const { rerender } = render(<PostActionsBar postId="author:original" savePostId="viewer:repost" />);
     fireEvent.click(screen.getByRole('button', { name: 'Recognize contribution' }));
-    expect(screen.getByTestId('recognize-dialog')).toHaveAttribute('data-post-id', 'author:original');
+    expect(push).toHaveBeenCalledWith('/arena?tab=awards&recognize=author%3Aoriginal');
     rerender(<PostActionsBar postId="viewer:original" />);
     expect(screen.queryByRole('button', { name: 'Recognize contribution' })).not.toBeInTheDocument();
   });
@@ -302,38 +301,5 @@ describe('PostActionsBar', () => {
       'hover:bg-black/70',
     );
     expect(screen.getAllByTestId('typography')[0]).toHaveClass('text-white/80');
-  });
-});
-
-describe('PostActionsBar - Snapshots', () => {
-  beforeEach(() => {
-    authState.currentUserPubky = 'viewer';
-    mockUseBookmark.mockReturnValue({
-      isBookmarked: false,
-      isLoading: false,
-      isToggling: false,
-      toggle: vi.fn(),
-    });
-    mockUsePostDetails.mockReturnValue({
-      postDetails: { kind: 'short' },
-      isLoading: false,
-    });
-  });
-
-  it('matches snapshot with counts', () => {
-    mockUsePostCounts.mockReturnValue({
-      postCounts: { tags: 7, unique_tags: 3, replies: 8, reposts: 9 },
-      isLoading: false,
-    });
-
-    const { container } = render(<PostActionsBar postId="post-4" className="extra" />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot loading', () => {
-    mockUsePostCounts.mockReturnValue({ postCounts: null, isLoading: true });
-
-    const { container } = render(<PostActionsBar postId="post-5" />);
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

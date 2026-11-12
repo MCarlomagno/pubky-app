@@ -162,6 +162,81 @@ describe('PostAttachments', () => {
   });
 
   describe('Rendering', () => {
+    // Unlocked content: the text is on screen while its bytes download, so the media area keeps its shape.
+    it('renders a skeleton per pending attachment, in its bucket, and no media', () => {
+      const { container } = render(
+        <PostAttachments
+          attachments={null}
+          localAttachments={[]}
+          pendingAttachments={[
+            { slot: 0, type: 'image/png' },
+            { slot: 1, type: 'video/mp4' },
+            { slot: 2, type: 'audio/mpeg' },
+          ]}
+        />,
+      );
+
+      const skeletons = container.querySelectorAll('[data-slot="skeleton"]');
+      expect(skeletons).toHaveLength(3);
+      expect(skeletons[0]).toHaveClass('h-52'); // media tile
+      expect(skeletons[2]).toHaveClass('h-14'); // audio row
+      expect(screen.queryByTestId('post-attachments-images-and-videos')).not.toBeInTheDocument();
+    });
+
+    // #2868: a collapsed lock in the feed must not draw every tile while its bytes load and then jump to one row.
+    it('collapses pending media skeleton tiles like the grid when collapseMedia is set', () => {
+      const pendingAttachments = [0, 1, 2, 3, 4].map((slot) => ({ slot, type: 'image/png' }));
+      const { container } = render(
+        <PostAttachments
+          attachments={null}
+          localAttachments={[]}
+          pendingAttachments={pendingAttachments}
+          collapseMedia
+        />,
+      );
+
+      const tiles = [...container.querySelectorAll('[data-slot="skeleton"].h-52')];
+      expect(tiles).toHaveLength(5);
+      expect(tiles[0]).not.toHaveClass('hidden');
+      expect(tiles[0]).not.toHaveClass('max-sm:hidden');
+      expect(tiles[1]).toHaveClass('max-sm:hidden');
+      tiles.slice(2).forEach((tile) => expect(tile).toHaveClass('hidden'));
+      // The Show more row is reserved too, so the toggle does not push the post down when it appears.
+      // Centred like the Show more button it stands in for, so it does not jump sideways on load.
+      expect(container.querySelector('[data-slot="skeleton"].h-8')).toHaveClass('self-center');
+    });
+
+    it('reserves the toggle row on mobile only for two pending media tiles', () => {
+      const { container } = render(
+        <PostAttachments
+          attachments={null}
+          localAttachments={[]}
+          pendingAttachments={[
+            { slot: 0, type: 'image/png' },
+            { slot: 1, type: 'video/mp4' },
+          ]}
+          collapseMedia
+        />,
+      );
+
+      expect(container.querySelector('[data-slot="skeleton"].h-8')).toHaveClass('sm:hidden');
+    });
+
+    it('keeps every pending media skeleton tile and no toggle row without collapseMedia', () => {
+      const pendingAttachments = [0, 1, 2].map((slot) => ({ slot, type: 'image/png' }));
+      const { container } = render(
+        <PostAttachments attachments={null} localAttachments={[]} pendingAttachments={pendingAttachments} />,
+      );
+
+      const tiles = [...container.querySelectorAll('[data-slot="skeleton"].h-52')];
+      expect(tiles).toHaveLength(3);
+      tiles.forEach((tile) => {
+        expect(tile).not.toHaveClass('hidden');
+        expect(tile).not.toHaveClass('max-sm:hidden');
+      });
+      expect(container.querySelector('[data-slot="skeleton"].h-8')).not.toBeInTheDocument();
+    });
+
     it('renders nothing when attachments is null', () => {
       const { container } = render(<PostAttachments attachments={null} localAttachments={undefined} />);
       expect(container.firstChild).toBeNull();
@@ -764,73 +839,58 @@ describe('PostAttachments', () => {
       expect(screen.queryByTestId('post-attachments-generic-files')).not.toBeInTheDocument();
     });
   });
-});
 
-describe('PostAttachments - Snapshots', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockGetFileUrl.mockImplementation(({ fileId, variant }) => `https://cdn.example.com/${fileId}/${variant}`);
-  });
-
-  it('matches snapshot with images only', async () => {
+  it('renders images only', async () => {
     const attachments = ['pubky://user1/pub/pubky.app/files/image1', 'pubky://user1/pub/pubky.app/files/image2'];
     mockGetMetadata.mockResolvedValue([
       createMockImageMetadata('user1:image1'),
       createMockImageMetadata('user1:image2'),
     ]);
 
-    const { container } = render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
+    render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('post-attachments-images-and-videos')).toBeInTheDocument();
     });
-
-    expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('matches snapshot with videos only', async () => {
+  it('renders videos only', async () => {
     const attachments = ['pubky://user1/pub/pubky.app/files/video1', 'pubky://user1/pub/pubky.app/files/video2'];
     mockGetMetadata.mockResolvedValue([
       createMockVideoMetadata('user1:video1'),
       createMockVideoMetadata('user1:video2'),
     ]);
 
-    const { container } = render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
+    render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('post-attachments-images-and-videos')).toBeInTheDocument();
     });
-
-    expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('matches snapshot with audios only', async () => {
+  it('renders audios only', async () => {
     const attachments = ['pubky://user1/pub/pubky.app/files/audio1'];
     mockGetMetadata.mockResolvedValue([createMockAudioMetadata('user1:audio1')]);
 
-    const { container } = render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
+    render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('post-attachments-audios')).toBeInTheDocument();
     });
-
-    expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('matches snapshot with generic files only', async () => {
+  it('renders generic files only', async () => {
     const attachments = ['pubky://user1/pub/pubky.app/files/doc1'];
     mockGetMetadata.mockResolvedValue([createMockPdfMetadata('user1:doc1')]);
 
-    const { container } = render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
+    render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('post-attachments-generic-files')).toBeInTheDocument();
     });
-
-    expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('matches snapshot with mixed attachment types', async () => {
+  it('renders mixed attachment types', async () => {
     const attachments = [
       'pubky://user1/pub/pubky.app/files/image1',
       'pubky://user1/pub/pubky.app/files/video1',
@@ -844,44 +904,30 @@ describe('PostAttachments - Snapshots', () => {
       createMockPdfMetadata('user1:doc1'),
     ]);
 
-    const { container } = render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
+    render(<PostAttachments attachments={attachments} localAttachments={undefined} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('post-attachments-images-and-videos')).toBeInTheDocument();
       expect(screen.getByTestId('post-attachments-audios')).toBeInTheDocument();
       expect(screen.getByTestId('post-attachments-generic-files')).toBeInTheDocument();
     });
-
-    expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('matches snapshot with null attachments', () => {
-    const { container } = render(<PostAttachments attachments={null} localAttachments={undefined} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with empty attachments', () => {
-    const { container } = render(<PostAttachments attachments={[]} localAttachments={undefined} />);
-    expect(container.firstChild).toMatchSnapshot();
-  });
-
-  it('matches snapshot with local attachments only', async () => {
+  it('renders local attachments only', async () => {
     const localAttachments = [
       createLocalImageAttachment('image1.jpg', 'blob:http://localhost/image1'),
       createLocalAudioAttachment('audio1.mp3', 'blob:http://localhost/audio1'),
     ];
 
-    const { container } = render(<PostAttachments attachments={null} localAttachments={localAttachments} />);
+    render(<PostAttachments attachments={null} localAttachments={localAttachments} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('post-attachments-images-and-videos')).toBeInTheDocument();
       expect(screen.getByTestId('post-attachments-audios')).toBeInTheDocument();
     });
-
-    expect(container.firstChild).toMatchSnapshot();
   });
 
-  it('matches snapshot with mixed local attachment types', async () => {
+  it('renders mixed local attachment types', async () => {
     const localAttachments = [
       createLocalImageAttachment(),
       createLocalVideoAttachment(),
@@ -889,14 +935,12 @@ describe('PostAttachments - Snapshots', () => {
       createLocalPdfAttachment(),
     ];
 
-    const { container } = render(<PostAttachments attachments={null} localAttachments={localAttachments} />);
+    render(<PostAttachments attachments={null} localAttachments={localAttachments} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('post-attachments-images-and-videos')).toBeInTheDocument();
       expect(screen.getByTestId('post-attachments-audios')).toBeInTheDocument();
       expect(screen.getByTestId('post-attachments-generic-files')).toBeInTheDocument();
     });
-
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

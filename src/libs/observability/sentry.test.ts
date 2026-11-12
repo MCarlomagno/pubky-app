@@ -1,4 +1,5 @@
-import type { SpanJSON, TransactionEvent } from '@sentry/core';
+import * as SentryBrowser from '@sentry/browser';
+import type { SpanJSON, StreamedSpanJSON, TransactionEvent } from '@sentry/core';
 import * as Sentry from '@sentry/nextjs';
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/libs/error/error';
@@ -20,11 +21,43 @@ import { NETWORK_RUNTIME_DEFAULTS } from '@/libs/runtime-config/runtime-config.s
 import { asOpaque } from '@/test-utils/type-assertions';
 import { getSentryInitBase } from './sentry';
 import { OBSERVABILITY_IGNORE_ERRORS } from './sentry.constants';
-import { shouldDropAppErrorFromSentry } from './sentry.utils';
+import { dropBlockedUiBreadcrumb, shouldDropAppErrorFromSentry } from './sentry.utils';
 
 const TEST_PUBKY = 'ufibwbmed6jeq9k4p583go95wofakh9fwpp4k734trq79pd9u1uy';
 
 const TEST_DSN = 'https://public@example.com/1';
+
+describe('recovery telemetry privacy', () => {
+  it.each(['sentry-block', 'sentry-ignore'])(
+    'drops sensitive nested DOM clicks in %s and legacy recovery selectors',
+    (className) => {
+      const dialog = document.createElement('div');
+      dialog.className = className;
+      const button = document.createElement('button');
+      const child = document.createElement('span');
+      button.append(child);
+      dialog.append(button);
+      const crumb = { category: 'ui.click', message: 'button' };
+      const event = new MouseEvent('click', { bubbles: true });
+      child.dispatchEvent(event);
+      expect(dropBlockedUiBreadcrumb(crumb, { event })).toBeNull();
+      expect(
+        dropBlockedUiBreadcrumb({ category: 'ui.click', message: 'button#backup-recovery-phrase-word-zebra-1' }),
+      ).toBeNull();
+      expect(dropBlockedUiBreadcrumb(crumb, { event: document.createElement('button') })).toBe(crumb);
+    },
+  );
+
+  it('redacts queued legacy selectors and keyed secrets before transmission', () => {
+    const result = runBeforeSend({
+      type: undefined,
+      breadcrumbs: [{ category: 'ui.click', message: 'button#backup-recovery-phrase-word-zebra-1' }],
+      extra: { mnemonic: 'synthetic recovery words', secretKey: 'synthetic-secret' },
+    });
+    expect(JSON.stringify(result)).not.toContain('zebra');
+    expect(JSON.stringify(result)).not.toContain('synthetic');
+  });
+});
 
 /**
  * Inject a window runtime config (the client-side source the sentry gates read).
@@ -71,7 +104,9 @@ function runBeforeSendSpan(span: SpanJSON): SpanJSON {
 
   expect(beforeSendSpan).toBeTypeOf('function');
 
-  return beforeSendSpan!(span);
+  // getSentryInitBase() pins traceLifecycle 'static' and wraps the callback in withStaticSpan,
+  // so the stored callback still receives and returns a static SpanJSON at runtime.
+  return asOpaque<SpanJSON>(beforeSendSpan!(asOpaque<StreamedSpanJSON>(span)));
 }
 
 async function withEnabledSentryCapture(
@@ -80,7 +115,7 @@ async function withEnabledSentryCapture(
     captureException: ReturnType<typeof vi.fn>;
     /** `Err` factories bound to the same mocked Sentry module as `captureAppError`. */
     Err: typeof Err;
-  }) => void,
+  }) => void | Promise<void>,
 ) {
   vi.resetModules();
 
@@ -98,6 +133,8 @@ async function withEnabledSentryCapture(
   vi.doMock('@sentry/nextjs', () => ({
     withScope,
     captureException,
+    // Mirrors the SDK's withStaticSpan: tags the callback and returns it unchanged.
+    withStaticSpan: <T>(callback: T): T => callback,
   }));
   vi.doMock('@/libs/env/env', () => ({
     Env: {
@@ -118,7 +155,7 @@ async function withEnabledSentryCapture(
     const { Err: freshErr } = await import('@/libs/error/error.factories');
     // Fail loudly on the gate itself rather than as a silent "0 calls" downstream.
     expect(shouldEnableSentry()).toBe(true);
-    run({ captureAppError, captureException, Err: freshErr });
+    await run({ captureAppError, captureException, Err: freshErr });
   } finally {
     removeRuntimeConfig();
     vi.doUnmock('@sentry/nextjs');
@@ -227,6 +264,35 @@ describe('shouldEnableSentry', () => {
 });
 
 describe('captureAppError filtering', () => {
+  it('reports a lost saved session even though its restoreGrant error is dropped (#2942)', async () => {
+    await withEnabledSentryCapture(({ captureAppError, captureException }) => {
+      const dropped = new AppError({
+        category: ErrorCategory.Auth,
+        code: AuthErrorCode.SESSION_EXPIRED,
+        message: 'Authorize this account again to restore its session.',
+        service: ErrorService.Homeserver,
+        operation: 'restoreGrant',
+        context: { reason: 'missing_local_grant', material: 'record' },
+      });
+      const lost = new AppError({
+        category: ErrorCategory.Database,
+        code: DatabaseErrorCode.RECORD_NOT_FOUND,
+        message: 'Saved session disappeared without a logout in this tab',
+        service: ErrorService.Local,
+        operation: 'savedSessionLost',
+        context: { trigger: 'restore', material: 'record', shopFrameLoaded: true },
+      });
+
+      captureAppError(dropped);
+      captureAppError(lost);
+
+      expect(shouldDropAppErrorFromSentry(dropped)).toBe(true);
+      expect(shouldDropAppErrorFromSentry(lost)).toBe(false);
+      expect(captureException).toHaveBeenCalledTimes(1);
+      expect(captureException).toHaveBeenCalledWith(lost);
+    });
+  });
+
   it('keeps OG metadata fetch errors reportable unless handled before Err creation', async () => {
     await withEnabledSentryCapture(({ captureAppError, captureException }) => {
       const error = new AppError({
@@ -333,7 +399,7 @@ describe('captureAppError filtering', () => {
 
 /**
  * Drop rules are asserted against errors produced by the real pipeline (`safeFetch`,
- * homeserver `handleError` via `HomeserverService.subscribeUserEventStreamForPath` in
+ * homeserver `handleError` via `HomeserverService.subscribeUserEventStream` in
  * homeserver.test.ts), not hand-built `new AppError(...)` shapes: a rule that matches a
  * shape the pipeline never emits is dead code that looks green.
  */
@@ -438,6 +504,116 @@ describe('expected-error drop rules (pipeline-verified)', () => {
     expect(error.context?.reportSuppressed).toBeUndefined();
     expect(shouldDropAppErrorFromSentry(error)).toBe(false);
   });
+});
+
+describe('Shop listing metadata expected-error policy', () => {
+  const route = {
+    hostPath: '/shop/marketplace/listing/seller/listing',
+    embedPath: '/shop-embed/marketplace/listing/seller/listing',
+  };
+
+  it.each([
+    { name: 'connection failure', rejection: () => new TypeError('Failed to fetch') },
+    { name: 'DNS failure', rejection: () => new TypeError('getaddrinfo ENOTFOUND') },
+    { name: 'connection refusal', rejection: () => new TypeError('connect ECONNREFUSED') },
+    { name: 'connection reset', rejection: () => new TypeError('read ECONNRESET') },
+    { name: 'transport timeout', rejection: () => new DOMException('Timed out', 'TimeoutError') },
+    { name: 'transport abort', rejection: () => new DOMException('Aborted', 'AbortError') },
+  ])('returns fallback without capturing a $name', async ({ rejection }) => {
+    await withEnabledSentryCapture(async ({ captureException }) => {
+      const { ShopMetadataService } = await import('@/services/nextjs/shop-metadata/shop-metadata');
+      const { safeFetch: fetchWithErrors } = await import('@/libs/error/error.http');
+      const { AppError: PipelineAppError } = await import('@/libs/error/error');
+      const { getSentryInitBase: initBase } = await import('./sentry');
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(rejection());
+      try {
+        // Real service → safeFetch → Err → captureAppError, with the production capture gate enabled.
+        await expect(ShopMetadataService.fetch(route)).resolves.toBeNull();
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expect(captureException).not.toHaveBeenCalled();
+
+        // Obtain the same real pipeline error to verify the SDK/global-handler policy too.
+        const error: unknown = await fetchWithErrors(
+          `https://pubky.app${route.embedPath}`,
+          {},
+          ErrorService.Shop,
+          'fetchListingMetadata',
+        ).catch((error: unknown) => error);
+        expect(error).toBeInstanceOf(PipelineAppError);
+        if (!(error instanceof PipelineAppError)) return;
+        expect(shouldDropAppErrorFromSentry(error)).toBe(true);
+        expect(initBase().beforeSend!({ type: undefined }, { originalException: error })).toBeNull();
+        expect(captureException).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+  });
+
+  it('keeps the six-second metadata deadline quiet through the actual aborted fetch path', async () => {
+    await withEnabledSentryCapture(async ({ captureException }) => {
+      const { ShopMetadataService } = await import('@/services/nextjs/shop-metadata/shop-metadata');
+      vi.useFakeTimers();
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+        (_url, options) =>
+          new Promise((_resolve, reject) => {
+            options?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          }),
+      );
+      try {
+        const result = ShopMetadataService.fetch(route);
+        await vi.advanceTimersByTimeAsync(6000);
+        await expect(result).resolves.toBeNull();
+        expect(fetchSpy.mock.calls[0][1]?.signal?.aborted).toBe(true);
+        expect(captureException).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        fetchSpy.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it.each([
+    { service: ErrorService.Shop, operation: 'fetchAvailability' },
+    { service: ErrorService.Shop, operation: 'cleanupSignedOut' },
+    { service: ErrorService.Homegate, operation: 'awaitLnVerification' },
+    { service: ErrorService.Homeserver, operation: 'fetchListingMetadata' },
+  ])('keeps $service/$operation connection failures reportable', async ({ service, operation }) => {
+    await withEnabledSentryCapture(async ({ captureException }) => {
+      const { safeFetch: fetchWithErrors } = await import('@/libs/error/error.http');
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+      try {
+        const error: unknown = await fetchWithErrors('https://pubky.app/endpoint', {}, service, operation).catch(
+          (error: unknown) => error,
+        );
+        expect(error).toMatchObject({ category: ErrorCategory.Network, service, operation });
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+  });
+
+  it.each([HttpStatusCode.UNAUTHORIZED, HttpStatusCode.INTERNAL_SERVER_ERROR])(
+    'keeps a constructed HTTP %s error on the metadata operation reportable',
+    async (status) => {
+      await withEnabledSentryCapture(async ({ captureException }) => {
+        const { httpResponseToError: responseError } = await import('@/libs/error/error.http');
+        const { getSentryInitBase: initBase } = await import('./sentry');
+        const error = responseError(
+          new Response(null, { status }),
+          ErrorService.Shop,
+          'fetchListingMetadata',
+          `https://pubky.app${route.embedPath}`,
+        );
+
+        expect(shouldDropAppErrorFromSentry(error)).toBe(false);
+        expect(initBase().beforeSend!({ type: undefined }, { originalException: error })).not.toBeNull();
+        expect(captureException).toHaveBeenCalledExactlyOnceWith(error);
+      });
+    },
+  );
 });
 
 describe('once-per-error-chain capture', () => {
@@ -627,6 +803,119 @@ describe('once-per-chain and drop rules enforced in beforeSend', () => {
   });
 });
 
+/**
+ * Regression for the v10 → v11 upgrade: removing `sendDefaultPii: false` without a
+ * `dataCollection` mapping re-enabled IP collection, because v11's defaults collect MORE
+ * than v10's. The browser client sets `infer_ip: 'auto'` (Relay infers the connecting IP)
+ * and the server RequestData integration attaches `user.ip_address` and IP-bearing headers
+ * such as `x-forwarded-for`. Both probes run the REAL SDK clients against inert
+ * transports — nothing leaves the process — and each pairs the app config with a
+ * default-config control, so the assertions measure the SDK's actual defaults rather
+ * than a vacuous fixture.
+ */
+describe('Sentry dataCollection privacy (v11 regression)', () => {
+  const CLIENT_IP = '2001:db8::1';
+
+  function inertTransport(onEvent: (event: Sentry.ErrorEvent) => void) {
+    return Sentry.createTransport({ recordDroppedEvent: () => {} }, async (request) => {
+      // Envelope: header line, item header line, item payload line.
+      const [, , payload] = String(request.body).split('\n');
+      onEvent(JSON.parse(payload) as Sentry.ErrorEvent);
+      return { statusCode: 200 };
+    });
+  }
+
+  describe('browser client IP inference', () => {
+    function createBrowserClient(dataCollection: Sentry.BrowserOptions['dataCollection']): SentryBrowser.BrowserClient {
+      return new SentryBrowser.BrowserClient({
+        ...getSentryInitBase(),
+        dsn: TEST_DSN,
+        transport: () => inertTransport(() => {}),
+        stackParser: SentryBrowser.defaultStackParser,
+        integrations: [],
+        sendClientReports: false,
+        // Last on purpose: `undefined` means "SDK v11 defaults" (the control case).
+        dataCollection,
+      });
+    }
+
+    function inferIp(client: SentryBrowser.BrowserClient): 'auto' | 'never' | undefined {
+      return client.getOptions()._metadata?.sdk?.settings?.infer_ip;
+    }
+
+    it('keeps Relay IP inference disabled (infer_ip: never)', () => {
+      const client = createBrowserClient(getSentryInitBase().dataCollection);
+
+      expect(client.getDataCollectionOptions().userInfo).toBe(false);
+      expect(inferIp(client)).toBe('never');
+    });
+
+    it('pins the SDK v11 default the mapping guards against (infer_ip: auto)', () => {
+      expect(inferIp(createBrowserClient(undefined))).toBe('auto');
+    });
+  });
+
+  describe('server request data', () => {
+    async function captureServerEvent(
+      dataCollection: Sentry.NodeOptions['dataCollection'],
+    ): Promise<Sentry.ErrorEvent[]> {
+      const events: Sentry.ErrorEvent[] = [];
+      const client = new Sentry.NodeClient({
+        ...getSentryInitBase(),
+        dsn: TEST_DSN,
+        transport: () => inertTransport((event) => events.push(event)),
+        stackParser: Sentry.defaultStackParser,
+        // Production server init uses the SDK's default integrations, which include
+        // RequestData; named explicitly so the probe identifies the integration under test.
+        integrations: [Sentry.requestDataIntegration()],
+        sendClientReports: false,
+        // Last on purpose: `undefined` means "SDK v11 defaults" (the control case).
+        dataCollection,
+      });
+      client.init();
+      const scope = new Sentry.Scope();
+      scope.setClient(client);
+      // What Next.js hands the SDK for a route-handler/server-component capture: the
+      // incoming request, normalized, on the scope's processing metadata.
+      scope.setSDKProcessingMetadata({
+        normalizedRequest: {
+          method: 'GET',
+          url: 'https://app.pubky.app/home',
+          headers: {
+            'x-forwarded-for': CLIENT_IP,
+            'user-agent': 'pubky-app-probe',
+          },
+        },
+      });
+      scope.captureException(new Error('server capture probe'));
+      await client.flush(2000);
+      await client.close(0);
+      return events;
+    }
+
+    it('attaches no user.ip_address and no x-forwarded-for with the app config', async () => {
+      const events = await captureServerEvent(getSentryInitBase().dataCollection);
+
+      expect(events).toHaveLength(1);
+      const [event] = events;
+      expect(event.user?.ip_address).toBeUndefined();
+      expect(event.request?.headers?.['x-forwarded-for']).toBeUndefined();
+      expect(JSON.stringify(event)).not.toContain(CLIENT_IP);
+      // Non-PII headers are still attached — the deny list is surgical, not a blackout.
+      expect(event.request?.headers?.['user-agent']).toBe('pubky-app-probe');
+    });
+
+    it('pins the SDK v11 default the mapping guards against (IP attached)', async () => {
+      const events = await captureServerEvent(undefined);
+
+      expect(events).toHaveLength(1);
+      const [event] = events;
+      expect(event.user?.ip_address).toBe(CLIENT_IP);
+      expect(event.request?.headers?.['x-forwarded-for']).toBe(CLIENT_IP);
+    });
+  });
+});
+
 describe('Sentry PII scrubbing', () => {
   it('redacts identifiers from messages, exception values, and breadcrumb messages', () => {
     const event = runBeforeSend(
@@ -765,6 +1054,17 @@ describe('Sentry tracing hooks wired into init base', () => {
   it('takes its ignore policy from the constant the optional Pulse sink also spreads', () => {
     expect(getSentryInitBase().ignoreErrors).toEqual([...OBSERVABILITY_IGNORE_ERRORS]);
   });
+
+  it.each(['selectedAddress = undefined', 'chainId = "0x1"', 'networkVersion = "1"'])(
+    'ignores the Brave injected wallet assignment in both error sinks: %s',
+    (assignment) => {
+      const message = `TypeError: undefined is not an object (evaluating 'window.ethereum.${assignment}')`;
+      const patterns = getSentryInitBase().ignoreErrors ?? [];
+      expect(
+        patterns.some((pattern) => (typeof pattern === 'string' ? message.includes(pattern) : pattern.test(message))),
+      ).toBe(true);
+    },
+  );
 });
 
 describe('Sentry transaction PII scrubbing', () => {
@@ -1013,5 +1313,119 @@ describe('Sentry span PII scrubbing', () => {
   it('returns the same span object reference', () => {
     const span = asOpaque<SpanJSON>({ trace_id: 't', span_id: 's', start_timestamp: 1, data: {} });
     expect(runBeforeSendSpan(span)).toBe(span);
+  });
+});
+
+describe('Sentry beforeBreadcrumb drops UI breadcrumbs from sentry-block subtrees', () => {
+  function renderBlockedButton(): { blocked: HTMLButtonElement; open: HTMLButtonElement; cleanup: () => void } {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<div class="sentry-block"><span><button id="backup-recovery-phrase-choice-1">w</button></span></div>' +
+      '<button id="profile-logout-btn">out</button>';
+    document.body.appendChild(root);
+    return {
+      blocked: root.querySelector('#backup-recovery-phrase-choice-1') as HTMLButtonElement,
+      open: root.querySelector('#profile-logout-btn') as HTMLButtonElement,
+      cleanup: () => root.remove(),
+    };
+  }
+
+  function runBeforeBreadcrumb(breadcrumb: Sentry.Breadcrumb, hint?: Sentry.BreadcrumbHint) {
+    const beforeBreadcrumb = getSentryInitBase().beforeBreadcrumb;
+    expect(beforeBreadcrumb).toBeTypeOf('function');
+    return beforeBreadcrumb!(breadcrumb, hint);
+  }
+
+  it('drops a ui.click whose event target is inside a sentry-block subtree', () => {
+    const { blocked, cleanup } = renderBlockedButton();
+    try {
+      const event = new MouseEvent('click', { bubbles: true });
+      blocked.dispatchEvent(event);
+      expect(
+        runBeforeBreadcrumb({ category: 'ui.click', message: 'button#backup-recovery-phrase-choice-1' }, { event }),
+      ).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('drops a ui.input whose hint carries the blocked element itself', () => {
+    const { blocked, cleanup } = renderBlockedButton();
+    try {
+      expect(runBeforeBreadcrumb({ category: 'ui.input', message: 'x' }, { event: blocked })).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('keeps a ui.click outside any sentry-block subtree', () => {
+    const { open, cleanup } = renderBlockedButton();
+    try {
+      const event = new MouseEvent('click', { bubbles: true });
+      open.dispatchEvent(event);
+      const crumb = { category: 'ui.click', message: 'button#profile-logout-btn' };
+      expect(runBeforeBreadcrumb(crumb, { event })).toBe(crumb);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('keeps non-UI breadcrumbs, even when the hint points into a blocked subtree', () => {
+    const { blocked, cleanup } = renderBlockedButton();
+    try {
+      const crumb = { category: 'navigation', data: { from: '/a', to: '/b' } };
+      expect(runBeforeBreadcrumb(crumb, { event: blocked })).toBe(crumb);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('keeps a ui breadcrumb with no hint', () => {
+    const crumb = { category: 'ui.click', message: 'button#x' };
+    expect(runBeforeBreadcrumb(crumb)).toBe(crumb);
+  });
+
+  /**
+   * The cases above hand-build the hint. This one lets the SDK build it: a real `BrowserClient` with the
+   * breadcrumbs integration's DOM instrumentation, real clicks on attached elements, and the app's
+   * `beforeBreadcrumb`. If an SDK bump changes the hint shape, the filter fails open and this case goes red.
+   */
+  it('drops real SDK click breadcrumbs from a blocked subtree and keeps the rest', () => {
+    const recorded: Sentry.Breadcrumb[] = [];
+    const client = new SentryBrowser.BrowserClient({
+      dsn: TEST_DSN,
+      beforeBreadcrumb: getSentryInitBase().beforeBreadcrumb,
+      transport: () => Sentry.createTransport({ recordDroppedEvent: () => {} }, async () => ({ statusCode: 200 })),
+      stackParser: SentryBrowser.defaultStackParser,
+      integrations: [
+        SentryBrowser.breadcrumbsIntegration({
+          dom: true,
+          fetch: false,
+          history: false,
+          sentry: false,
+          xhr: false,
+        }),
+      ],
+      sendClientReports: false,
+    });
+    client.on('beforeAddBreadcrumb', (breadcrumb) => {
+      recorded.push(breadcrumb);
+    });
+    const previousClient = SentryBrowser.getCurrentScope().getClient();
+    SentryBrowser.setCurrentClient(client);
+    client.init();
+    const { blocked, open, cleanup } = renderBlockedButton();
+    try {
+      blocked.click();
+      open.click();
+
+      const clicks = recorded.filter((breadcrumb) => breadcrumb.category === 'ui.click');
+      expect(clicks).toHaveLength(1);
+      expect(clicks[0].message).toMatch(/button#profile-logout-btn$/);
+      expect(JSON.stringify(recorded)).not.toContain('backup-recovery-phrase-choice-1');
+    } finally {
+      cleanup();
+      SentryBrowser.getCurrentScope().setClient(previousClient);
+    }
   });
 });

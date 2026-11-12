@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type MDXEditorMethods, type MDXEditorProps } from '@mdxeditor/editor';
-import { useDebounceCallback } from 'usehooks-ts';
+import { useDebounceCallback, useTimeout } from 'usehooks-ts';
 import { REPOST_OPTIMISTIC_PREPEND_VARIANTS } from '@/config/feed';
 import { IMAGE_MAX_RAW_SIZE } from '@/config/images';
 import {
   ARTICLE_COVER_MAX_FILES,
+  ARTICLE_INLINE_SUPPORTED_MIME_TYPES,
   ARTICLE_SUPPORTED_ATTACHMENT_MIME_TYPES,
   ARTICLE_SUPPORTED_FILE_TYPES,
   ARTICLE_TITLE_MAX_CHARACTER_LENGTH,
@@ -17,21 +18,28 @@ import {
   POST_SUPPORTED_FILE_TYPES,
 } from '@/config/posts';
 import { PostController } from '@/controllers/post/post';
+import { useAttachmentsMetadata } from '@/hooks/useAttachmentsMetadata/useAttachmentsMetadata';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile/useCurrentUserProfile';
 import { useEditAttachments } from '@/hooks/useEditAttachments/useEditAttachments';
 import { useEmojiInsert } from '@/hooks/useEmojiInsert/useEmojiInsert';
 import { useMentionAutocomplete } from '@/hooks/useMentionAutocomplete/useMentionAutocomplete';
-import { getContentWithMention } from '@/hooks/useMentionAutocomplete/useMentionAutocomplete.utils';
+import {
+  buildMentionText,
+  getContentWithMention,
+  insertMentionAtRange,
+  type MentionInsertion,
+} from '@/hooks/useMentionAutocomplete/useMentionAutocomplete.utils';
 import { usePost } from '@/hooks/usePost/usePost';
 import { useUndoRepost } from '@/hooks/useUndoRepost/useUndoRepost';
 import { Logger } from '@/libs/logger/logger';
 import { parseArticleContent } from '@/libs/post/articleContent';
-import { collectAttachmentRefIndexes } from '@/libs/post/articleInlineImages';
+import { collectAttachmentRefIndexes } from '@/libs/post/articleInlineMedia';
+import { isPubkyIdentifier, stripPubkyPrefix } from '@/libs/utils/utils';
 import { isViewerExcludedWotStream } from '@/models/stream/post/postStream.types';
 import { toast } from '@/molecules/Toaster/toast';
 import { POST_INPUT_PLACEHOLDER, POST_INPUT_VARIANT } from '@/organisms/PostInput/PostInput.constants';
 import { useTimelineFeedContext } from '@/organisms/Timeline/Feed/TimelineFeed/TimelineFeedContext';
-import { postKindBelongsToStream } from '@/stores/home/home.utils';
+import { postBelongsToStream } from '@/stores/home/home.utils';
 import { useLocalFilesStore } from '@/stores/localFiles/localFiles.store';
 import type { UsePostInputOptions, UsePostInputReturn } from './usePostInput.types';
 
@@ -50,6 +58,13 @@ import type { UsePostInputOptions, UsePostInputReturn } from './usePostInput.typ
  * - Clipboard paste handling for file attachments
  */
 type AttachmentRejectionReason = 'maxFiles' | 'unsupportedType' | 'imageTooLarge' | 'fileTooLarge';
+
+/**
+ * How long an article edit waits for the file rows of its inline attachments before the editor opens
+ * anyway. The read normally settles from Dexie at once; the cap keeps a degraded Nexus (its retries
+ * run for a minute) or a hung request from leaving the editor behind its skeleton.
+ */
+const EDIT_INLINE_MEDIA_MAX_WAIT_MS = 5000;
 
 const MAX_IMAGE_SIZE_LABEL = `${Math.round(IMAGE_MAX_RAW_SIZE / (1024 * 1024))}MB`;
 const MAX_OTHER_SIZE_LABEL = `${Math.round(ATTACHMENT_MAX_OTHER_SIZE / (1024 * 1024))}MB`;
@@ -84,6 +99,7 @@ function formatAttachmentRejection(
 }
 
 export function usePostInput({
+  active = true,
   variant,
   postId,
   originalPostId,
@@ -100,9 +116,10 @@ export function usePostInput({
   onContentChange,
   onArticleModeChange,
   hasExternalContent,
-  keepInlineImages,
+  keepInlineMedia,
 }: UsePostInputOptions): UsePostInputReturn {
   const isLockAnnouncement = editLock != null;
+  const lockContentKind = editLock?.contentKind;
 
   // State
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -137,17 +154,17 @@ export function usePostInput({
     setArticleTitle,
     lockTitle,
     setLockTitle,
+    restoreComposerDraft,
     reply,
     post,
     repost,
     edit,
     isSubmitting,
-    inlineImages,
-    uploadingCount,
+    inlineMedia: inlineMediaSession,
     serializeArticleForLock,
-  } = usePost({ keepInlineImages });
+  } = usePost({ keepInlineMedia, active });
   const timelineFeed = useTimelineFeedContext();
-  const { undoRepost } = useUndoRepost(isCollectionShare);
+  const { undoRepost } = useUndoRepost(isCollectionShare, { outlivesOwner: true });
 
   // Article edits show only the cover in the attachment strip — inline images
   // live in the body. The cover is attachments[0] unless the published body
@@ -168,6 +185,35 @@ export function usePostInput({
           return !isCover && !editRefIndexes.has(index);
         });
 
+  // The inline attachments the body references at open. Their file rows type each one (the
+  // markdown never says video or image), and the rich editor imports the body only once, so the
+  // editor waits for them: `useEditAttachments` seeds the cover strip alone and never sees these.
+  const editInlineUris = editRefIndexes
+    ? (editAttachmentUris ?? []).filter((_uri, index) => editRefIndexes.has(index))
+    : [];
+  const { files: editInlineFiles, isLoading: isEditInlineMetadataLoading } = useAttachmentsMetadata({
+    fileUris: editInlineUris,
+  });
+  // Past the cap the editor opens with whatever rows landed: a slot without one imports as an image,
+  // exactly as it does when the read settles without a row
+  const [editInlineWaitExpired, setEditInlineWaitExpired] = useState(false);
+  useTimeout(
+    () => setEditInlineWaitExpired(true),
+    isEditInlineMetadataLoading && !editInlineWaitExpired ? EDIT_INLINE_MEDIA_MAX_WAIT_MS : null,
+  );
+  const isEditInlineMediaLoading = isEditInlineMetadataLoading && !editInlineWaitExpired;
+  // Session uploads know their own type; an edited article's attachments are typed by their rows
+  const inlineMedia = {
+    upload: inlineMediaSession.upload,
+    getPreviewUrl: inlineMediaSession.getPreviewUrl,
+    getMediaType: (uri: string) =>
+      inlineMediaSession.getMediaType(uri) ??
+      editInlineFiles.find((file) => file.uri === uri.trim())?.content_type ??
+      null,
+    getMediaName: (uri: string) =>
+      inlineMediaSession.getMediaName(uri) ?? editInlineFiles.find((file) => file.uri === uri.trim())?.name ?? null,
+  };
+
   // Seed and resolve the post's current attachments for the edit composer
   const { seededUris: seededAttachmentUris } = useEditAttachments({
     enabled: variant === POST_INPUT_VARIANT.EDIT,
@@ -182,35 +228,100 @@ export function usePostInput({
   // the end of the value (prefilled content, a programmatic set)
   const mentionCaret = caret ?? content.length;
 
-  // Handle mention selection - writes pubky{userId} over the pattern at the caret
-  const handleMentionSelect = useCallback(
-    (userId: string) => {
-      const textarea = textareaRef.current;
-      const selectionCaret = textarea?.selectionStart ?? mentionCaret;
-      const insertion = getContentWithMention(content, selectionCaret, userId);
+  // Write a mention insertion into the controlled textarea and put the caret back
+  // after the inserted mention. Used by the autocomplete path and by the paste
+  // fallback when there is no live textarea to hand the edit to the browser.
+  const applyMentionToState = (insertion: MentionInsertion) => {
+    setContent(insertion.content);
+    setCaret(insertion.caret);
+    requestAnimationFrame(() => {
+      const element = textareaRef.current;
+      if (!element) return;
+      element.focus();
+      element.setSelectionRange(insertion.caret, insertion.caret);
+    });
+  };
 
-      if (insertion.content.length <= POST_MAX_CHARACTER_LENGTH) {
-        setContent(insertion.content);
-        setCaret(insertion.caret);
-
-        // A controlled value parks the caret at the end of the textarea; put it
-        // back after the inserted mention so the user keeps typing where they were
-        requestAnimationFrame(() => {
-          const element = textareaRef.current;
-          if (!element) return;
-          element.focus();
-          element.setSelectionRange(insertion.caret, insertion.caret);
-        });
-        return;
-      }
-
-      // Over the character limit: leave the content alone, just keep the caret in
-      // the textarea for the next edit
+  // Autocomplete selection: writes over the mention pattern the caret sits in.
+  // Keeps the character-limit check because it inserts into an existing mention
+  // range the user is mid-way through typing — exceeding the limit there would
+  // silently drop the edit with no visible feedback.
+  const handleMentionSelect = (userId: string) => {
+    const textarea = textareaRef.current;
+    const selectionCaret = textarea?.selectionStart ?? mentionCaret;
+    const insertion = getContentWithMention(content, selectionCaret, userId);
+    if (insertion.content.length > POST_MAX_CHARACTER_LENGTH) {
       textarea?.focus();
-    },
-    [content, mentionCaret, setContent],
-  );
+      return;
+    }
+    applyMentionToState(insertion);
+  };
 
+  // Paste handler for a valid pubky key. Returns true when the paste was handled
+  // (the caller should preventDefault), false when the caller should let the
+  // native paste run — which is the case when the normalized mention would
+  // exceed the field limit and would be silently clipped by insertText.
+  //
+  // Two things have to hold when we do handle it:
+  //   1. Selection is honored — the mention replaces [selectionStart, selectionEnd).
+  //   2. The edit is undoable — going through the browser's native insertion API
+  //      rather than assigning React state puts the edit on the undo stack.
+  //
+  // `document.execCommand` is deprecated but is still the only DOM API that both
+  // replaces the current selection and pushes onto the undo stack. `setRangeText`
+  // does not create an undo entry in Chromium, so the fallback below is limited
+  // to environments without execCommand (jsdom in tests).
+  const insertPastedMention = (userId: string): boolean => {
+    const textarea = textareaRef.current;
+
+    // No DOM element (tests, or a programmatic call): fall back to a state write.
+    if (!textarea) {
+      applyMentionToState(insertMentionAtRange(content, mentionCaret, mentionCaret, userId));
+      return true;
+    }
+
+    const start = textarea.selectionStart ?? mentionCaret;
+    const end = textarea.selectionEnd ?? start;
+
+    // Use textarea.value, not the React `content` state. The browser normalizes
+    // line endings (CRLF → LF) in the rendered value, so a share-target draft
+    // that came in as A\r\nB exposes A\nB in the DOM while `content` still holds
+    // the CRLF form. selectionStart/selectionEnd are offsets into the DOM value,
+    // so the separator and length checks must read the same string they index.
+    // The ?? content fallback only matters in tests without a real textarea.
+    const textareaValue = textarea.value ?? content;
+    const inserted = buildMentionText(textareaValue, start, userId);
+
+    // Chromium's insertText clips at maxLength and returns true, silently
+    // truncating the key. When the normalized mention cannot fit, let the
+    // original paste happen — the shorter pk:<key> form is a valid mention and
+    // does fit. Prefer the textarea's own maxLength when set (that's the field
+    // the browser clips against); fall back to the composer constant when it is
+    // unset (-1).
+    const fieldLimit = textarea.maxLength > 0 ? textarea.maxLength : POST_MAX_CHARACTER_LENGTH;
+    if (textareaValue.length - (end - start) + inserted.length > fieldLimit) {
+      return false;
+    }
+
+    textarea.focus();
+    textarea.setSelectionRange(start, end);
+
+    if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      try {
+        if (document.execCommand('insertText', false, inserted)) {
+          return true;
+        }
+      } catch {
+        // Some environments stub execCommand with a throwing function; fall through.
+      }
+    }
+
+    // Fallback for environments without execCommand: replace the range in the DOM
+    // and dispatch an input event so React syncs its controlled value.
+    textarea.setRangeText(inserted, start, end, 'end');
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  };
   // Mention autocomplete
   const {
     users: mentionUsers,
@@ -239,6 +350,11 @@ export function usePostInput({
     onArticleModeChange?.(isArticle);
   }, [isArticle, onArticleModeChange]);
 
+  // The title and body inputs run ahead of `articleTitle` and `content` by the debounce. Null once
+  // the state has caught up.
+  const pendingArticleTitleRef = useRef<string | null>(null);
+  const pendingArticleBodyRef = useRef<string | null>(null);
+
   // Handle click outside to collapse (only when expanded prop is false)
   useEffect(() => {
     if (expanded) return;
@@ -262,12 +378,14 @@ export function usePostInput({
       // mounted composers cannot shadow each other.
       if (target instanceof Element && target.closest('[data-lock-title-input]')) return;
 
-      // An empty composer is not always idle — the lock flow holds the draft outside it.
+      // An empty composer is not always idle: the lock flow holds the draft outside it, and an
+      // article's inputs run ahead of the state by the debounce (the first keystrokes of a new
+      // article are pending, not empty)
       const isInProgress =
-        Boolean(content.trim()) ||
+        Boolean((pendingArticleBodyRef.current ?? content).trim()) ||
         tags.length > 0 ||
         attachments.length > 0 ||
-        Boolean(articleTitle.trim()) ||
+        Boolean((pendingArticleTitleRef.current ?? articleTitle).trim()) ||
         Boolean(hasExternalContent?.());
       if (!isInProgress) {
         setIsExpanded(false);
@@ -307,15 +425,51 @@ export function usePostInput({
     textarea.style.height = `${textarea.scrollHeight}px`;
   }, [content, isArticle, isExpanded]);
 
+  const getLatestArticle = () => ({
+    title: pendingArticleTitleRef.current ?? articleTitle,
+    body: pendingArticleBodyRef.current ?? content,
+  });
+
+  // Leaving article mode means the composer was emptied (a publish, a lock capture, a reset); the
+  // pending values went out with it, and a commit still on its timer must not write them back
+  useEffect(() => {
+    if (isArticle) return;
+    pendingArticleTitleRef.current = null;
+    pendingArticleBodyRef.current = null;
+  }, [isArticle]);
+
+  // A debounce commit leaves its value pending until the new state has rendered: a lock capture or a
+  // submit made before that render would otherwise read the previous state (#3030)
+  useEffect(() => {
+    if (pendingArticleTitleRef.current === articleTitle) pendingArticleTitleRef.current = null;
+    if (pendingArticleBodyRef.current === content) pendingArticleBodyRef.current = null;
+  }, [articleTitle, content]);
+
   // Handle submit using reply, repost, post, or edit method from hook
   const handleSubmit = useCallback(async () => {
-    if (isSubmitting || uploadingCount > 0) return;
+    if (isSubmitting) return;
+
+    // Articles publish what the editor holds right now: `articleTitle` and `content` trail the inputs
+    // by the debounce, and a publish read from them would drop an image inserted in the last half
+    // second, then delete its upload as unreferenced.
+    const latestArticle = isArticle
+      ? { title: pendingArticleTitleRef.current ?? articleTitle, body: pendingArticleBodyRef.current ?? content }
+      : undefined;
+    if (latestArticle) {
+      // The state catches up with the inputs here and the pending values are consumed: a debounce
+      // commit that fires after the publish has emptied the composer finds nothing left to apply
+      setArticleTitle(latestArticle.title);
+      setContent(latestArticle.body);
+      pendingArticleTitleRef.current = null;
+      pendingArticleBodyRef.current = null;
+    }
+    const hasBody = Boolean((latestArticle?.body ?? content).trim());
 
     // For replies, posts, and edits, require content or attachments. For reposts, content is optional. Content and title is required for articles.
     const totalAttachments = attachments.length + existingAttachments.length;
     if (
-      (variant !== POST_INPUT_VARIANT.REPOST && !content.trim() && totalAttachments === 0) ||
-      (isArticle && (!content.trim() || !articleTitle.trim()))
+      (variant !== POST_INPUT_VARIANT.REPOST && !hasBody && totalAttachments === 0) ||
+      (isArticle && (!hasBody || !(latestArticle?.title ?? articleTitle).trim()))
     )
       return;
 
@@ -394,7 +548,7 @@ export function usePostInput({
             }
 
             const details = await PostController.getDetails({ compositeId: createdPostId });
-            if (!details?.kind || postKindBelongsToStream(details.kind, streamId)) {
+            if (!details?.kind || postBelongsToStream(details, streamId)) {
               await timelineFeed.prependPosts(createdPostId);
             }
           } catch (error) {
@@ -430,14 +584,16 @@ export function usePostInput({
         await edit({
           editPostId: editPostId!,
           isLockAnnouncement: isLockAnnouncement || undefined,
+          lockContentKind,
           originalAttachmentUris: seededAttachmentUris,
           preservedAttachmentUris: editPreservedUris,
+          article: latestArticle,
           onSuccess: handleSuccess,
         });
         break;
       case POST_INPUT_VARIANT.POST:
       default:
-        await post({ onSuccess: handleSuccess });
+        await post({ article: latestArticle, onSuccess: handleSuccess });
         break;
     }
   }, [
@@ -456,10 +612,12 @@ export function usePostInput({
     edit,
     editPostId,
     isLockAnnouncement,
+    lockContentKind,
     seededAttachmentUris,
     editPreservedUris,
     isSubmitting,
-    uploadingCount,
+    setArticleTitle,
+    setContent,
     onSuccess,
     timelineFeed,
     undoRepost,
@@ -489,15 +647,10 @@ export function usePostInput({
     [setContent],
   );
 
-  // The title and body inputs run ahead of `articleTitle` and `content` by the debounce. Null once
-  // the state has caught up.
-  const pendingArticleTitleRef = useRef<string | null>(null);
-  const pendingArticleBodyRef = useRef<string | null>(null);
-
-  // Each render makes a new debounce and the old one's timer still fires, so a commit can carry an
-  // older value than the input holds: only a commit of the latest value clears it.
+  // Only a commit of the value the input still holds lands: a timer carrying an older value, or one
+  // that fires after a submit consumed the pending value, finds a mismatch and does nothing.
   const commitArticleTitle = useDebounceCallback((value: string) => {
-    if (pendingArticleTitleRef.current === value) pendingArticleTitleRef.current = null;
+    if (pendingArticleTitleRef.current !== value) return;
     setArticleTitle(value);
   }, 500);
 
@@ -510,9 +663,16 @@ export function usePostInput({
   };
 
   const commitArticleBody = useDebounceCallback((markdown: string) => {
-    if (pendingArticleBodyRef.current === markdown) pendingArticleBodyRef.current = null;
+    if (pendingArticleBodyRef.current !== markdown) return;
     setContent(markdown);
   }, 500);
+
+  // Lock Apply empties the composer outside a render; null the refs now so a debounce that fires
+  // before `useEffect([isArticle])` cannot write the body into the teaser (#3021).
+  const discardPendingArticle = () => {
+    pendingArticleTitleRef.current = null;
+    pendingArticleBodyRef.current = null;
+  };
 
   // Handle article body change - length validation is handled via MDXEditor's maxLength plugin.
   // Rich text and markdown mode both report here; the rich text editor knows nothing of markdown mode.
@@ -520,11 +680,6 @@ export function usePostInput({
     pendingArticleBodyRef.current = markdown;
     commitArticleBody(markdown);
   };
-
-  const getLatestArticle = () => ({
-    title: pendingArticleTitleRef.current ?? articleTitle,
-    body: pendingArticleBodyRef.current ?? content,
-  });
 
   // Emoji insert handler
   const handleEmojiSelect = useEmojiInsert({
@@ -653,18 +808,23 @@ export function usePostInput({
     e.stopPropagation();
   }, []);
 
-  // Uploads image files and inserts their markdown at the rich-text editor's
-  // caret. Fallback for drops Lexical ignores (see handleDrop); the viewport
-  // uploading pill provides the in-flight feedback.
-  const insertInlineImagesAtCaret = async (files: File[]) => {
-    for (const file of files) {
-      try {
-        const uri = await inlineImages.upload(file);
-        markdownEditorRef.current?.focus();
-        markdownEditorRef.current?.insertMarkdown(`![](${uri})`);
-      } catch {
-        // The upload handler already surfaced the failure to the user
-      }
+  // Stages media files and inserts their markdown at the rich-text editor's
+  // caret. Fallback for drops Lexical ignores (see handleDrop). Every kind
+  // shares the image syntax; the editor's import routes non-images by their
+  // session type. The whole drop is staged in one tick so the session's batch
+  // budget sees all of it; a refused file was already toasted by the handler
+  // and inserts nothing.
+  const insertInlineMediaAtCaret = async (files: File[]) => {
+    const staged = await Promise.allSettled(files.map((file) => inlineMedia.upload(file)));
+    const uris = staged.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+    if (uris.length === 0) return;
+    try {
+      markdownEditorRef.current?.focus();
+      for (const uri of uris) markdownEditorRef.current?.insertMarkdown(`![](${uri})`);
+    } catch (error) {
+      // An insert the editor refused after the files were staged, which the author must hear about
+      Logger.error('[usePostInput] Failed to insert dropped media', { error });
+      toast({ variant: 'error', description: 'Could not insert the file. Try again.' });
     }
   };
 
@@ -704,17 +864,17 @@ export function usePostInput({
       // at the editor: insert inline instead. Unsupported files fall through
       // to handleFilesAdded for its standard unsupported-type toast.
       if (isArticle && e.target instanceof Element && e.target.closest('.mdxeditor')) {
-        const imageFiles = files.filter((file) => ARTICLE_SUPPORTED_ATTACHMENT_MIME_TYPES.includes(file.type));
-        if (imageFiles.length > 0) {
-          void insertInlineImagesAtCaret(imageFiles);
+        const mediaFiles = files.filter((file) => ARTICLE_INLINE_SUPPORTED_MIME_TYPES.includes(file.type));
+        if (mediaFiles.length > 0) {
+          void insertInlineMediaAtCaret(mediaFiles);
           return;
         }
       }
 
       handleFilesAdded(files);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- insertInlineImagesAtCaret only uses stable refs and the upload handle
-    [handleFilesAdded, isArticle, inlineImages],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- insertInlineMediaAtCaret only uses stable refs and the upload handle
+    [handleFilesAdded, isArticle, inlineMediaSession],
   );
 
   // Trigger file input click
@@ -722,8 +882,26 @@ export function usePostInput({
     fileInputRef.current?.click();
   }, []);
 
-  // Handle paste events - extract files from clipboard
+  // Handle paste events - convert a pasted pubky identifier into a mention, otherwise extract files
   const handlePaste = (e: React.ClipboardEvent) => {
+    // A pasted pubky identifier (raw, `pubky<key>`, `pk:<key>`, or `pubky://<key>`) becomes a mention.
+    // Guard `getData` because tests construct partial ClipboardEvents.
+    const clipboardData = e.clipboardData;
+    const pastedText =
+      clipboardData && typeof clipboardData.getData === 'function' ? (clipboardData.getData('text') ?? '').trim() : '';
+
+    if (pastedText.length > 0) {
+      const withoutUrl = pastedText.startsWith('pubky://') ? pastedText.slice('pubky://'.length) : pastedText;
+      const candidate = stripPubkyPrefix(withoutUrl);
+      if (isPubkyIdentifier(candidate)) {
+        if (insertPastedMention(candidate)) {
+          e.preventDefault();
+        }
+        return;
+      }
+    }
+
+    // Existing behavior: extract files from the clipboard
     const items = e.clipboardData?.items;
     if (!items) return;
 
@@ -772,15 +950,17 @@ export function usePostInput({
     setArticleTitle,
     lockTitle,
     setLockTitle,
+    restoreComposerDraft,
     isDragging,
     isExpanded,
     isSubmitting,
     showEmojiPicker,
     setShowEmojiPicker,
-    inlineImages,
-    uploadingCount,
+    inlineMedia,
+    isEditInlineMediaLoading,
     serializeArticleForLock,
     getLatestArticle,
+    discardPendingArticle,
 
     // Mention autocomplete state
     mentionUsers,

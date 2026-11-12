@@ -5,6 +5,15 @@ import type { TGuardedResource } from '@/services/locks/locks.types';
 import { PostInput } from './PostInput';
 import { POST_INPUT_VARIANT } from './PostInput.constants';
 
+vi.mock('@/hooks/useRequireAuth/useRequireAuth', () => ({
+  useRequireAuth: () => ({
+    isAuthenticated: true,
+    isWaiting: false,
+    requireAuth: <T,>(action: () => T) => action(),
+    waitForAuth: async () => true,
+  }),
+}));
+
 /**
  * A locked article with body images, through the real composer hooks: `usePostInput`, `usePost`, the
  * inline image session, `usePostInputLock` and `useCreateLockContent`. Only the IO boundary
@@ -13,11 +22,13 @@ import { POST_INPUT_VARIANT } from './PostInput.constants';
  */
 
 const AUTHOR = 'o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo';
-const IMAGE_URI = `pubky://${AUTHOR}/pub/pubky.app/files/IMAGE1`;
-const BODY = `Intro\n\n![shot](${IMAGE_URI})\n\nOutro`;
+// The URI the editor references the staged body image by; set by `writeArticle`.
+let imageUri = '';
+const bodyWith = (uri: string) => `Intro\n\n![shot](${uri})\n\nOutro`;
 
 const mocks = vi.hoisted(() => ({
   createLockContent: vi.fn(),
+  fetchPaykitSetupStatus: vi.fn(),
   commitCreatePost: vi.fn(),
   commitCreateFile: vi.fn(),
   commitDeleteFile: vi.fn(),
@@ -32,7 +43,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/controllers/locks/locks', () => ({
-  LocksController: { createLockContent: mocks.createLockContent, clearSession: vi.fn() },
+  LocksController: {
+    fetchPaykitSetupStatus: mocks.fetchPaykitSetupStatus,
+    createLockContent: mocks.createLockContent,
+    clearSession: vi.fn(),
+  },
 }));
 vi.mock('@/controllers/post/post', () => ({
   PostController: { commitCreate: mocks.commitCreatePost, getDetails: vi.fn() },
@@ -64,7 +79,7 @@ vi.mock('@/config/network', () => ({
   getPaykitServerUrl: () => 'https://paykit.server',
 }));
 vi.mock('@/molecules/Toaster/toast', () => ({ toast: (...args: unknown[]) => mocks.toast(...args) }));
-vi.mock('@/hooks/useLockFile/useLockFile', () => ({ useLockFile: () => ({ lockFile: null, priceSats: null }) }));
+vi.mock('@/hooks/useLockFile/useLockFile', () => ({ useLockFile: () => ({ lockFile: null, price: null }) }));
 vi.mock('@/hooks/useMentionAutocomplete/useMentionAutocomplete', () => ({
   useMentionAutocomplete: () => ({
     users: [],
@@ -78,6 +93,7 @@ vi.mock('@/hooks/useUndoRepost/useUndoRepost', () => ({ useUndoRepost: () => ({ 
 
 vi.mock('pubky-app-specs', () => ({
   PubkyAppPostKind: { Short: 0, Long: 1, Image: 2, Video: 3, Link: 4, File: 5, Collection: 6 },
+  fileUriBuilder: (author: string, fileId: string) => `pubky://${author}/pub/pubky.app/files/${fileId}`,
   PubkyAppPost: class {
     constructor(
       public content: string,
@@ -98,6 +114,7 @@ vi.mock('pubky-app-specs', () => ({
 vi.mock('@/hooks/usePostInputAuthHandlers/usePostInputAuthHandlers', () => ({
   usePostInputAuthHandlers: (params: Record<string, (...args: never[]) => unknown>) => ({
     isAuthenticated: true,
+    isWaiting: false,
     handleExpandWithAuth: params.handleExpand,
     handleSubmitWithAuth: params.handleSubmit,
     setTagsWithAuth: params.setTags,
@@ -123,12 +140,12 @@ vi.mock('@/molecules/MarkdownEditor/MarkdownEditor', async () => {
     MarkdownEditor: (props: {
       markdown: string;
       onChange: (markdown: string, initialMarkdownNormalize: boolean) => void;
-      inlineImages: { upload: (file: File) => Promise<string> };
+      inlineMedia: { upload: (file: File) => Promise<string> };
     }) => {
       mocks.editor = {
         markdown: props.markdown,
         change: (markdown) => props.onChange(markdown, false),
-        upload: props.inlineImages.upload,
+        upload: props.inlineMedia.upload,
       };
       useEffect(
         () => () => {
@@ -172,7 +189,9 @@ vi.mock('../PostInputExpandableSection/PostInputExpandableSection', () => ({
 }));
 vi.mock('@/molecules/DialogLockContent/DialogLockContent', () => ({
   DialogLockContent: (props: { open: boolean; onApplied: (config: TLockConfig) => void }) =>
-    props.open ? <button data-testid="apply-lock" onClick={() => props.onApplied({ amountSats: '1234' })} /> : null,
+    props.open ? (
+      <button data-testid="apply-lock" onClick={() => props.onApplied({ amount: '1234', asset: 'BTC' as const })} />
+    ) : null,
 }));
 vi.mock('@/organisms/DialogLocksAuth/DialogLocksAuth', () => ({ DialogLocksAuth: () => null }));
 vi.mock('@/molecules/LockedPostCard/LockedPostCard', () => ({ LockedPostCard: () => null }));
@@ -195,17 +214,16 @@ const descriptor = (path: string): TGuardedResource => ({ path, hash: 'H', conte
 /** Lets the title and body debounce hand their values to the composer state. */
 const settle = () => act(() => vi.advanceTimersByTime(500));
 
-/** An article with a title and one uploaded body image, as the author leaves it before locking. */
+/** An article with a title and one staged body image, as the author leaves it before locking. */
 const writeArticle = async () => {
   render(<PostInput variant={POST_INPUT_VARIANT.POST} expanded />);
   fireEvent.click(screen.getByTestId('article-button'));
-  fireEvent.change(screen.getByPlaceholderText('Article Title'), { target: { value: 'Essay' } });
+  fireEvent.change(screen.getByPlaceholderText('Title'), { target: { value: 'Essay' } });
 
-  mocks.commitCreateFile.mockResolvedValueOnce(IMAGE_URI);
   await act(async () => {
-    await mocks.editor?.upload(image);
+    imageUri = (await mocks.editor?.upload(image)) ?? '';
   });
-  act(() => mocks.editor?.change(BODY));
+  act(() => mocks.editor?.change(bodyWith(imageUri)));
   settle();
 };
 
@@ -223,7 +241,7 @@ const publishLock = async () => {
 /** The locked post as `useCreateLockContent` builds it from the uploaded attachment descriptors. */
 const lockedPost = () => {
   const { attachments, buildPost } = mocks.createLockContent.mock.calls[0][0] as {
-    attachments: { contentType: string; bytes: Uint8Array }[];
+    attachments: File[];
     buildPost: (resources: TGuardedResource[], owner?: string) => unknown;
   };
   buildPost(
@@ -237,6 +255,7 @@ const lockedPost = () => {
 describe('PostInput - locking an article with body images (integration)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.fetchPaykitSetupStatus.mockResolvedValue('ready');
     vi.useFakeTimers({ shouldAdvanceTime: true });
     global.URL.createObjectURL = vi.fn(() => 'blob:preview');
     global.URL.revokeObjectURL = vi.fn();
@@ -254,21 +273,24 @@ describe('PostInput - locking an article with body images (integration)', () => 
     vi.useRealTimers();
   });
 
-  it('locks the image bytes and the slot that points at them, then deletes the public upload', async () => {
+  it('locks the image bytes and the slot that points at them, without ever touching public storage', async () => {
     await writeArticle();
+    expect(imageUri).toMatch(new RegExp(`^pubky://${AUTHOR}/pub/pubky\\.app/files/draft-`));
     applyLock();
-    // The composer left article mode to take the teaser; the public upload must outlive that.
+    // The composer left article mode to take the teaser; the staged file must outlive that.
     expect(mocks.editor).toBeNull();
-    expect(mocks.commitDeleteFile).not.toHaveBeenCalled();
 
     await publishLock();
 
     const { attachments, body, uris } = lockedPost();
     expect(attachments).toHaveLength(1);
-    expect(new TextDecoder().decode(attachments[0].bytes)).toBe('image bytes');
+    expect(await attachments[0].text()).toBe('image bytes');
     expect(body).toBe('Intro\n\n![shot](attachment:0)\n\nOutro');
     expect(uris).toEqual(['pubky://owner/priv/app.locks/content/file0']);
-    await waitFor(() => expect(mocks.commitDeleteFile).toHaveBeenCalledWith({ fileUris: [IMAGE_URI] }));
+    // The published lock lets go of the staged file: nothing was uploaded publicly, nothing to delete
+    await act(async () => {});
+    expect(mocks.commitCreateFile).not.toHaveBeenCalled();
+    expect(mocks.commitDeleteFile).not.toHaveBeenCalled();
   });
 
   it('puts the cover first and numbers the body image after it', async () => {
@@ -279,10 +301,7 @@ describe('PostInput - locking an article with body images (integration)', () => 
     await publishLock();
 
     const { attachments, body, uris } = lockedPost();
-    expect(attachments.map((attachment) => new TextDecoder().decode(attachment.bytes))).toEqual([
-      'cover bytes',
-      'image bytes',
-    ]);
+    expect(await Promise.all(attachments.map((a) => a.text()))).toEqual(['cover bytes', 'image bytes']);
     expect(body).toBe('Intro\n\n![shot](attachment:1)\n\nOutro');
     expect(uris).toEqual(['pubky://owner/priv/app.locks/content/file0', 'pubky://owner/priv/app.locks/content/file1']);
   });
@@ -293,26 +312,49 @@ describe('PostInput - locking an article with body images (integration)', () => 
 
     fireEvent.click(screen.getByTestId('lock-switch')); // off: the draft goes back into the editor
 
-    expect(mocks.editor?.markdown).toBe(BODY);
+    expect(mocks.editor?.markdown).toBe(bodyWith(imageUri));
     fireEvent.click(screen.getByTestId('post-button'));
     await waitFor(() => expect(mocks.commitCreatePost).toHaveBeenCalledTimes(1));
 
+    // The staged file goes up with the post, as a normal article's would
     expect(mocks.commitCreatePost).toHaveBeenCalledWith(
       expect.objectContaining({
         content: JSON.stringify({ title: 'Essay', body: 'Intro\n\n![shot](attachment:0)\n\nOutro' }),
-        attachmentUris: [IMAGE_URI],
+        attachments: [image],
         isArticle: true,
       }),
     );
+    expect(mocks.commitCreateFile).not.toHaveBeenCalled();
     expect(mocks.createLockContent).not.toHaveBeenCalled();
     expect(mocks.toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: 'error' }));
     expect(mocks.commitDeleteFile).not.toHaveBeenCalled();
   });
 
+  it('keeps the cover when the lock is abandoned after it was applied', async () => {
+    await writeArticle();
+    fireEvent.click(screen.getByTestId('add-cover'));
+    applyLock();
+
+    fireEvent.click(screen.getByTestId('lock-switch')); // off: the whole draft, cover included, comes back
+
+    expect(mocks.toast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Articles support one cover image' }),
+    );
+    fireEvent.click(screen.getByTestId('post-button'));
+    await waitFor(() => expect(mocks.commitCreatePost).toHaveBeenCalledTimes(1));
+
+    expect(mocks.commitCreatePost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: JSON.stringify({ title: 'Essay', body: 'Intro\n\n![shot](attachment:1)\n\nOutro' }),
+        attachments: [expect.objectContaining({ name: 'cover.png' }), image],
+      }),
+    );
+  });
+
   it('locks what the editor reported last, before the composer state caught up with it', async () => {
     await writeArticle();
     // Markdown mode and rich text report the same way; no debounce has passed since this change.
-    act(() => mocks.editor?.change(`${BODY}\n\nA late paragraph`));
+    act(() => mocks.editor?.change(`${bodyWith(imageUri)}\n\nA late paragraph`));
 
     applyLock();
     await publishLock();

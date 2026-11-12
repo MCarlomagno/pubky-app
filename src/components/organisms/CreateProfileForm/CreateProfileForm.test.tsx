@@ -16,6 +16,15 @@ import { useOnboardingStore } from '@/stores/onboarding/onboarding.store';
 import { asOpaque } from '@/test-utils/type-assertions';
 import { CreateProfileForm } from './CreateProfileForm';
 
+vi.mock('@/hooks/useRequireAuth/useRequireAuth', () => ({
+  useRequireAuth: () => ({
+    isAuthenticated: true,
+    isWaiting: false,
+    requireAuth: <T,>(action: () => T) => action(),
+    waitForAuth: async () => true,
+  }),
+}));
+
 vi.mock('@/atoms/Dialog/Dialog', () => {
   return {
     Dialog: ({ children, open }: { children: React.ReactNode; open?: boolean }) => (
@@ -62,6 +71,7 @@ vi.mock('facehash', () => ({
       {onRenderMouth?.()}
     </div>
   ),
+  stringHash: () => 0,
 }));
 
 vi.mock('@/stores/onboarding/onboarding.store', () => ({
@@ -103,6 +113,7 @@ vi.mock('@/controllers/auth/auth', () => ({
 // Mock Next.js router
 const mockPush = vi.fn();
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/test',
   useRouter: () => ({
     push: mockPush,
   }),
@@ -500,7 +511,7 @@ describe('CreateProfileForm', () => {
     const facehash = screen.getByTestId('facehash');
     expect(avatarFallback).toBeInTheDocument();
     expect(facehash).toHaveAttribute('data-name', mockPubky);
-    expect(avatarFallback).toHaveTextContent(/[A-Z0-9]/);
+    expect(avatarFallback.textContent).toMatch(/[A-Z0-9]/);
     expect(avatarFallback).toHaveClass('text-4xl');
   });
 
