@@ -7,8 +7,10 @@ import { PostTagCountProvider } from './PostTagCountContext';
 const mockUsePostCounts = vi.fn();
 const mockUsePostDetails = vi.fn();
 const mockUseBookmark = vi.fn();
-const push = vi.hoisted(() => vi.fn());
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+vi.mock('@/organisms/Awards/RecognizeDialog', () => ({
+  RecognizeDialog: ({ open, postId }: { open: boolean; postId: string }) =>
+    open ? <div role="dialog" aria-label="Recognize contribution" data-post-id={postId} /> : null,
+}));
 const authState = vi.hoisted(() => ({ currentUserPubky: 'viewer' }));
 
 vi.mock('@/stores/auth/auth.store', () => ({
@@ -203,7 +205,10 @@ describe('PostActionsBar', () => {
     });
     const { rerender } = render(<PostActionsBar postId="author:original" savePostId="viewer:repost" />);
     fireEvent.click(screen.getByRole('button', { name: 'Recognize contribution' }));
-    expect(push).toHaveBeenCalledWith('/arena?tab=awards&recognize=author%3Aoriginal');
+    expect(screen.getByRole('dialog', { name: 'Recognize contribution' })).toHaveAttribute(
+      'data-post-id',
+      'author:original',
+    );
     rerender(<PostActionsBar postId="viewer:original" />);
     expect(screen.queryByRole('button', { name: 'Recognize contribution' })).not.toBeInTheDocument();
   });

@@ -10,9 +10,9 @@ import {
   commandSchema,
   explorerEvidence,
 } from '@/libs/awards/awards';
+import { isPostDeleted } from '@/libs/utils/utils';
 import { readResponseBody } from '@/services/nextjs/nextjs.utils';
 import { type NexusPost, type NexusUserCounts } from '@/services/nexus/nexus.types';
-import { isPostDeleted } from '@/libs/utils/utils';
 import { awardConflict, type AwardStore } from './store';
 
 let pubky: Pubky | undefined;

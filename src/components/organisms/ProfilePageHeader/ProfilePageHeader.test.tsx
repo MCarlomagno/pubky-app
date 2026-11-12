@@ -7,6 +7,8 @@ import { FOLLOW_ACTIONS } from '@/hooks/useFollowUser/useFollowUser.types';
 import { ProfilePageHeader } from './ProfilePageHeader';
 import { ProfilePageHeaderProps } from './ProfilePageHeader.types';
 
+vi.mock('@/organisms/Awards/ProfileAwards', () => ({ ProfileAwards: () => null }));
+
 const render = (ui: ReactElement) => rtlRender(<TooltipProvider delayDuration={0}>{ui}</TooltipProvider>);
 
 // Mock Molecules components

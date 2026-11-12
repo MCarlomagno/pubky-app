@@ -10,21 +10,21 @@ Seven transparent PNG designs are integrated into the actual Arena application.
 - Profile identity row: up to three distinct chosen designs aligned right of the status emoji. Hover for the name; tap for details. Nothing is added to author cards or People nodes.
 - Details show source, issuer, explanation, source contribution, artifact link, date, criteria and recipient status. Visitors see visible awards in the collection. Hidden records remain publicly readable at the storage/API level; hiding controls presentation, not storage privacy.
 
-Award galleries, receipt details, recognition forms and hide confirmations render inline in the page. Award links use `/arena?tab=awards` with the recipient, receipt or contribution in the URL. Browser Back restores the preceding view; invalid or unavailable receipt links show an explicit state. The shared content also serves the profile Awards view.
+Award galleries, receipt details and hide confirmations render inline in the page. Recognition uses the shared dialog, opened from post actions or an award URL. Award links use `/arena?tab=awards` with the recipient, receipt or contribution in the URL. Browser Back restores the preceding view; invalid or unavailable receipt links show an explicit state. The shared content also serves the profile Awards view.
 
 `ARENA AWARDED` is deliberately used instead of `PUBKY AWARDED`: this service is not an official Pubky issuer.
 
 ## Rules
 
-| Badge                | Awarding  | Evidence                                                                                                                                                                         |
-| -------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Contender            | Automatic | 3 original posts excluding replies, reposts and collections; 3 replies; `counts.tagged >= 3` (tags applied, not tags received).                                                  |
-| Catalyst             | Automatic | One original post with direct replies from 5 distinct other public keys.                                                                                                         |
-| Explorer             | Automatic | Replies in 5 distinct root conversations with 5 distinct normalized topic tags. Maximum matching assigns one topic per conversation; a single thread with 5 tags cannot qualify. |
-| Made It Click        | User      | Source contribution + explanation.                                                                                                                                               |
-| New Lens             | User      | Source contribution + explanation.                                                                                                                                               |
-| Good Sport           | User      | Source contribution + explanation.                                                                                                                                               |
-| Built on This        | User      | Source contribution + explanation; optional resulting artifact link.                                                                                                                     |
+| Badge         | Awarding  | Evidence                                                                                                                                                                         |
+| ------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contender     | Automatic | 3 original posts excluding replies, reposts and collections; 3 replies; `counts.tagged >= 3` (tags applied, not tags received).                                                  |
+| Catalyst      | Automatic | One original post with direct replies from 5 distinct other public keys.                                                                                                         |
+| Explorer      | Automatic | Replies in 5 distinct root conversations with 5 distinct normalized topic tags. Maximum matching assigns one topic per conversation; a single thread with 5 tags cannot qualify. |
+| Made It Click | User      | Source contribution + explanation.                                                                                                                                               |
+| New Lens      | User      | Source contribution + explanation.                                                                                                                                               |
+| Good Sport    | User      | Source contribution + explanation.                                                                                                                                               |
+| Built on This | User      | Source contribution + explanation; optional resulting artifact link.                                                                                                             |
 
 3 user recognitions per issuer per calendar week, Monday 00:00 UTC through Sunday. No self-awards, no repeated badge on the same contribution, no refund on hiding. Automatic badges are earned once, never expire through inactivity, and do not consume the weekly budget. Repeated user recognitions remain separate receipts; a design can only be worn once.
 
@@ -52,6 +52,8 @@ The existing `/pub/pubky.app/:rw` capability covers this namespace. There are no
 `POST /api/awards` accepts only `{user,id}`. The service fetches the exact command from that user's resolved Pubky homeserver, validates its version, ID, age and schema, then verifies source ownership/eligibility. A supplied API payload, `source` flag, copied receipt, or generic tag cannot issue an award. Completing a public command can be triggered by another reader, but can only execute the exact intent the owner published. Completed IDs are idempotent. Recipient mutations require an expected revision; stale commands cannot override newer choices.
 
 The PostgreSQL ledger (or SQLite fallback) atomically enforces quota, duplicate prevention, ownership, distinct worn designs, and recipient revision updates. The service generates automatic receipts under its durable `arena:<instance-id>` identity. The ledger freezes issuance evidence; later source deletion or issuer edits do not revoke that historical receipt. Do not describe these as portable signed credentials: homeserver authentication and the authoritative online ledger are the MVP trust model. Other Vibes must adopt and verify this protocol explicitly.
+
+New recognition rejects deleted contributions, including both the Nexus deletion flag and legacy tombstones. Automatic eligibility excludes deleted originals, replies and conversation roots. Existing receipts remain historical evidence.
 
 A command is persisted locally before IO. Publication failures retain the command for retry. Once registered, a failed homeserver mirror retries without reissuing the award and fetches the latest recipient state. Only one local request may be pending per account. Retries republish the same command ID and intent with a fresh publication timestamp, so the ten-minute verification window does not strand an offline request; server idempotency and quota remain authoritative if an earlier attempt completed. Clearing a local request does not revoke an issued award. Rejected recognition commands stay public on the homeserver until the owner removes them.
 
@@ -92,7 +94,6 @@ Other pilot limits: pull notifications (60-second polling), up to 1,000 received
 - Browser visual tests: desktop and mobile gallery, recognition form, and actual ProfilePageHeader with three badges; aligned right of status, no horizontal overflow.
 - Live signed-in homeserver publishing still requires an end-to-end run with a dedicated test identity. Automated tests use mocked external IO and local SQLite/IndexedDB; they do not give awards to real people.
 
-
 ## Receiving, hiding and read-state migration
 
 Awards require no acceptance. Default/unset choices are visible. Owner actions are Wear on profile, Unwear, Hide, and Show in awards. Hiding removes the award from the worn list; restoring does not wear it automatically. My awards includes an owner-only HIDDEN section below visible awards, with an eye-slash card indicator. Public collections, profile badges and visible notifications exclude hidden awards.
@@ -101,10 +102,10 @@ The idempotent `visibility-v2` ledger migration maps accepted to visible and dis
 
 A new owner-bound `seen` command records up to 5 receipt IDs per request. It validates ownership and unions IDs atomically without changing recipient choice revision. Viewing a card for at least 500 ms at 50% visibility marks it read; loading an off-screen collection does not. Read receipts use the existing durable retry queue and are mirrored separately from choices. Read state has no effect on wearing or hiding.
 
-
 ### Notification dismissal (follow-up product decision)
 
 Notification cards have an explicit top-right ×, styled like the sidebar header icon buttons. Closing a notification is separate from Hide: it persists in `dismissedNotifications`, marks that receipt seen, and does not alter collection visibility, worn IDs or choice revision. Details is the first action; opening Details or viewing the card does not close it automatically. Hidden awards are also excluded from notifications. The closed-notification set must be preserved across refreshes, devices, storage migration and future Nexus backfill. Owner-authorized `dismiss-notification` commands are idempotent and mirrored under `notifications/<command-id>.json`. Notification wording is “You received award [name] from [issuer].”
 
-
 Sync recovery is silent and periodic (at most one retry per account per minute while active). No inline sync error/banner or retry panel is shown. After 3 consecutive sync failures, one standard warning toast is shown; further retries continue without repeated warnings until a success resets the counter. Unsaved validation errors can still show an immediate toast. Notification dismissal remains independent of this recovery behavior.
+
+Failed initial collection or allowance reads show an explicit error with a read retry. The recognition form stops its loading spinner when that read fails and explains when an award is queued for automatic synchronization, while keeping duplicate submission disabled.

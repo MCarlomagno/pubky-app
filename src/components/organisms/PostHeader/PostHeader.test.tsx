@@ -9,6 +9,8 @@ import { useUserDetails } from '@/hooks/useUserDetails/useUserDetails';
 import type { NexusUserDetails } from '@/services/nexus/nexus.types';
 import { PostHeader } from './PostHeader';
 
+vi.mock('@/organisms/Awards/AwardTrophy', () => ({ AwardTrophy: () => null }));
+
 vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
   usePostDetails: vi.fn(),
 }));
