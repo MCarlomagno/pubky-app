@@ -18,6 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/atoms/Popover/Popover
 import { Spinner } from '@/atoms/Spinner/Spinner';
 import { Tooltip, TooltipContent, TooltipPortal, TooltipTrigger } from '@/atoms/Tooltip/Tooltip';
 import { Typography } from '@/atoms/Typography/Typography';
+import { useArenaFriendships } from '@/hooks/useArenaFriendships/useArenaFriendships';
 import { useArenaGraphMetadata } from '@/hooks/useArenaGraphMetadata/useArenaGraphMetadata';
 import { useBulkUserAvatars } from '@/hooks/useBulkUserAvatars/useBulkUserAvatars';
 import { useFullscreenToggle } from '@/hooks/useFullscreenToggle/useFullscreenToggle';
@@ -36,7 +37,7 @@ import {
   getArenaVisibleIdeas,
   type RankedArenaIdea,
 } from '@/libs/arena/arena';
-import { arenaPeopleToGraph, arenaPersonAnnotation, arenaPostsToGraph } from '@/libs/arena/graph';
+import { type ArenaGraphData, arenaPeopleToGraph, arenaPersonAnnotation, arenaPostsToGraph } from '@/libs/arena/graph';
 import { ARENA_PEOPLE_LIMIT, type ArenaPeopleMetric } from '@/libs/arena/people';
 import { arenaPostRankingStats } from '@/libs/arena/stats';
 import type { GraphPosition, NexusGraph, NexusGraphNode, NexusGraphUserNode } from '@/libs/graph/graph.types';
@@ -195,7 +196,8 @@ export function ArenaPeopleGraph({
     visible.map((user) => user.id),
     true,
   );
-  const graph = arenaPeopleToGraph(visible, metadata.metadata, props.topic);
+  const friendships = useArenaFriendships(visible.map((user) => user.id));
+  const graph = arenaPeopleToGraph(visible, metadata.metadata, props.topic, friendships.pairs);
   const annotations = new Map(
     visible.map((user, index) => [`user:${user.id}`, arenaPersonAnnotation(user, index, metric)]),
   );
@@ -211,7 +213,14 @@ export function ArenaPeopleGraph({
       ideas={[]}
       users={visible}
       lead=""
-      connectionStatus={metadata}
+      connectionStatus={{
+        loading: metadata.loading,
+        error: metadata.error || friendships.error,
+        retry: () => {
+          metadata.retry();
+          friendships.retry();
+        },
+      }}
     />
   );
 }
@@ -316,7 +325,7 @@ function ArenaGraph({
   connectionStatus,
   postWindow,
 }: {
-  graph: NexusGraph;
+  graph: ArenaGraphData;
   annotations: Map<string, GraphNodeAnnotation>;
   metric: ArenaMetric | ArenaPeopleMetric;
   selectedNodeId: string | null;

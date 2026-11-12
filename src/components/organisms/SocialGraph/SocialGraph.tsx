@@ -1031,6 +1031,11 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
       }
       if (link.type === emphasizedEdgeType && !dimmed) return hexToRgba(theme.halo, 0.65 * focusAlpha);
 
+      if (link.type === 'FRIEND' && !edgeChipsOn) {
+        const active = hoverFocus ? connected : Number(source === hoverId || target === hoverId);
+        return `rgba(${GRAPH_EDGE_RGB}, ${dimmed ? 0.04 : (0.32 + active * 0.56) * focusAlpha})`;
+      }
+
       if (!edgeChipsOn) {
         if (dimmed) return `rgba(${GRAPH_EDGE_RGB}, 0.04)`;
         const a = endpointNode(link.source);
@@ -1560,6 +1565,7 @@ export const SocialGraph = forwardRef<SocialGraphHandle, SocialGraphProps>(funct
           nodeLabel={() => ''}
           linkColor={linkColor}
           linkWidth={linkWidth}
+          linkLineDash={(link) => ((link as CanvasLink).type === 'FRIEND' ? [4, 4] : null)}
           linkCurvature={linkCurvature}
           linkCanvasObjectMode={linkModeAfter}
           linkCanvasObject={paintLink}

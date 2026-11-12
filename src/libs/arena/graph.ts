@@ -1,10 +1,13 @@
 import type { UserStreamUser } from '@/hooks/useUserStream/useUserStream.types';
 import type { NexusGraph } from '@/libs/graph/graph.types';
+import type { SocialGraphVisualEdge } from '@/libs/graph/graph.utils';
 import { streamToGraph } from '@/libs/graph/streamToGraph';
 import { canonicalizeTagLabel } from '@/libs/utils/utils';
 import type { GraphNodeAnnotation } from '@/organisms/SocialGraph/SocialGraph.types';
 import type { RankedArenaIdea } from './arena';
 import type { ArenaPeopleMetric } from './people';
+
+export type ArenaGraphData = Omit<NexusGraph, 'edges'> & { edges: SocialGraphVisualEdge[] };
 
 export interface ArenaGraphMetadata {
   authors: Map<string, { name: string; image: string | null }>;
@@ -41,8 +44,9 @@ export function arenaPeopleToGraph(
   users: UserStreamUser[],
   metadata: ArenaGraphMetadata,
   topic: string | null,
-): NexusGraph {
-  const graph: NexusGraph = {
+  friendships: [string, string][] = [],
+): ArenaGraphData {
+  const graph: ArenaGraphData = {
     nodes: users.map((user) => ({
       kind: 'user',
       id: `user:${user.id}`,
@@ -52,6 +56,15 @@ export function arenaPeopleToGraph(
     })),
     edges: [],
   };
+  const visibleIds = new Set(users.map((user) => user.id));
+  const seen = new Set<string>();
+  for (const pair of friendships) {
+    const [a, b] = [...pair].sort();
+    const key = JSON.stringify([a, b]);
+    if (a === b || !visibleIds.has(a) || !visibleIds.has(b) || seen.has(key)) continue;
+    seen.add(key);
+    graph.edges.push({ source: `user:${a}`, target: `user:${b}`, type: 'FRIEND' });
+  }
   const members = new Map<string, string[]>();
   const selectedTag = topic === null ? null : canonicalizeTagLabel(topic);
   for (const user of users) {

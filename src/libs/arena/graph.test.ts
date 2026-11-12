@@ -32,6 +32,18 @@ const person = (id: string): UserStreamUser => ({
 });
 
 describe('Arena graph projection', () => {
+  it('adds one undirected friendship per visible pair without changing ranks or adding people', () => {
+    const users = [person('b'), person('a'), person('c')];
+    const graph = arenaPeopleToGraph(users, metadata(), null, [
+      ['a', 'b'],
+      ['b', 'a'],
+      ['a', 'a'],
+      ['a', 'outside'],
+    ]);
+    expect(graph.nodes.map((node) => node.id)).toEqual(['user:b', 'user:a', 'user:c']);
+    expect(graph.edges).toEqual([{ source: 'user:a', target: 'user:b', type: 'FRIEND' }]);
+  });
+
   it('keeps shared tags first and fills uncovered posts with one cached representative tag', () => {
     const input = metadata();
     input.postTags.set('a:p', ['solo-a', 'shared']);

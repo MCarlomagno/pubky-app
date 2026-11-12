@@ -10,6 +10,7 @@ import { ArenaPeopleGraph, ArenaPostGraph, ArenaTagsGraph } from './ArenaGraph';
 
 const mocks = vi.hoisted(() => ({
   metadata: vi.fn(),
+  friendships: vi.fn(),
   fit: vi.fn(),
   graph: vi.fn(),
   navigate: vi.fn(),
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/hooks/useStreamPagination/useStreamPagination', () => ({ useStreamPagination: mocks.stream }));
 vi.mock('@/hooks/useArenaIdeas/useArenaIdeas', () => ({ useArenaIdeas: mocks.ideas }));
 vi.mock('@/hooks/useArenaGraphMetadata/useArenaGraphMetadata', () => ({ useArenaGraphMetadata: mocks.metadata }));
+vi.mock('@/hooks/useArenaFriendships/useArenaFriendships', () => ({ useArenaFriendships: mocks.friendships }));
 vi.mock('@/hooks/useTrackedPoint/useTrackedPoint', () => ({ useTrackedPoint: () => ({ x: 180, y: 180 }) }));
 vi.mock('@/hooks/useBulkUserAvatars/useBulkUserAvatars', () => ({
   useBulkUserAvatars: () => ({ usersMap: new Map([['author', { id: 'author', name: 'Author' }]]) }),
@@ -102,6 +104,7 @@ const ideas = rankArenaIdeas(
 afterEach(resetViewport);
 
 beforeEach(() => {
+  mocks.friendships.mockReturnValue({ pairs: [], error: false, retry: vi.fn() });
   mocks.stream.mockReset();
   mocks.ideas.mockReset();
   mocks.stream.mockReturnValue({
@@ -149,7 +152,7 @@ describe('Arena graph interaction', () => {
       ['person0', ['design']],
       ['person1', ['design']],
     ]);
-    mocks.metadata().error = true;
+    mocks.friendships.mockReturnValue({ pairs: [['person0', 'person1']], error: true, retry: vi.fn() });
     await renderGraph(
       <ArenaPeopleGraph
         users={users}
@@ -169,7 +172,9 @@ describe('Arena graph interaction', () => {
     const graph = mocks.graph.mock.lastCall![0] as SocialGraphProps;
     expect(graph.nodes.filter((node) => node.kind === 'user')).toHaveLength(5);
     expect(graph.nodes.find((node) => node.id === 'tag:design')).toMatchObject({ count: 2 });
-    expect(graph.edges).toHaveLength(2);
+    expect(graph.edges).toHaveLength(3);
+    expect(graph.edges).toContainEqual({ source: 'user:person0', target: 'user:person1', type: 'FRIEND' });
+    expect(mocks.friendships).toHaveBeenCalledWith(users.slice(0, 5).map((user) => user.id));
     expect(graph.annotations?.get('user:person0')).toMatchObject({
       rank: 1,
       stats: [{ kind: 'followers', value: '100' }],
@@ -177,6 +182,7 @@ describe('Arena graph interaction', () => {
     expect(screen.queryByRole('group', { name: 'Graph controls' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry connections' }));
     expect(mocks.metadata().retry).toHaveBeenCalledOnce();
+    expect(mocks.friendships().retry).toHaveBeenCalledOnce();
   });
   it('renders only the top three posts and menu entries for the mobile limit', async () => {
     await renderGraph(

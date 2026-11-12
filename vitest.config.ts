@@ -37,7 +37,6 @@ export default defineConfig({
     projects: [
       // Unit tests run in jsdom.
       {
-        plugins: [react(), tsconfigPaths()],
         test: {
           name: 'unit',
           environment: 'jsdom',
@@ -51,7 +50,6 @@ export default defineConfig({
       },
       // VRT(Visual Regression Tests) run in real browsers via Playwright.
       {
-        plugins: [react(), tsconfigPaths()],
         optimizeDeps: {
           include: [
             'react',

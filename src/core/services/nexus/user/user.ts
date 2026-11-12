@@ -4,6 +4,7 @@ import type {
   NexusTaggers,
   NexusUserCounts,
   NexusUserDetails,
+  NexusUserRelationship,
   TUserId,
 } from '@/services/nexus/nexus.types';
 import { queryNexus } from '@/services/nexus/nexus.utils';
@@ -13,6 +14,7 @@ import {
   PROFILE_LOOKUP_NOT_FOUND_RETRIES,
   type TUserDetailsParams,
   type TUserPaginationParams,
+  type TUserRelationshipParams,
   type TUserTaggersParams,
   type TUserTagsParams,
 } from '@/services/nexus/user/user.types';
@@ -23,6 +25,11 @@ import {
  * Handles fetching user data from Nexus API.
  */
 export class NexusUserService {
+  /** Pair-scoped read; never persist this in the signed-in viewer's relationship cache. */
+  static async relationship(params: TUserRelationshipParams): Promise<NexusUserRelationship> {
+    return await queryNexus<NexusUserRelationship>({ url: userApi.relationship(params) });
+  }
+
   /**
    * Retrieves user data from Nexus API
    *

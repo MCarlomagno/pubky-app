@@ -11,6 +11,9 @@ import type { SocialGraphHandle } from '@/organisms/SocialGraph/SocialGraph.type
 import type { GraphPosition } from '@/libs/graph/graph.types';
 
 const realNow = Date.now;
+vi.mock('@/hooks/useArenaFriendships/useArenaFriendships', () => ({
+  useArenaFriendships: () => ({ pairs: [], error: false, retry: vi.fn() }),
+}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
   usePathname: () => '/arena',
@@ -164,6 +167,104 @@ const ideas = rankArenaIdeas(
 );
 
 describe('Arena graph', () => {
+  it.each([1200, 390])('draws dashed friendships that brighten on avatar hover at %i px', async (width) => {
+    const ref = createRef<SocialGraphHandle>();
+    await renderForVRT(
+      <div className="h-135 p-6">
+        <SocialGraph
+          ref={ref}
+          nodeDepth
+          positions={fixturePositions([
+            ['user:alice', -160, 0],
+            ['user:bob', 160, 0],
+            ['user:carol', 0, -180],
+            ['tag:design', 0, 180],
+          ])}
+          nodes={[
+            ...['alice', 'bob', 'carol'].map((id) => ({
+              kind: 'user' as const,
+              id: `user:${id}`,
+              pubky: id,
+              name: `${id} Example`,
+              image: null,
+            })),
+            { kind: 'tag', id: 'tag:design', label: 'design', count: 2 },
+          ]}
+          edges={[
+            { source: 'user:alice', target: 'user:bob', type: 'FRIEND' },
+            { source: 'tag:design', target: 'user:alice', type: 'TAGGED' },
+            { source: 'tag:design', target: 'user:carol', type: 'TAGGED' },
+          ]}
+          annotations={
+            new Map(
+              ['alice', 'bob', 'carol'].map((id, index) => [
+                `user:${id}`,
+                { rank: index + 1, title: `${id} Example`, metric: `${90 - index * 20} followers` },
+              ]),
+            )
+          }
+          focusId={null}
+          selectedId={null}
+          relationships={new Map()}
+          opacityTiers={new Map(['user:alice', 'user:bob', 'user:carol', 'tag:design'].map((id) => [id, 'center']))}
+          sizeTiers={new Map(['user:alice', 'user:bob', 'user:carol'].map((id) => [id, 'center']))}
+          spotlight={null}
+          pathIds={null}
+          communities={null}
+          communityLabels={new Map()}
+          onNodeClick={vi.fn()}
+          onNodeExpand={vi.fn()}
+          onBackgroundClick={vi.fn()}
+        />
+      </div>,
+      { viewport: { width, height: 650 } },
+    );
+    Date.now = realNow;
+    await expect.poll(() => ref.current?.isSettled(), { timeout: 10_000 }).toBe(true);
+    const canvas = document.querySelector('canvas')!;
+    // The engine settles before its first camera fit and paint have finished.
+    let lastFrame = '';
+    let stableFrames = 0;
+    await expect
+      .poll(
+        () => {
+          const frame = canvas.toDataURL();
+          stableFrames = frame === lastFrame ? stableFrames + 1 : 0;
+          lastFrame = frame;
+          return stableFrames >= 4;
+        },
+        { timeout: 5_000, interval: 100 },
+      )
+      .toBe(true);
+    const linePixels = () => {
+      const point = ref.current!.screenMidpointOf('user:alice', 'user:bob')!;
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.round((point.x * canvas.width) / rect.width);
+      const y = Math.round((point.y * canvas.height) / rect.height);
+      const pixels = canvas.getContext('2d')!.getImageData(x - 30, y - 1, 60, 3).data;
+      return Array.from({ length: 60 }, (_, col) =>
+        Math.max(...[0, 1, 2].map((row) => pixels[(row * 60 + col) * 4 + 3])),
+      );
+    };
+    await expect.poll(() => linePixels().some((alpha) => alpha > 0)).toBe(true);
+    const resting = linePixels();
+    expect(resting.some((alpha) => alpha === 0)).toBe(true);
+    const restingSum = resting.reduce((sum, alpha) => sum + alpha, 0);
+    const browser = /Firefox/.test(navigator.userAgent)
+      ? 'firefox'
+      : /Chrome/.test(navigator.userAgent)
+        ? 'chromium'
+        : 'webkit';
+    await page.screenshot({ path: `../../../../.vitest-attachments/arena-friendships-${width}-${browser}.png` });
+    await userEvent.hover(page.elementLocator(canvas), { position: ref.current!.screenPositionOf('user:alice')! });
+    await expect.poll(() => ref.current?.hoveredId()).toBe('user:alice');
+    await expect.poll(() => linePixels().reduce((sum, alpha) => sum + alpha, 0)).toBeGreaterThan(restingSum * 1.5);
+    await page.screenshot({ path: `../../../../.vitest-attachments/arena-friendships-hover-${width}-${browser}.png` });
+    await userEvent.hover(page.elementLocator(canvas), { position: { x: 5, y: 5 } });
+    await expect.poll(() => ref.current?.hoveredId()).toBe(null);
+    await expect.poll(() => linePixels().reduce((sum, alpha) => sum + alpha, 0)).toBeLessThanOrEqual(restingSum + 5);
+  });
+
   it.each([
     { topic: null, width: 1200, limit: 10, reducedMotion: true },
     { topic: null, width: 1200, limit: 10, reducedMotion: false },

@@ -1,11 +1,73 @@
 // Keep mock factory import order stable in the browser harness.
 /* eslint-disable simple-import-sort/imports */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentType, ReactNode } from 'react';
 import { page } from 'vitest/browser';
 import { renderForVRT, matchVrtFrameScreenshot, matchVrtElementScreenshot } from '@/test-utils/vrt';
 import { Hot } from '@/templates/Feed/Hot/Hot';
 import { ArenaDashboard } from '@/organisms/Arena/ArenaDashboard';
+
+const realNow = Date.now;
+afterEach(() => {
+  Date.now = realNow;
+});
+
+// Preserve the App Router's forwarded canvas ref in Vite's browser runtime.
+vi.mock('next/dynamic', async () => {
+  const { lazy, Suspense } = await import('react');
+  return {
+    __esModule: true,
+    default: (
+      load: () => Promise<{ default: ComponentType<Record<string, unknown>> } | ComponentType<Record<string, unknown>>>,
+    ) => {
+      const Component = lazy(async () => {
+        const loaded = await load();
+        return 'default' in loaded ? loaded : { default: loaded };
+      });
+      return function Dynamic(props: Record<string, unknown>) {
+        return (
+          <Suspense fallback={null}>
+            <Component {...props} />
+          </Suspense>
+        );
+      };
+    },
+  };
+});
+// Keep lazy cards mounted while capturing; viewport activation is covered by unit tests.
+vi.mock('@/hooks/useViewportObserver/useViewportObserver', () => ({
+  useViewportObserver: () => ({ ref: vi.fn(), isVisible: true }),
+}));
+vi.mock('@/hooks/useArenaGraphMetadata/useArenaGraphMetadata', () => ({
+  useArenaGraphMetadata: () => ({
+    metadata: { authors: new Map(), postTags: new Map(), reposts: new Map(), profileTags: new Map() },
+    loading: false,
+    error: false,
+    retry: vi.fn(),
+  }),
+}));
+vi.mock('@/hooks/useArenaFriendships/useArenaFriendships', () => ({
+  useArenaFriendships: () => ({
+    pairs: [
+      ['author0', 'author1'],
+      ['author2', 'author3'],
+    ],
+    error: false,
+    retry: vi.fn(),
+  }),
+}));
+vi.mock('@/hooks/useArenaPostResults/useArenaPostResults', async () => {
+  const { rankArenaIdeas } = await import('@/libs/arena/arena');
+  return {
+    useArenaPostResults: () => ({
+      ranked: rankArenaIdeas(fixture.ideas, 'replies'),
+      preparingCandidates: fixture.loading,
+      error: null,
+      streamError: null,
+      refresh: vi.fn(),
+    }),
+  };
+});
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/arena',
@@ -16,7 +78,6 @@ vi.mock('@/hooks/useAwards/useAwards', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useAwards/useAwards')>()),
   useAwardNotificationCount: () => 0,
 }));
-vi.mock('@/molecules/MobileHeader/MobileHeader', () => ({ MobileHeader: () => null }));
 vi.mock('@/organisms/Arena/Arena', () => ({ Arena: () => null }));
 vi.mock('@/organisms/Awards/AwardsPage', () => ({ AwardsPage: () => null }));
 vi.mock('@/organisms/ContentLayout/ContentLayout', () => ({
@@ -110,7 +171,7 @@ vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
       attachments: [],
       is_blurred: false,
     },
-    isLoading: false,
+    isLoading: fixture.loading,
   }),
 }));
 vi.mock('@/hooks/useArenaIdeas/useArenaIdeas', () => ({
@@ -130,11 +191,18 @@ describe('Arena dashboard', () => {
     { width: 375, height: 900, columns: 1 },
   ])('fits $columns columns at $width px', async ({ width, height, columns }) => {
     await renderForVRT(<Hot />, { viewport: { width, height } });
-    await expect.element(page.getByRole('button', { name: 'Timeframe: This week' })).toBeVisible();
+    Date.now = realNow;
+    if (width < 640) await page.getByRole('button', { name: 'Open filters' }).click();
+    await expect.element(page.getByRole('button', { name: 'Timeframe: This month' })).toBeVisible();
     await expect.element(page.getByRole('button', { name: 'Reach: Everyone' })).toBeVisible();
+    if (width < 640) {
+      const backdrop = document.querySelector<HTMLElement>('[data-cy="side-drawer-left-overlay"] > div')!;
+      backdrop.click();
+      await expect.poll(() => document.querySelector('[data-cy="side-drawer-left-overlay"]')).toBeNull();
+    }
     const grid = document.querySelector<HTMLElement>('[data-arena-dashboard]')!;
     expect(getComputedStyle(grid).gridTemplateColumns.split(' ')).toHaveLength(columns);
-    expect(grid.querySelectorAll('[data-slot="card"][role="region"]')).toHaveLength(10);
+    expect(grid.querySelectorAll('[data-slot="card"][role="region"]')).toHaveLength(11);
     const visuals = document.querySelector<HTMLElement>('[data-arena-dashboard-visuals]')!;
     expect(visuals.children).toHaveLength(1);
     const followed = grid.querySelector<HTMLElement>('[aria-label="Most popular people"]')!;
@@ -174,13 +242,9 @@ describe('Arena dashboard loading', () => {
         await matchVrtElementScreenshot(page.elementLocator(rows[i]), `arena-loading-row-${i}-${width}`);
       }
     } else {
-      for (const title of ['Influential people', 'Most discussed', 'Most popular people']) {
+      for (const title of ['Influential people', 'Conversation starters', 'Most popular people']) {
         const region = grid.querySelector<HTMLElement>(`[aria-label="${title}"]`)!;
         region.scrollIntoView({ block: 'center' });
-        if (title === 'Most discussed') {
-          // Scrolling activates the lazy preview and replaces its initial card.
-          await expect.element(page.getByRole('button', { name: 'Choose tag' })).toBeVisible();
-        }
         await matchVrtElementScreenshot(
           page.getByRole('region', { name: title, exact: true }),
           `arena-loading-${title.toLowerCase().replaceAll(' ', '-')}-${width}`,

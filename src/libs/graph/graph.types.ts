@@ -58,3 +58,5 @@ export type NexusGraph = {
   nodes: NexusGraphNode[];
   edges: NexusGraphEdge[];
 };
+
+export type GraphFriendships = { pairs: [string, string][]; incomplete: boolean };
