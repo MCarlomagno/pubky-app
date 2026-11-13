@@ -3,7 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import { AwardController } from '@/controllers/award/award';
 import { AwardCoordinator, type AwardView } from '@/coordinators/awards/awards';
 import { useRequireAuth } from '@/hooks/useRequireAuth/useRequireAuth';
-import { type AwardCommand, type AwardReceipt, type AwardSnapshot, pubkySchema } from '@/libs/awards/awards';
+import {
+  AWARD_CHECK_INTERVAL_MS,
+  type AwardCommand,
+  type AwardReceipt,
+  type AwardSnapshot,
+  pubkySchema,
+} from '@/libs/awards/awards';
 import { isAwardNew } from '@/libs/awards/visibility';
 import { toast } from '@/molecules/Toaster/toast';
 import { useAuthStore } from '@/stores/auth/auth.store';
@@ -117,7 +123,7 @@ export function useAwards(user?: string, enabled = true, autoCheck = false) {
       );
     },
     choiceLoading,
-    canCheck: !state?.checkedAt || now - state.checkedAt >= 900000,
+    canCheck: !state?.progress || !state.checkedAt || now - state.checkedAt >= AWARD_CHECK_INTERVAL_MS,
     error,
     refresh: () => {
       if (!user || !enabled || !pubkySchema.safeParse(user).success) return Promise.resolve();

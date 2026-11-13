@@ -1,16 +1,24 @@
 import { createHash } from 'node:crypto';
 import { Client, Pubky } from '@synonymdev/pubky';
+import { z } from 'zod';
 import { getPkarrRelays, getTestnet } from '@/config/network';
-import { getNexusUrl } from '@/config/nexus';
+import { getNexusUrl, NEXUS_STREAM_MAX_LIMIT } from '@/config/nexus';
 import {
+  type AchievementProgress,
+  AWARD_CHECK_INTERVAL_MS,
   AWARD_ROOT,
   type AwardCommand,
   type AwardReceipt,
   badgeById,
   commandSchema,
   explorerEvidence,
+  postIdSchema,
 } from '@/libs/awards/awards';
+import { ServerErrorCode } from '@/libs/error/error.codes';
+import { Err } from '@/libs/error/error.factories';
+import { ErrorService } from '@/libs/error/error.types';
 import { isPostDeleted } from '@/libs/utils/utils';
+import { parseCompositeId } from '@/models/models.utils';
 import { readResponseBody } from '@/services/nextjs/nextjs.utils';
 import { type NexusPost, type NexusUserCounts } from '@/services/nexus/nexus.types';
 import { awardConflict, type AwardStore } from './store';
@@ -64,25 +72,62 @@ async function nexus<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) throw awardConflict('Activity could not be verified. Try again when Nexus is available.');
   return response.json();
 }
-const validId = /^[a-z0-9]{52}:[A-Za-z0-9_-]{1,80}$/;
+function incompleteActivity() {
+  return Err.server(ServerErrorCode.SERVICE_UNAVAILABLE, 'Activity could not be fully verified. Please try again.', {
+    service: ErrorService.Nexus,
+    operation: 'verifyAutomaticAwards',
+  });
+}
+
+const keyPage = z.object({
+  post_keys: z.array(postIdSchema).max(NEXUS_STREAM_MAX_LIMIT),
+  last_post_score: z.number().finite().nullable(),
+});
 function fromUri(uri: string): string | null {
   const match = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([A-Za-z0-9_-]+)$/.exec(uri);
   return match ? `${match[1]}:${match[2]}` : null;
 }
-async function keys(source: string, user: string, postId?: string, signal?: AbortSignal): Promise<string[]> {
-  const query = new URLSearchParams({ source, author_id: user, limit: '50' });
+async function* keyPages(source: string, user: string, signal: AbortSignal, postId?: string) {
+  const query = new URLSearchParams({
+    source,
+    author_id: user,
+    sorting: 'timeline',
+    limit: String(NEXUS_STREAM_MAX_LIMIT),
+  });
   if (postId) query.set('post_id', postId);
-  const result = await nexus<{ post_keys: string[] }>(`v0/stream/posts/keys?${query}`, { signal });
-  return result.post_keys.filter((id) => validId.test(id)).slice(0, 50);
+  let cursor: number | undefined;
+  const seen = new Set<string>();
+  while (true) {
+    signal.throwIfAborted();
+    if (cursor !== undefined) query.set('start', String(cursor));
+    const parsed = keyPage.safeParse(await nexus<unknown>(`v0/stream/posts/keys?${query}`, { signal }));
+    if (!parsed.success) throw incompleteActivity();
+    const { post_keys: ids, last_post_score: next } = parsed.data;
+    const more = ids.length === NEXUS_STREAM_MAX_LIMIT;
+    if (more && (next === null || (cursor !== undefined && next >= cursor))) throw incompleteActivity();
+    const fresh = ids.filter((id) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (more && !fresh.length) throw incompleteActivity();
+    if (fresh.length) yield fresh;
+    if (!more) return;
+    cursor = next!;
+  }
 }
 async function views(ids: string[], signal?: AbortSignal): Promise<NexusPost[]> {
   if (!ids.length) return [];
-  return nexus<NexusPost[]>('v0/stream/posts/by_ids', {
+  const posts = await nexus<NexusPost[]>('v0/stream/posts/by_ids', {
     signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ post_ids: ids, include_attachment_metadata: false }),
   });
+  const byId = new Map(posts.map((post) => [fromUri(post.details.uri), post]));
+  // Missing hydration is an incomplete check, not evidence of zero activity.
+  if (ids.some((id) => !byId.has(id))) throw incompleteActivity();
+  return ids.map((id) => byId.get(id)!);
 }
 export async function verifyRecognition(
   user: string,
@@ -114,33 +159,30 @@ export async function verifyRecognition(
     },
   ];
 }
-export async function verifyAutomatic(user: string, ledger: AwardStore): Promise<AwardReceipt[]> {
+export async function verifyAutomatic(
+  user: string,
+  ledger: AwardStore,
+): Promise<{ receipts: AwardReceipt[]; progress: AchievementProgress }> {
   const signal = AbortSignal.timeout(60000);
   const state = await ledger.snapshot(user);
-  if (state.checkedAt && Date.now() - state.checkedAt < 15 * 60_000)
-    throw awardConflict('Activity was checked recently. You can check again in 15 minutes.');
+  if (state.progress && state.checkedAt && Date.now() - state.checkedAt < AWARD_CHECK_INTERVAL_MS)
+    throw awardConflict('Activity was checked recently. You can check again after one hour.');
   const earned = new Set(state.awards.filter((a) => a.source === 'arena').map((a) => a.badge));
-  if (earned.size === 3) return [];
-  const [counts, ownIds, replyIds] = await Promise.all([
-    nexus<NexusUserCounts>(`v0/user/${user}/counts`, { signal }),
-    keys('author', user, undefined, signal),
-    keys('author_replies', user, undefined, signal),
-  ]);
-  const allViews = await views([...new Set([...ownIds.slice(0, 25), ...replyIds.slice(0, 25)])], signal);
-  const originals = allViews.filter(
-    (post) =>
-      post.details.author === user &&
-      !isPostDeleted(post.details) &&
-      post.details.kind !== 'collection' &&
-      !post.relationships.replied &&
-      !post.relationships.reposted,
-  );
-  const replies = allViews.filter(
-    (post) => post.details.author === user && !isPostDeleted(post.details) && !!post.relationships.replied,
-  );
+  const progress: AchievementProgress = {
+    contender: earned.has('contender') ? { posts: 3, replies: 3, tags: 3 } : { posts: 0, replies: 0, tags: 0 },
+    'conversation-starter': earned.has('conversation-starter') ? 5 : 0,
+    explorer: earned.has('explorer') ? 5 : 0,
+  };
+  if (earned.size === 3) return { receipts: [], progress };
   const receipts: AwardReceipt[] = [];
+  if (!earned.has('contender')) {
+    const counts = await nexus<NexusUserCounts>(`v0/user/${user}/counts`, { signal });
+    if (!Number.isFinite(counts.tagged) || counts.tagged < 0) throw incompleteActivity();
+    progress.contender.tags = Math.min(3, counts.tagged);
+  }
   function add(badge: 'contender' | 'conversation-starter' | 'explorer', evidence: string[]) {
     if (earned.has(badge)) return;
+    earned.add(badge);
     receipts.push({
       version: 1,
       id: `auto-${createHash('sha256').update(`${ledger.issuer}:${user}:${badge}`).digest('hex').slice(0, 40)}`,
@@ -155,41 +197,46 @@ export async function verifyAutomatic(user: string, ledger: AwardStore): Promise
       definitionVersion: 1,
     });
   }
-  if (originals.length >= 3 && replies.length >= 3 && counts.tagged >= 3)
-    add('contender', [
-      ...originals.slice(0, 3).map((p) => p.details.uri),
-      ...replies.slice(0, 3).map((p) => p.details.uri),
-      `tags-applied:${counts.tagged}`,
-    ]);
-  if (!earned.has('conversation-starter')) {
-    for (const post of originals.filter((p) => p.counts.replies >= 5).slice(0, 10)) {
-      const id = fromUri(post.details.uri);
-      if (!id) continue;
-      const responders = new Set(
-        (await keys('post_replies', user, id.split(':')[1], signal))
-          .map((key) => key.split(':')[0])
-          .filter((key) => key !== user),
-      );
+  async function checkCatalyst(originals: NexusPost[]) {
+    // Prioritize likely qualifiers within this page; continue older pages if needed.
+    const candidates = originals
+      .filter((p) => p.counts.replies > progress['conversation-starter'])
+      .sort((a, b) => b.counts.replies - a.counts.replies);
+    for (const post of candidates) {
+      if (earned.has('conversation-starter')) return;
+      const id = fromUri(post.details.uri)!;
+      const responders = new Set<string>();
+      for await (const replies of keyPages('post_replies', user, signal, parseCompositeId(id).id)) {
+        for (const key of replies) {
+          const author = parseCompositeId(key).pubky;
+          if (author !== user) responders.add(author);
+          if (responders.size >= 5) break;
+        }
+        if (responders.size >= 5) break;
+      }
+      progress['conversation-starter'] = Math.max(progress['conversation-starter'], Math.min(5, responders.size));
       if (responders.size >= 5) {
         add('conversation-starter', [id, ...[...responders].slice(0, 5)]);
-        break;
+        return;
       }
     }
   }
-  if (!earned.has('explorer')) {
-    const conversations = new Map<string, string[]>();
-    const cache = new Map(allViews.map((post) => [fromUri(post.details.uri), post]));
-    for (const reply of replies.slice(0, 15)) {
+  const conversations = new Map<string, string[]>();
+  const cache = new Map<string, NexusPost>();
+  async function checkExplorer(replies: NexusPost[]) {
+    for (const reply of replies) {
+      if (earned.has('explorer')) return;
       let parent = reply.relationships.replied;
       const visited = new Set<string>();
-      for (let depth = 0; parent && depth < 8; depth++) {
+      while (parent) {
+        signal.throwIfAborted();
         const id = fromUri(parent);
         if (!id || visited.has(id)) break;
         visited.add(id);
         let root = cache.get(id);
         if (!root) {
-          const [author, post] = id.split(':');
-          root = await nexus<NexusPost>(`v0/post/${author}/${post}`, { signal });
+          const { pubky, id: postId } = parseCompositeId(id);
+          root = await nexus<NexusPost>(`v0/post/${pubky}/${postId}`, { signal });
           cache.set(id, root);
         }
         if (isPostDeleted(root.details)) break;
@@ -203,11 +250,55 @@ export async function verifyAutomatic(user: string, ledger: AwardStore): Promise
         parent = root.relationships.replied;
       }
       const evidence = explorerEvidence(conversations);
+      progress.explorer = Math.min(5, evidence.length);
       if (evidence.length >= 5) {
         add('explorer', evidence.slice(0, 5));
-        break;
+        return;
       }
     }
   }
-  return receipts;
+  const originalEvidence = new Set<string>();
+  const replyEvidence = new Set<string>();
+  const histories = [
+    {
+      pages: keyPages('author', user, signal),
+      done: false,
+      needed: () => !earned.has('conversation-starter') || (!earned.has('contender') && progress.contender.posts < 3),
+    },
+    {
+      pages: keyPages('author_replies', user, signal),
+      done: false,
+      needed: () => !earned.has('explorer') || (!earned.has('contender') && progress.contender.replies < 3),
+    },
+  ];
+  // Interleave posts and replies so recent evidence can satisfy every milestone
+  // before fetching older history. Each request stays within Nexus's page limit.
+  while (histories.some((history) => !history.done && history.needed())) {
+    const pages = await Promise.all(
+      histories.map(async (history) => {
+        if (history.done || !history.needed()) return [];
+        const page = await history.pages.next();
+        history.done = Boolean(page.done);
+        return page.done ? [] : views(page.value, signal);
+      }),
+    );
+    const posts = pages.flat();
+    for (const post of posts) cache.set(fromUri(post.details.uri)!, post);
+    const own = posts.filter((post) => post.details.author === user && !isPostDeleted(post.details));
+    const originals = own.filter(
+      (post) => post.details.kind !== 'collection' && !post.relationships.replied && !post.relationships.reposted,
+    );
+    const replies = own.filter((post) => !!post.relationships.replied);
+    if (!earned.has('contender')) {
+      for (const post of originals) if (originalEvidence.size < 3) originalEvidence.add(post.details.uri);
+      for (const post of replies) if (replyEvidence.size < 3) replyEvidence.add(post.details.uri);
+      progress.contender.posts = originalEvidence.size;
+      progress.contender.replies = replyEvidence.size;
+      if (originalEvidence.size >= 3 && replyEvidence.size >= 3 && progress.contender.tags >= 3)
+        add('contender', [...originalEvidence, ...replyEvidence, `tags-applied:${progress.contender.tags}`]);
+    }
+    if (!earned.has('conversation-starter')) await checkCatalyst(originals);
+    if (!earned.has('explorer')) await checkExplorer(replies);
+  }
+  return { receipts, progress };
 }

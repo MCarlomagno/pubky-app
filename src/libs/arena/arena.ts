@@ -36,6 +36,8 @@ export interface ArenaIdea {
   replies: number;
   reposts: number;
   replyTo: string | null;
+  /** Whether this entry itself is a repost; absent means unknown. */
+  isRepost?: boolean;
 }
 
 /** Uses the same indexed timestamp displayed by native Pubky post cards. */

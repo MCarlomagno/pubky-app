@@ -6,11 +6,19 @@ import { page } from 'vitest/browser';
 import { renderForVRT, matchVrtFrameScreenshot, matchVrtElementScreenshot } from '@/test-utils/vrt';
 import { Hot } from '@/templates/Feed/Hot/Hot';
 import { ArenaDashboard } from '@/organisms/Arena/ArenaDashboard';
+import { ArenaSummaryCards } from '@/organisms/Arena/ArenaSummaryCards';
+import { TIMEFRAME } from '@/stores/hot/hot.types';
 
 const realNow = Date.now;
 afterEach(() => {
   Date.now = realNow;
 });
+
+// Settle JavaScript-driven counters as well as the harness's CSS animations.
+vi.mock('motion/react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('motion/react')>()),
+  useReducedMotion: () => true,
+}));
 
 // Preserve the App Router's forwarded canvas ref in Vite's browser runtime.
 vi.mock('next/dynamic', async () => {
@@ -89,6 +97,12 @@ vi.mock('@/hooks/useFollowUser/useFollowUser', () => ({
 vi.mock('@/hooks/useTtlSubscription/useTtlSubscription', () => ({
   useTtlSubscription: () => ({ ref: () => {} }),
 }));
+vi.mock('@/hooks/useUserProfile/useUserProfile', () => ({
+  useUserProfile: (id: string) => ({
+    profile: { name: fixture.users.find((user) => user.id === id)?.name ?? id, avatarUrl: undefined },
+    isLoading: false,
+  }),
+}));
 
 const fixture = vi.hoisted(() => {
   const generatedAt = Date.UTC(2026, 10, 11, 12);
@@ -106,6 +120,7 @@ const fixture = vi.hoisted(() => {
     taggings: 15 - i,
     replies: 5 - i,
     reposts: 2 - i,
+    isRepost: i === 0,
     replyTo: null,
   }));
   const users = ['River', 'Robin', 'Sage', 'Rowan', 'Sky', 'Sol', 'Taylor', 'Avery'].map((name, i) => ({
@@ -205,7 +220,7 @@ describe('Arena dashboard', () => {
     expect(grid.querySelectorAll('[data-slot="card"][role="region"]')).toHaveLength(11);
     const visuals = document.querySelector<HTMLElement>('[data-arena-dashboard-visuals]')!;
     expect(visuals.children).toHaveLength(1);
-    const followed = grid.querySelector<HTMLElement>('[aria-label="Most popular people"]')!;
+    const followed = grid.querySelector<HTMLElement>('[aria-label="Popular people"]')!;
     const arenaBounds = visuals.getBoundingClientRect();
     const followedBounds = followed.getBoundingClientRect();
     if (columns > 1) {
@@ -220,7 +235,7 @@ describe('Arena dashboard', () => {
     expect(summaries.querySelector('[role="region"]')!.getBoundingClientRect().height).toBeLessThan(250);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     await expect
-      .element(page.getByRole('link', { name: 'More: Most popular post' }))
+      .element(page.getByRole('link', { name: 'Popular content: Most popular post' }))
       .toHaveAttribute('href', expect.stringContaining('tag='));
     await matchVrtFrameScreenshot(`arena-dashboard-${width}`);
   });
@@ -242,7 +257,7 @@ describe('Arena dashboard loading', () => {
         await matchVrtElementScreenshot(page.elementLocator(rows[i]), `arena-loading-row-${i}-${width}`);
       }
     } else {
-      for (const title of ['Influential people', 'Conversation starters', 'Most popular people']) {
+      for (const title of ['Active people', 'Conversation starters', 'Popular people']) {
         const region = grid.querySelector<HTMLElement>(`[aria-label="${title}"]`)!;
         region.scrollIntoView({ block: 'center' });
         await matchVrtElementScreenshot(
@@ -251,5 +266,33 @@ describe('Arena dashboard loading', () => {
         );
       }
     }
+  });
+});
+
+describe('Arena post coverage selector', () => {
+  it('matches the existing filter dropdown appearance', async () => {
+    await renderForVRT(<ArenaSummaryCards isMuted={() => false} timeframe={TIMEFRAME.THIS_MONTH} reach="all" />, {
+      viewport: { width: 1440, height: 900 },
+    });
+    await page.getByRole('button', { name: 'Posts with replies' }).click();
+    await expect.element(page.getByRole('menuitem', { name: 'Replies' })).toHaveAttribute('aria-current', 'true');
+    await matchVrtFrameScreenshot('arena-post-coverage-menu');
+  });
+  it.each([1440, 390])('switches between replies, tags and reposts at %s px', async (width) => {
+    await renderForVRT(<ArenaSummaryCards isMuted={() => false} timeframe={TIMEFRAME.THIS_MONTH} reach="all" />, {
+      viewport: { width, height: 900 },
+    });
+    await page.getByRole('button', { name: 'Posts with replies' }).click();
+    await expect.element(page.getByRole('menuitem', { name: 'Replies' })).toHaveAttribute('aria-current', 'true');
+    await page.getByRole('menuitem', { name: 'Tags' }).click();
+    await expect.element(page.getByRole('button', { name: 'Posts with tags' })).toBeVisible();
+    await expect.element(page.getByRole('img', { name: '3 posts with tags, 0 without tags' })).toBeVisible();
+    await page.getByRole('button', { name: 'Posts with tags' }).click();
+    await page.getByRole('menuitem', { name: 'Reposts' }).click();
+    await expect.element(page.getByRole('img', { name: '2 posts with reposts, 1 without reposts' })).toBeVisible();
+    await expect.element(page.getByText('Top reposter', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('1 repost', { exact: true })).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    await matchVrtFrameScreenshot(`arena-post-coverage-reposts-${width}`);
   });
 });

@@ -324,6 +324,14 @@
   position: relative;
   rotate: none;
 }
+.rankedTopicControl::before {
+  /* Keep the resting pill's edges hoverable while the visible pill tilts away. */
+  content: '';
+  position: absolute;
+  inset: 0;
+  rotate: var(--arena-tag-rotation, 0deg);
+  transform-origin: left center;
+}
 .rankedTopicControl > .topicTagGroup {
   rotate: var(--arena-tag-rotation, 0deg);
   transform-origin: left center;
@@ -332,19 +340,19 @@
     scale 280ms var(--arena-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .rankedTopicControl:hover {
+  .rankedTopicControl[data-hover-tilt] {
     z-index: 10;
   }
-  .rankedTopicControl:hover > .topicTagGroup {
+  .rankedTopicControl[data-hover-tilt] > .topicTagGroup {
     scale: 1.15;
     rotate: var(--hover-rotation, 0deg);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .rankedTopicControl:has(:focus-visible) {
+  .rankedTopicControl[data-focus-tilt] {
     z-index: 10;
   }
-  .rankedTopicControl:has(:focus-visible) > .topicTagGroup {
+  .rankedTopicControl[data-focus-tilt] > .topicTagGroup {
     scale: 1.15;
     rotate: var(--hover-rotation, 0deg);
   }

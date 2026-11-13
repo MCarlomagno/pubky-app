@@ -17,19 +17,15 @@ export function normalizeArenaFilters<T extends ArenaFilters>(
   let { metric, content, timeframe } = state;
   if (changed === 'metric') {
     if (metric === 'active' || metric === 'posts') content = ARENA_PEOPLE;
-    else if (
-      (content === ARENA_PEOPLE && metric === 'reposts') ||
-      (metric === 'gems' && (content === ARENA_PEOPLE || content === 'arena-tags'))
-    )
-      content = CONTENT.ALL;
+    else if (content === ARENA_PEOPLE && metric === 'reposts') content = CONTENT.ALL;
   } else if (changed === 'content') {
-    if (content === 'arena-tags') metric = 'popular';
-    else if (content === ARENA_PEOPLE && (metric === 'reposts' || metric === 'gems')) metric = 'active';
+    if (content === 'arena-tags' && metric !== 'gems') metric = 'popular';
+    else if (content === ARENA_PEOPLE && metric === 'reposts') metric = 'active';
     else if (content !== ARENA_PEOPLE && (metric === 'active' || metric === 'posts')) metric = 'popular';
   } else {
-    if (content === 'arena-tags') metric = 'popular';
+    if (content === 'arena-tags' && metric !== 'gems') metric = 'popular';
     else if (metric === 'active' || metric === 'posts') content = ARENA_PEOPLE;
-    else if (content === ARENA_PEOPLE && (metric === 'reposts' || metric === 'gems')) metric = 'popular';
+    else if (content === ARENA_PEOPLE && metric === 'reposts') metric = 'popular';
   }
   if (content === ARENA_PEOPLE && metric === 'popular') timeframe = TIMEFRAME.ALL_TIME;
   return { ...state, metric, content, timeframe };

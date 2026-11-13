@@ -138,6 +138,36 @@ async function renderGraph(ui: ReactElement, options?: RenderOptions) {
 }
 
 describe('Arena graph interaction', () => {
+  it('loads friendships for the visible content authors and retries incomplete connections', async () => {
+    const posts = ideas.slice(0, 4).map((idea, index) => ({
+      ...idea,
+      id: `writer${index}:post`,
+      author: `writer${index}`,
+    }));
+    mocks.friendships.mockReturnValue({
+      pairs: [['writer0', 'writer1']],
+      error: true,
+      retry: vi.fn(),
+    });
+    await renderGraph(
+      <ArenaPostGraph
+        ideas={posts}
+        metric="popular"
+        topic={null}
+        renderLimit={3}
+        onSelect={vi.fn()}
+        onTopic={vi.fn()}
+      />,
+    );
+    expect(mocks.friendships).toHaveBeenCalledWith(['writer0', 'writer1', 'writer2']);
+    const graph = mocks.graph.mock.lastCall![0] as SocialGraphProps;
+    expect(graph.nodes.filter((node) => node.kind === 'user')).toHaveLength(3);
+    expect(graph.edges).toContainEqual({ source: 'user:writer0', target: 'user:writer1', type: 'FRIEND' });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry connections' }));
+    expect(mocks.metadata().retry).toHaveBeenCalledOnce();
+    expect(mocks.friendships().retry).toHaveBeenCalledOnce();
+  });
+
   it('shows follower ranks and shared profile tags for only five people in an embedded graph', async () => {
     const users = Array.from({ length: 6 }, (_, index) => ({
       id: `person${index}`,
@@ -549,11 +579,25 @@ describe('Arena graph interaction', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it('closes the popup before leaving full screen with Escape', async () => {
+  it('closes graph help and details before leaving full screen with Escape', async () => {
     await renderGraph(
       <ArenaPostGraph ideas={ideas} metric="popular" topic={null} onSelect={vi.fn()} onTopic={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
+    const guide = screen.getByRole('button', { name: 'About this graph' });
+    fireEvent.click(guide);
+    expect(screen.getByRole('dialog', { name: 'About this graph' })).toBeVisible();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exit full screen' })).toBeInTheDocument();
+    await waitFor(() => expect(guide).toHaveFocus());
+    fireEvent.click(guide);
+    fireEvent.click(screen.getByRole('button', { name: 'Close graph guide' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(guide);
+    fireEvent.click(screen.getByRole('button', { name: 'Top 10' }));
+    expect(screen.queryByRole('dialog', { name: 'About this graph' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Top 10' })).toBeVisible();
     fireEvent.click(screen.getByText('post:author:p0'));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

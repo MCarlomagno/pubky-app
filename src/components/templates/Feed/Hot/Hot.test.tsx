@@ -2,7 +2,10 @@ import { createPortal } from 'react-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ArenaDashboard } from '@/organisms/Arena/ArenaDashboard';
+import { ArenaSummaryCards } from '@/organisms/Arena/ArenaSummaryCards';
 import { useAuthStore } from '@/stores/auth/auth.store';
+import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { resetViewport, setMobileViewport } from '@/test-utils/viewport';
 import { Hot } from './Hot';
 
@@ -23,19 +26,47 @@ vi.mock('@/hooks/useHotTags/useHotTags', () => ({
   useHotTags: () => ({ rawTags: [{ label: 'bitcoin', tagged_count: 2, taggers_count: 1, taggers_id: [] }] }),
 }));
 vi.mock('@/hooks/useAwards/useAwards', () => ({ useAwardNotificationCount: () => 2 }));
+vi.mock('@/hooks/useArenaSnapshot/useArenaSnapshot', () => ({
+  useArenaSnapshot: () => ({
+    data: { generatedAt: Date.now(), ideas: [] },
+    loading: false,
+    error: false,
+    retry: vi.fn(),
+  }),
+}));
 vi.mock('@/organisms/Awards/AwardsPage', () => ({
   AwardsPage: ({ controlsTarget }: { controlsTarget?: HTMLElement | null }) => (
     <>
       <div>Awards gallery</div>
-      {controlsTarget && createPortal(<button aria-label="Awards view" />, controlsTarget)}
+      {controlsTarget ? (
+        createPortal(<button aria-label="Awards view" />, controlsTarget)
+      ) : (
+        <button aria-label="Awards view" />
+      )}
     </>
   ),
 }));
 vi.mock('@/organisms/Arena/ArenaDashboard', () => ({
-  ArenaDashboard: ({ timeframe, reach, topic }: { timeframe: string; reach: string; topic: string | null }) => (
-    <div data-timeframe={timeframe} data-reach={reach} data-topic={topic ?? ''}>
-      Six Arena cards
-    </div>
+  ArenaDashboard: ({
+    timeframe = TIMEFRAME.THIS_MONTH,
+    reach = 'all',
+    topic,
+    coverage,
+    onCoverageChange,
+  }: React.ComponentProps<typeof ArenaDashboard>) => (
+    <>
+      <div data-timeframe={timeframe} data-reach={reach} data-topic={topic ?? ''}>
+        Six Arena cards
+      </div>
+      <ArenaSummaryCards
+        isMuted={() => false}
+        timeframe={timeframe}
+        reach={reach}
+        topic={topic}
+        coverage={coverage}
+        onCoverageChange={onCoverageChange}
+      />
+    </>
   ),
 }));
 vi.mock('@/organisms/Arena/Arena', () => ({
@@ -68,16 +99,47 @@ describe('Hot', () => {
     navigation.push.mockReset();
   });
   afterEach(resetViewport);
-  it.each([false, true])('places the awards selector in the active header (mobile: %s)', (mobile) => {
-    if (mobile) setMobileViewport();
-    navigation.search = 'tab=awards';
-    const { container } = render(<Hot />);
-    const selector = screen.getByRole('button', { name: 'Awards view' });
-    const navigationRow = container.querySelector('[data-arena-navigation]');
-    expect(navigationRow).toBeInTheDocument();
-    expect(navigationRow?.contains(selector)).toBe(!mobile);
-    expect(screen.getAllByRole('button', { name: 'Awards view' })).toHaveLength(1);
-  });
+  it.each(['Tags', 'Reposts'])(
+    'keeps %s selected across filter remounts and resets it to Replies',
+    async (coverage) => {
+      useAuthStore.setState({ currentUserPubky: 'a'.repeat(52) });
+      navigation.search = 'tab=dashboard';
+      const user = userEvent.setup();
+      const { rerender } = render(<Hot />);
+      await user.click(screen.getByRole('button', { name: 'Posts with replies' }));
+      await user.click(screen.getByRole('menuitem', { name: coverage }));
+      for (const search of [
+        'tab=dashboard&timeframe=this_week',
+        'tab=dashboard&timeframe=this_week&reach=following',
+        'tab=dashboard&timeframe=this_week&reach=following&tag=bitcoin',
+        'tab=dashboard',
+      ]) {
+        navigation.search = search;
+        rerender(<Hot />);
+        expect(screen.getByRole('button', { name: `Posts with ${coverage.toLowerCase()}` })).toBeInTheDocument();
+      }
+      await user.click(screen.getByRole('button', { name: 'Reset filters' }));
+      expect(navigation.push).toHaveBeenLastCalledWith('/arena');
+      expect(screen.getByRole('button', { name: 'Posts with replies' })).toBeInTheDocument();
+      navigation.search = '';
+      rerender(<Hot />);
+      expect(screen.getByRole('button', { name: 'Posts with replies' })).toBeInTheDocument();
+    },
+  );
+  it.each([false, true])(
+    'places the awards selector in desktop navigation or mobile content (mobile: %s)',
+    (mobile) => {
+      if (mobile) setMobileViewport();
+      navigation.search = 'tab=awards';
+      const { container } = render(<Hot />);
+      const selector = screen.getByRole('button', { name: 'Awards view' });
+      const navigationRow = container.querySelector('[data-arena-navigation]');
+      expect(navigationRow).toBeInTheDocument();
+      expect(navigationRow?.contains(selector)).toBe(!mobile);
+      if (mobile) expect(screen.getByRole('tabpanel')).toContainElement(selector);
+      expect(screen.getAllByRole('button', { name: 'Awards view' })).toHaveLength(1);
+    },
+  );
 
   it('places Arena in a full-width native shell without the old sidebars', () => {
     render(<Hot />);

@@ -53,7 +53,7 @@ import { ArenaDashboardVisuals } from './ArenaDashboardVisuals';
 import { ArenaPostCard } from './ArenaPostCard';
 import { ArenaPostDialog } from './ArenaPostDialog';
 import { ArenaRankedTag } from './ArenaRankedTag';
-import { ArenaSummaryCards } from './ArenaSummaryCards';
+import { type ArenaPostCoverage, ArenaSummaryCards } from './ArenaSummaryCards';
 import { useArenaPostImages } from './useArenaPostImages';
 
 function PeopleRows({ users, loading = false }: { users: UserStreamUser[]; loading?: boolean }) {
@@ -168,7 +168,27 @@ function PostRankingCard({
     <>
       <DashboardCard
         title={title}
+        info={
+          cardKey === 'popular' ? (
+            <p>
+              The post with the highest popularity score ranks first. Replies add 4 points, Reposts 3, Each unique tag
+              1.
+            </p>
+          ) : cardKey === 'gems' ? (
+            <>
+              <p>Posts by people with fewer than 10 followers, with at least one tag, reply or repost.</p>
+              <p className="text-muted-foreground">Ranked by popularity across everyone.</p>
+            </>
+          ) : (
+            <p>
+              {cardKey === 'articles'
+                ? 'Articles from the selected period, ranked by popularity score.'
+                : 'Image posts from the selected period, ranked by popularity score.'}
+            </p>
+          )
+        }
         preset={{ ...ARENA_DASHBOARD_PRESETS[cardKey], timeframe, reach: effectiveReach, topic }}
+        linkLabel={cardKey === 'popular' ? 'Popular content' : 'See more'}
         headerAction={
           cardKey === 'gems' ? (
             <Badge variant="secondary" className="h-8 gap-2 rounded-full border-0 bg-transparent px-3 text-sm">
@@ -248,10 +268,14 @@ export function ArenaDashboard({
   timeframe = TIMEFRAME.THIS_MONTH,
   reach = REACH.ALL,
   topic = null,
+  coverage,
+  onCoverageChange,
 }: {
   timeframe?: ArenaSnapshotTimeframe;
   reach?: ArenaReach;
   topic?: string | null;
+  coverage?: ArenaPostCoverage;
+  onCoverageChange?: (coverage: ArenaPostCoverage) => void;
 }) {
   const router = useRouter();
   const topics = useHotTags({
@@ -290,10 +314,25 @@ export function ArenaDashboard({
         data-arena-dashboard
         className={cn('grid w-full items-stretch divide-y divide-border/50 py-6', GRID_FEED_COLUMNS_CLASS)}
       >
-        <ArenaSummaryCards isMuted={isMuted} timeframe={timeframe} reach={reach} topic={topic} />
+        <ArenaSummaryCards
+          isMuted={isMuted}
+          timeframe={timeframe}
+          reach={reach}
+          topic={topic}
+          coverage={coverage}
+          onCoverageChange={onCoverageChange}
+        />
         <ArenaDashboardRow>
           <DashboardCard
             title={topic ? 'Related topics' : 'Hot topics'}
+            linkLabel="See more"
+            info={
+              <p>
+                {topic
+                  ? 'Other tags used on posts with the selected tag, ranked by the number of posts they share.'
+                  : 'Tags ranked by the number of tagged posts in the selected period.'}
+              </p>
+            }
             preset={{
               ...(topic ? { ...ARENA_DASHBOARD_PRESETS.popular, view: 'graph' } : ARENA_DASHBOARD_PRESETS.topics),
               timeframe,
@@ -332,8 +371,15 @@ export function ArenaDashboard({
             </CardState>
           </DashboardCard>
           <DashboardCard
-            title={`Influential ${peopleScope}`}
+            title={`Active ${peopleScope}`}
+            info={
+              <>
+                <p>Ranked by posts written, tags added and new followers during the selected period.</p>
+                <p className="text-muted-foreground">The Tags and Posts totals shown are all time.</p>
+              </>
+            }
             preset={{ ...ARENA_DASHBOARD_PRESETS.influential, timeframe, reach, topic }}
+            linkLabel="See more"
           >
             <CardState
               loading={influential.loading}
@@ -356,7 +402,8 @@ export function ArenaDashboard({
         <ArenaDashboardRow>
           <ArenaDashboardVisuals timeframe={timeframe} reach={reach} topic={topic} />
           <DashboardCard
-            title={`Most popular ${peopleScope}`}
+            title={`Popular ${peopleScope}`}
+            info={<p>Ranked by total followers, across all time.</p>}
             preset={{ ...ARENA_DASHBOARD_PRESETS.followed, view: 'graph', reach, topic }}
             contentClassName="px-0"
             allTime

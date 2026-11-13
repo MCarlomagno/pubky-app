@@ -235,3 +235,18 @@ it('allows different recognition types for the same post within the weekly allow
   expect(ledger.snapshot(bob, now).awards).toHaveLength(3);
   expect(ledger.snapshot(alice, now).remaining).toBe(0);
 });
+
+it('persists checked progress and keeps retries from replacing it', async () => {
+  const progress = { contender: { posts: 1, replies: 2, tags: 3 }, 'conversation-starter': 1, explorer: 2 };
+  const command: AwardCommand = { version: 1, id: randomUUID(), action: 'check', createdAt: now };
+  const first = ledger.commit(alice, command, [], now, progress);
+  expect(first.progress).toEqual(progress);
+  const store = ledger;
+  expect(store.snapshot(alice).progress).toEqual(progress);
+  store.commit(alice, command, [], now + 1000, { ...progress, explorer: 4 });
+  const replayed = store.snapshot(alice);
+  expect(replayed.progress).toEqual(progress);
+  expect(replayed.checkedAt).toBe(now);
+  const next = store.commit(alice, { ...command, id: randomUUID() }, [], now + 900000, { ...progress, explorer: 4 });
+  expect(next.progress?.explorer).toBe(4);
+});

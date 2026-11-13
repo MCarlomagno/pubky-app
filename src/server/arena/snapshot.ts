@@ -45,6 +45,7 @@ const postPage = z
       }),
       counts: z.object({ unique_tags: count, tags: count, replies: count, reposts: count }),
       tags: z.unknown().optional(),
+      relationships: z.object({ reposted: z.string().min(1).nullable() }).optional(),
     }),
   )
   .max(NEXUS_STREAM_MAX_LIMIT);
@@ -191,7 +192,7 @@ export async function scanArenaSnapshot(
       parsedPosts.data.map(({ details }) => buildCompositeId({ pubky: details.author, id: details.id })),
     );
     if (keys.post_keys.some((id) => !returned.has(id))) throw incomplete();
-    for (const { details, counts, tags } of parsedPosts.data) {
+    for (const { details, counts, tags, relationships } of parsedPosts.data) {
       if (details.indexed_at < now - ARENA_SNAPSHOT_DAYS[timeframe] * DAY_MS || details.indexed_at > now) continue;
       if (details.deleted || details.content === '[DELETED]' || details.kind === 'collection') continue;
       const id = buildCompositeId({ pubky: details.author, id: details.id });
@@ -207,6 +208,7 @@ export async function scanArenaSnapshot(
         taggings: counts.tags,
         replies: counts.replies,
         reposts: counts.reposts,
+        isRepost: relationships ? relationships.reposted !== null : undefined,
         preview: '',
         replyTo: null,
       });

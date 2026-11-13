@@ -46,7 +46,8 @@ export function AwardsPage({ controlsTarget }: { controlsTarget?: HTMLElement | 
   const back = () => navigate({ award: undefined, badge: undefined, recognize: undefined });
   const backButton = (
     <Button size="sm" variant="ghost" onClick={back}>
-      <ArrowLeft className="size-4" /> All awards
+      <ArrowLeft className="size-4" aria-hidden="true" />{' '}
+      {tab === 'collection' ? 'Earned awards' : tab === 'awarded' ? 'Given awards' : 'All awards'}
     </Button>
   );
   if (!validUser || !validPost || (recognize && !postIdSchema.safeParse(recognize).success)) {

@@ -60,6 +60,7 @@ export function useArenaIdeas(postIds: string[], { includeMuted = false } = {}) 
             tags: counts.unique_tags,
             replies: counts.replies,
             reposts: counts.reposts,
+            isRepost: relationships ? relationships.reposted !== null : undefined,
             replyTo: relationships?.replied
               ? buildCompositeIdFromPubkyUri({ uri: relationships.replied, domain: CompositeIdDomain.POSTS })
               : null,

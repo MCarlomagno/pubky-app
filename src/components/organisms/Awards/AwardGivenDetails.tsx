@@ -4,14 +4,23 @@ import { Button } from '@/atoms/Button/Button';
 import { useAwards } from '@/hooks/useAwards/useAwards';
 import type { AwardReceipt } from '@/libs/awards/awards';
 import { AwardDetails } from './AwardDetails';
+import type { AwardStatusState } from './AwardStatusRows';
 
-export function AwardGivenDetails({ award, back }: { award: AwardReceipt; back: () => void }) {
+export function AwardGivenDetails({
+  award,
+  back,
+  statusSummary,
+}: {
+  award: AwardReceipt;
+  back: () => void;
+  statusSummary: AwardStatusState;
+}) {
   const awards = useAwards(award.recipient);
   if (!awards.state)
     return (
       <div className="space-y-4">
         <Button variant="ghost" size="sm" onClick={back}>
-          <ArrowLeft className="size-4" aria-hidden="true" /> All awards
+          <ArrowLeft className="size-4" aria-hidden="true" /> Given awards
         </Button>
         <p role={awards.error ? 'alert' : 'status'} className="text-sm text-muted-foreground">
           {awards.error || 'Loading award…'}
@@ -19,6 +28,14 @@ export function AwardGivenDetails({ award, back }: { award: AwardReceipt; back: 
       </div>
     );
   return (
-    <AwardDetails badge={award.badge} award={award} awards={{ ...awards, isOwn: false }} back={back} showRecipient />
+    <AwardDetails
+      badge={award.badge}
+      award={award}
+      awards={{ ...awards, isOwn: false }}
+      back={back}
+      backLabel="Given awards"
+      statusSummary={statusSummary}
+      showRecipient
+    />
   );
 }

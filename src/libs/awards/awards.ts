@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const AWARD_ROOT = '/pub/pubky.app/awards/arena/v1';
+export const AWARD_CHECK_INTERVAL_MS = 60 * 60_000;
 export const badges = [
   {
     id: 'contender',
@@ -142,6 +143,11 @@ export interface AwardReceipt {
   evidence?: string[];
   definitionVersion: 1;
 }
+export interface AchievementProgress {
+  contender: { posts: number; replies: number; tags: number };
+  'conversation-starter': number;
+  explorer: number;
+}
 export interface AwardSnapshot {
   awards: AwardReceipt[];
   issued: AwardReceipt[];
@@ -153,6 +159,7 @@ export interface AwardSnapshot {
   remaining: number;
   resetsAt: number;
   checkedAt: number | null;
+  progress?: AchievementProgress;
 }
 export function weekStart(time: number) {
   const date = new Date(time);

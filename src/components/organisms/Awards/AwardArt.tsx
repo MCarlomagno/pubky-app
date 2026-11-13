@@ -6,11 +6,13 @@ export function AwardArt({
   size = 96,
   className = '',
   unearned = false,
+  hidden = false,
 }: {
   badge: BadgeId;
   size?: number;
   className?: string;
   unearned?: boolean;
+  hidden?: boolean;
 }) {
   return (
     <Image
@@ -18,7 +20,7 @@ export function AwardArt({
       alt={badgeById(badge).name}
       width={size}
       height={size}
-      className={`object-contain ${unearned ? 'opacity-50 blur-xs' : ''} ${className}`}
+      className={`object-contain ${unearned || hidden ? 'opacity-50' : ''} ${unearned ? 'blur-xs' : ''} ${className}`}
     />
   );
 }

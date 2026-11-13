@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { type AwardCommand, type AwardReceipt, type AwardSnapshot, weekStart } from '@/libs/awards/awards';
+import {
+  type AchievementProgress,
+  type AwardCommand,
+  type AwardReceipt,
+  type AwardSnapshot,
+  weekStart,
+} from '@/libs/awards/awards';
 import { normalizeChoices } from '@/libs/awards/visibility';
 import { awardConflict, validateAwardChoice, validateSeen } from './store';
 
@@ -62,6 +68,12 @@ export class AwardLedger {
         COMMIT;`);
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS receipts_issuer_week ON receipts(issuer, week)');
+    if (
+      !(this.db.prepare('PRAGMA table_info(profiles)').all() as { name: string }[]).some(
+        (column) => column.name === 'progress',
+      )
+    )
+      this.db.exec('ALTER TABLE profiles ADD COLUMN progress TEXT');
   }
   get issuer() {
     return `arena:${(this.db.prepare("SELECT value FROM metadata WHERE key='issuer'").get() as { value: string }).value}`;
@@ -75,6 +87,7 @@ export class AwardLedger {
           checked: number | null;
           seen: string;
           dismissed_notifications: string;
+          progress: string | null;
         }
       | undefined;
     return {
@@ -94,6 +107,7 @@ export class AwardLedger {
       worn: JSON.parse(profile?.worn ?? '[]'),
       revision: profile?.revision ?? 0,
       checkedAt: profile?.checked ?? null,
+      progress: profile?.progress ? JSON.parse(profile.progress) : undefined,
       remaining: Math.max(
         0,
         3 -
@@ -110,7 +124,13 @@ export class AwardLedger {
     return !!this.db.prepare('SELECT id FROM commands WHERE user=? AND id=?').get(user, id);
   }
   // All eligibility IO is finished before entering this synchronous transaction.
-  commit(user: string, command: AwardCommand, receipts: AwardReceipt[], now = Date.now()) {
+  commit(
+    user: string,
+    command: AwardCommand,
+    receipts: AwardReceipt[],
+    now = Date.now(),
+    progress?: AchievementProgress,
+  ) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       if (!this.completed(user, command.id)) {
@@ -155,7 +175,10 @@ export class AwardLedger {
               JSON.stringify({ ...receipt, issuedAt: now }),
             );
         }
-        if (command.action === 'check') this.db.prepare('UPDATE profiles SET checked=? WHERE user=?').run(now, user);
+        if (command.action === 'check')
+          this.db
+            .prepare('UPDATE profiles SET checked=?,progress=COALESCE(?,progress) WHERE user=?')
+            .run(now, progress ? JSON.stringify(progress) : null, user);
         this.db.prepare('INSERT INTO commands VALUES (?,?)').run(command.id, user);
       }
       this.db.exec('COMMIT');

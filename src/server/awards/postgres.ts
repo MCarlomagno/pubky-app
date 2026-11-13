@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { type AwardCommand, type AwardReceipt, type AwardSnapshot, weekStart } from '@/libs/awards/awards';
+import {
+  type AchievementProgress,
+  type AwardCommand,
+  type AwardReceipt,
+  type AwardSnapshot,
+  weekStart,
+} from '@/libs/awards/awards';
 import { normalizeChoices } from '@/libs/awards/visibility';
 import { AWARDS_POSTGRES_SCHEMA } from './postgres-schema';
 import { awardConflict, type AwardStore, validateAwardChoice, validateSeen } from './store';
@@ -44,6 +50,7 @@ export class PostgresAwardLedger implements AwardStore {
       (SELECT worn FROM arena_award_profiles WHERE "user"=$1) AS worn,
       (SELECT revision FROM arena_award_profiles WHERE "user"=$1) AS revision,
       (SELECT checked FROM arena_award_profiles WHERE "user"=$1) AS checked,
+      (SELECT progress FROM arena_award_profiles WHERE "user"=$1) AS progress,
       (SELECT jsonb_agg(data ORDER BY sequence DESC) FROM
         (SELECT data, sequence FROM arena_award_receipts WHERE recipient=$1 ORDER BY sequence DESC LIMIT 1000) a) AS awards,
       (SELECT jsonb_agg(data ORDER BY sequence DESC) FROM
@@ -61,6 +68,7 @@ export class PostgresAwardLedger implements AwardStore {
       worn: row.worn ?? [],
       revision: row.revision ?? 0,
       checkedAt: row.checked == null ? null : Number(row.checked),
+      progress: row.progress ?? undefined,
       remaining: Math.max(0, 3 - Number(row.used)),
       resetsAt: weekStart(now) + 7 * 86400000,
     };
@@ -78,7 +86,13 @@ export class PostgresAwardLedger implements AwardStore {
     return !!rowCount;
   }
 
-  async commit(user: string, command: AwardCommand, receipts: AwardReceipt[], now = Date.now()) {
+  async commit(
+    user: string,
+    command: AwardCommand,
+    receipts: AwardReceipt[],
+    now = Date.now(),
+    progress?: AchievementProgress,
+  ) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -144,7 +158,10 @@ export class PostgresAwardLedger implements AwardStore {
           );
         }
         if (command.action === 'check')
-          await client.query('UPDATE arena_award_profiles SET checked=$1 WHERE "user"=$2', [now, user]);
+          await client.query(
+            'UPDATE arena_award_profiles SET checked=$1,progress=COALESCE($3,progress) WHERE "user"=$2',
+            [now, user, progress ? JSON.stringify(progress) : null],
+          );
         await client.query('INSERT INTO arena_award_commands VALUES ($1,$2)', [command.id, user]);
       }
       const snapshot = await this.readSnapshot(client, user, now);

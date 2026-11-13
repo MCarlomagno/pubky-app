@@ -114,7 +114,7 @@ describe('awards UI', () => {
   it('renders the embedded profile view without a dialog provider', () => {
     render(<AwardsContent open embedded user={mocks.user} />);
     expect(screen.queryByRole('heading', { name: 'Awards' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Awards view:/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Awards view' })).not.toBeInTheDocument();
     expect(screen.queryByText('Achievements')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Catalyst' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Built on This' })).not.toBeInTheDocument();
@@ -137,8 +137,7 @@ describe('awards UI', () => {
     mocks.awards.mockReturnValue({ ...mocks.awards(), state: { ...structuredClone(state), awards: [] } });
 
     render(<AwardsContent open onCreatePost={onCreatePost} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Awards view: All Awards' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'My awards' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Earned' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create a post' }));
 
     expect(onCreatePost).toHaveBeenCalledOnce();
@@ -161,10 +160,10 @@ describe('awards UI', () => {
     snapshot.remaining = 2;
     mocks.awards.mockReturnValue({ ...mocks.awards(), state: snapshot });
     render(<AwardsContent open />);
-    await userEvent.click(screen.getByRole('button', { name: 'Awards view: All Awards' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Given' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Given' }));
+    expect(screen.getByText('Hand out recognition awards by using the award button on posts.')).toBeInTheDocument();
     expect(screen.getByText('(2 remaining)').parentElement).toHaveTextContent(
-      'Hand out recognition awards by using the award button on posts. You can give 3 awards each week (2 remaining).',
+      'You can give 3 awards each week (2 remaining).',
     );
     expect(screen.getByText('To Alex')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
@@ -179,8 +178,7 @@ describe('awards UI', () => {
     mocks.awards.mockReturnValue({ ...mocks.awards(), state: snapshot });
 
     render(<AwardsContent open />);
-    await userEvent.click(screen.getByRole('button', { name: 'Awards view: All Awards' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Given' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Given' }));
 
     expect(screen.getByText('No recognitions awarded yet.')).toBeInTheDocument();
     expect(screen.getByText('No recognitions awarded yet.').parentElement).toHaveTextContent('(3 remaining)');
@@ -204,9 +202,9 @@ describe('awards UI', () => {
   it.each(['', 'Could not load award.'])('keeps Given details back navigation available: %s', (error) => {
     mocks.awards.mockReturnValue({ ...mocks.awards(), state: undefined, error });
     const back = vi.fn();
-    render(<AwardGivenDetails award={state.awards[0]} back={back} />);
+    render(<AwardGivenDetails award={state.awards[0]} back={back} statusSummary={{ given: true }} />);
     expect(screen.getByRole(error ? 'alert' : 'status')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'All awards' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Given awards' }));
     expect(back).toHaveBeenCalledOnce();
   });
 
@@ -330,8 +328,12 @@ it('shows hidden awards only in the owner collection and restores without wearin
   });
   render(<AwardsContent open embedded user={mocks.user} />);
   expect(screen.getByText('HIDDEN')).toBeInTheDocument();
-  expect(screen.getByLabelText('Hidden')).toBeInTheDocument();
+  expect(screen.getByLabelText('Hidden')).toHaveClass('text-destructive');
+  expect(screen.getByLabelText('Hidden')).toHaveTextContent('Hidden');
+  expect(screen.getByLabelText('Not wearing').nextElementSibling).toBe(screen.getByLabelText('Hidden'));
+  expect(screen.getByRole('img', { name: 'Made It Click' })).toHaveClass('opacity-50');
   fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
+  expect(screen.getByRole('img', { name: 'Made It Click' })).toHaveClass('opacity-50');
   expect(screen.queryByRole('button', { name: 'Wear' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Show in awards' }));
   expect(mocks.choose).toHaveBeenCalledWith(state.awards[0], 'show');
@@ -387,18 +389,18 @@ it.each([
 it('resets profile award details when Awards navigation is selected again', () => {
   render(<ProfileAwardsPage />);
   fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
-  expect(screen.getByRole('button', { name: 'All awards' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Earned awards' })).toBeInTheDocument();
   fireEvent(window, new Event('profile-awards-overview'));
-  expect(screen.queryByRole('button', { name: 'All awards' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Earned awards' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Made It Click' })).toBeInTheDocument();
 });
 it('shows a checkmark indicator for a visible, seen, unworn award', () => {
   mocks.awards.mockReturnValue({ ...mocks.awards(), state: { ...state, seen: ['award1'] } });
   render(<AwardsContent open embedded user={mocks.user} />);
-  expect(screen.getByLabelText('Received award')).toBeInTheDocument();
+  expect(screen.getByLabelText('Earned')).toBeInTheDocument();
 });
 
-it('shows received, worn and given indicators in order with tooltips in All', async () => {
+it('shows received, wearing and given rows in order in All', () => {
   const snapshot = structuredClone(state);
   snapshot.awards.push({ ...snapshot.awards[0], id: 'worn-award' });
   snapshot.worn = ['worn-award'];
@@ -407,17 +409,24 @@ it('shows received, worn and given indicators in order with tooltips in All', as
   render(<AwardsContent open />);
 
   const card = within(screen.getByRole('button', { name: 'Made It Click' }));
-  const check = card.getByLabelText('Received award');
+  const check = card.getByLabelText('Earned');
   const wearing = card.getByLabelText('Wearing');
   const given = card.getByLabelText('Given');
   expect(check.parentElement?.firstElementChild).toBe(check);
   expect(check.nextElementSibling).toBe(wearing);
   expect(wearing.nextElementSibling).toBe(given);
-  await userEvent.hover(given);
-  expect(await screen.findByRole('tooltip', { name: 'Given' })).toBeInTheDocument();
+  expect(check).toHaveTextContent('Earned');
+  expect(wearing).toHaveTextContent('Wearing');
+  expect(given).toHaveTextContent('Given');
+  fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
+  expect(screen.getByText('Earned')).toHaveClass('text-brand');
+  expect(screen.getByText('Wearing')).toHaveClass('text-brand');
+  expect(screen.getByText('Given')).toHaveClass('text-brand');
+  expect(screen.queryByText('Status')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Hide' })).toHaveAttribute('data-variant', 'outline');
 });
 
-it('shows only the given indicator for an issued award', () => {
+it('shows received and given status together for an issued award', () => {
   const snapshot = structuredClone(state);
   snapshot.issued = [{ ...snapshot.awards[0], id: 'given', issuer: mocks.user, recipient: 'b'.repeat(52) }];
   mocks.awards.mockReturnValue({ ...mocks.awards(), state: snapshot });
@@ -426,8 +435,8 @@ it('shows only the given indicator for an issued award', () => {
 
   const card = within(screen.getByRole('button', { name: 'Made It Click' }));
   expect(card.getByLabelText('Given')).toBeInTheDocument();
-  expect(card.queryByLabelText('Received award')).not.toBeInTheDocument();
-  expect(card.queryByLabelText('Wearing')).not.toBeInTheDocument();
+  expect(card.getByLabelText('Earned')).toHaveClass('text-brand');
+  expect(card.getByText('Not wearing')).toHaveClass('text-input');
 });
 
 it('shows a signed-out Given empty state instead of loading indefinitely', async () => {
@@ -436,8 +445,7 @@ it('shows a signed-out Given empty state instead of loading indefinitely', async
   mocks.awards.mockReturnValue({ ...mocks.awards(), state: undefined, isOwn: false });
   try {
     render(<AwardsContent open />);
-    await userEvent.click(screen.getByRole('button', { name: 'Awards view: All Awards' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Given' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Given' }));
     expect(screen.getByText('Recognize a contribution that mattered to you.')).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Give awards' })).toBeInTheDocument();
@@ -452,33 +460,33 @@ it('shows a signed-out Given empty state instead of loading indefinitely', async
 });
 
 describe('Awards page navigation', () => {
-  it('renders the selected award filter label and preserves URL navigation', async () => {
+  it('switches the view pill with clicks and keyboard while preserving URL navigation', async () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
     const { rerender, unmount } = render(<AwardsPage controlsTarget={target} />);
     try {
-      const trigger = within(target).getByRole('button', { name: 'Awards view: All Awards' });
-      expect(trigger).toHaveTextContent('All Awards');
-      expect(trigger.querySelector('.lucide-trophy')).toBeInTheDocument();
-      expect(trigger.querySelector('.lucide-chevron-down')).toBeInTheDocument();
+      const group = within(target).getByRole('radiogroup', { name: 'Awards view' });
+      expect(within(group).getAllByRole('radio')).toHaveLength(3);
+      expect(within(group).getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true');
       for (const [value, label, icon] of [
-        ['collection', 'My awards', 'check'],
+        ['collection', 'Earned', 'check'],
         ['awarded', 'Given', 'gift'],
-        ['all', 'All Awards', 'trophy'],
+        ['all', 'All', 'trophy'],
       ]) {
-        await userEvent.click(within(target).getByRole('button', { name: /^Awards view:/ }));
-        const option = screen.getByRole('menuitem', { name: label });
-        expect(option).toHaveTextContent(label);
+        const option = within(target).getByRole('radio', { name: label });
         expect(option.querySelector(`.lucide-${icon}`)).toBeInTheDocument();
         await userEvent.click(option);
         expect(mocks.push).toHaveBeenLastCalledWith(`/arena?tab=awards&awardsView=${value}`);
         mocks.search = `tab=awards&awardsView=${value}`;
         rerender(<AwardsPage controlsTarget={target} />);
-        const selectedTrigger = within(target).getByRole('button', { name: `Awards view: ${label}` });
-        expect(selectedTrigger).toHaveTextContent(label);
-        expect(selectedTrigger.querySelector(`.lucide-${icon}`)).toBeInTheDocument();
-        expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+        expect(within(target).getByRole('radio', { name: label })).toHaveAttribute('aria-checked', 'true');
       }
+      mocks.push.mockClear();
+      await userEvent.click(within(target).getByRole('radio', { name: 'All' }));
+      expect(mocks.push).not.toHaveBeenCalled();
+      await userEvent.keyboard('{ArrowRight} ');
+      expect(within(target).getByRole('radio', { name: 'Earned' })).toHaveFocus();
+      expect(mocks.push).toHaveBeenLastCalledWith('/arena?tab=awards&awardsView=collection');
     } finally {
       unmount();
       target.remove();
@@ -494,7 +502,7 @@ describe('Awards page navigation', () => {
     rerender(<AwardsPage />);
     expect(screen.getByText(state.awards[0].reason)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'All awards' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Earned awards' }));
     expect(mocks.push).toHaveBeenLastCalledWith('/arena?tab=awards&awardsView=collection');
     mocks.search = 'tab=awards&awardsView=collection';
     rerender(<AwardsPage />);
@@ -529,4 +537,59 @@ describe('Awards page navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(mocks.push).toHaveBeenLastCalledWith('/arena?tab=awards');
   });
+});
+
+it('shows Catalyst progress for distinct people replying, with one of five at 20 percent', () => {
+  mocks.awards.mockReturnValue({
+    ...mocks.awards(),
+    state: {
+      ...state,
+      progress: { contender: { posts: 1, replies: 2, tags: 3 }, 'conversation-starter': 1, explorer: 2 },
+    },
+  });
+  render(<AwardsContent open />);
+  fireEvent.click(screen.getByRole('button', { name: 'Catalyst' }));
+  expect(screen.getByRole('progressbar', { name: 'People who replied' })).toHaveAttribute('aria-valuenow', '20');
+  expect(screen.getByText('1 of 5')).toBeInTheDocument();
+});
+it('keeps each Contender requirement separate and uses checked Explorer conversations', () => {
+  mocks.awards.mockReturnValue({
+    ...mocks.awards(),
+    state: {
+      ...state,
+      progress: { contender: { posts: 1, replies: 2, tags: 3 }, 'conversation-starter': 1, explorer: 2 },
+    },
+  });
+  render(<AwardsContent open />);
+  fireEvent.click(screen.getByRole('button', { name: 'Contender' }));
+  expect(screen.getByRole('progressbar', { name: 'Original posts' })).toHaveAttribute('aria-valuetext', '1 of 3');
+  expect(screen.getByRole('progressbar', { name: 'Replies' })).toHaveAttribute('aria-valuetext', '2 of 3');
+  expect(screen.getByRole('progressbar', { name: 'Tags applied' })).toHaveAttribute('aria-valuenow', '100');
+  fireEvent.click(screen.getByRole('button', { name: 'All awards' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
+});
+it('does not display invented zero progress before an activity check', () => {
+  render(<AwardsContent open />);
+  fireEvent.click(screen.getByRole('button', { name: 'Catalyst' }));
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Check progress' }));
+  expect(mocks.awards().check).toHaveBeenCalledOnce();
+});
+it('shows recognition status rows below the description without activity progress', () => {
+  render(<AwardsContent open />);
+  fireEvent.click(screen.getByRole('button', { name: 'Built on This' }));
+  expect(screen.getByText('Not earned yet')).toHaveClass('text-input');
+  expect(screen.getByText('Not wearing')).toHaveClass('text-input');
+  expect(screen.getByText('Not given')).toHaveClass('text-input');
+  expect(screen.queryByText('Status')).not.toBeInTheDocument();
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Check progress' })).not.toBeInTheDocument();
+});
+it('uses muted Earned and Wearing rows for achievements without a Given row', () => {
+  render(<AwardsContent open />);
+  const card = within(screen.getByRole('button', { name: 'Catalyst' }));
+  expect(card.getByText('Not earned yet')).toHaveClass('text-input');
+  expect(card.getByText('Not wearing')).toHaveClass('text-input');
+  expect(card.queryByText('Given')).not.toBeInTheDocument();
 });

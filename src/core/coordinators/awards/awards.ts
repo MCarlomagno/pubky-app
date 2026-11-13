@@ -1,5 +1,5 @@
 import { AwardController } from '@/controllers/award/award';
-import type { AwardSnapshot } from '@/libs/awards/awards';
+import { AWARD_CHECK_INTERVAL_MS, type AwardSnapshot } from '@/libs/awards/awards';
 import { toast } from '@/molecules/Toaster/toast';
 import { useAuthStore } from '@/stores/auth/auth.store';
 
@@ -12,7 +12,6 @@ export interface AwardView {
 }
 
 const POLL_INTERVAL = 60_000;
-const CHECK_INTERVAL = 15 * 60_000;
 type Listener = (view: AwardView) => void;
 
 /** One polling lifecycle per observed account; idle entries briefly retain cooldowns. */
@@ -88,7 +87,7 @@ export class AwardCoordinator {
       this.eviction = undefined;
       if (!this.listeners.size && !this.refreshing && !this.syncing && AwardCoordinator.entries.get(this.user) === this)
         AwardCoordinator.entries.delete(this.user);
-    }, CHECK_INTERVAL);
+    }, AWARD_CHECK_INTERVAL_MS);
   }
 
   private onWake = () => {
@@ -121,10 +120,14 @@ export class AwardCoordinator {
     if (!this.canSync() || this.syncing || !this.view.state) return;
     const queued = await AwardController.pending(this.user);
     if (!this.canSync() || this.syncing) return;
-    const checkedAt = Math.max(this.view.state.checkedAt ?? 0, this.checkAttempt);
+    const checkedAt = Math.max(this.view.state.progress ? (this.view.state.checkedAt ?? 0) : 0, this.checkAttempt);
     if (queued && Date.now() - this.syncAttempt >= POLL_INTERVAL) {
       await this.run(() => AwardController.retry(this.user));
-    } else if (!queued && [...this.listeners.values()].some(Boolean) && Date.now() - checkedAt >= CHECK_INTERVAL) {
+    } else if (
+      !queued &&
+      [...this.listeners.values()].some(Boolean) &&
+      Date.now() - checkedAt >= AWARD_CHECK_INTERVAL_MS
+    ) {
       this.checkAttempt = Date.now();
       await this.run(() =>
         AwardController.commitCreate(this.user, {

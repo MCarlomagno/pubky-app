@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { ArrowLeft, Check, CircleUserRound, ExternalLink, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { ArrowLeft, CircleUserRound, ExternalLink, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { POST_ROUTES, PROFILE_ROUTES } from '@/app/routes';
 import { Button } from '@/atoms/Button/Button';
 import { Card } from '@/atoms/Card/Card';
@@ -14,7 +14,9 @@ import { isAwardVisible } from '@/libs/awards/visibility';
 import type { Pubky } from '@/models/models.types';
 import { ArenaBackdrop } from '../Arena/ArenaBackdrop';
 import { AwardArt } from './AwardArt';
+import { AwardProgress } from './AwardProgress';
 import styles from './Awards.module.css';
+import { AwardStatusRows, type AwardStatusState } from './AwardStatusRows';
 
 export function AwardIssuer({ award }: { award: AwardReceipt }) {
   // The automatic issuer is this Arena service, not an endorsed Pubky identity.
@@ -95,7 +97,7 @@ export function AwardActions({
           )}
           <Button
             size="sm"
-            variant={isAwardVisible(status) ? 'ghost' : 'secondary'}
+            variant={isAwardVisible(status) ? 'outline' : 'secondary'}
             disabled={disabled}
             aria-busy={hidingLoading}
             className="disabled:text-muted-foreground"
@@ -122,25 +124,27 @@ export function AwardDetails({
   award,
   awards,
   back,
+  backLabel,
+  statusSummary,
   showRecipient = false,
 }: {
   badge: BadgeId;
   award?: AwardReceipt;
   awards: ReturnType<typeof useAwards>;
   back: () => void;
+  backLabel: string;
+  statusSummary: AwardStatusState;
   showRecipient?: boolean;
 }) {
   const definition = badgeById(badge);
   const unearned = !award && !awards.state?.awards.some((received) => received.badge === badge);
-  const detailsColumns =
-    award?.postId && showRecipient ? 'grid-cols-5' : award?.postId || showRecipient ? 'grid-cols-4' : 'grid-cols-3';
   return (
     <div className="relative isolate flex flex-col gap-4">
       <div className={styles.detailBackdrop}>
         <ArenaBackdrop />
       </div>
       <Button variant="ghost" size="sm" className="self-start" onClick={back}>
-        <ArrowLeft className="size-4" aria-hidden="true" /> All awards
+        <ArrowLeft className="size-4" aria-hidden="true" /> {backLabel}
       </Button>
       <div className="mx-auto w-full max-w-lg space-y-4 text-center">
         <Card className="items-center gap-0 rounded-md bg-transparent px-6 text-center shadow-none">
@@ -150,12 +154,16 @@ export function AwardDetails({
               size={330}
               className={`${styles.detailArt} size-66 sm:size-78`}
               unearned={unearned}
+              hidden={statusSummary.status === 'hidden'}
             />
           </div>
-          <h3 className="mt-2 text-2xl font-semibold">{definition.name}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h3 className="relative z-10 mt-2 text-2xl font-semibold">{definition.name}</h3>
+          <p className="relative z-10 mt-1 text-sm text-muted-foreground">
             {unearned ? definition.unearnedDescription : definition.description}
           </p>
+          <div className="mt-4 w-full">
+            <AwardStatusRows badge={badge} {...statusSummary} layout="inline" />
+          </div>
         </Card>
         <Container display="grid" className="gap-4">
           {!award && (
@@ -164,35 +172,15 @@ export function AwardDetails({
               {definition.criteria}
             </div>
           )}
+          {unearned && awards.isOwn && definition.source === 'arena' && <AwardProgress badge={badge} awards={awards} />}
           {award && (
             <div className="flex min-w-0 flex-col gap-4">
-              <dl
-                className={`grid ${detailsColumns} gap-x-4 gap-y-8 text-sm [&_dt]:justify-center [&>div]:min-w-0 [&>div]:space-y-1 [&>div]:wrap-break-word`}
-              >
+              <dl className="flex flex-wrap justify-center gap-x-8 gap-y-8 text-sm [&_dt]:justify-center [&>div]:max-w-full [&>div]:min-w-0 [&>div]:space-y-1 [&>div]:wrap-break-word">
                 <div>
                   <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                     <dt>Date</dt>
                   </Label>
                   <dd>{new Date(award.issuedAt).toLocaleDateString()}</dd>
-                </div>
-                <div>
-                  <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                    <dt>Status</dt>
-                  </Label>
-                  <dd className="flex items-center justify-center gap-2 capitalize">
-                    {awards.state?.worn.includes(award.id) ? (
-                      <CircleUserRound className="size-4 shrink-0 text-brand" aria-hidden="true" />
-                    ) : isAwardVisible(awards.state?.choices[award.id]) ? (
-                      <Check className="size-4 shrink-0 text-brand" aria-hidden="true" />
-                    ) : (
-                      <EyeOff className="size-4 shrink-0 text-brand" aria-hidden="true" />
-                    )}
-                    {awards.state?.worn.includes(award.id)
-                      ? 'Wearing'
-                      : isAwardVisible(awards.state?.choices[award.id])
-                        ? 'Received'
-                        : 'Hidden'}
-                  </dd>
                 </div>
                 <div>
                   <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -205,7 +193,7 @@ export function AwardDetails({
                 {award.postId && (
                   <div>
                     <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                      <dt>Source</dt>
+                      <dt>Contribution</dt>
                     </Label>
                     <dd>
                       <Link
@@ -227,7 +215,7 @@ export function AwardDetails({
                     </dd>
                   </div>
                 )}
-                <div className="col-span-full">
+                <div className="basis-full">
                   <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                     <dt>Why</dt>
                   </Label>

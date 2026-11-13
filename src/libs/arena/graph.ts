@@ -5,7 +5,8 @@ import { streamToGraph } from '@/libs/graph/streamToGraph';
 import { canonicalizeTagLabel } from '@/libs/utils/utils';
 import type { GraphNodeAnnotation } from '@/organisms/SocialGraph/SocialGraph.types';
 import type { RankedArenaIdea } from './arena';
-import type { ArenaPeopleMetric } from './people';
+import type { ArenaPeopleMetric, ArenaPerson } from './people';
+import { arenaPeopleStats } from './stats';
 
 export type ArenaGraphData = Omit<NexusGraph, 'edges'> & { edges: SocialGraphVisualEdge[] };
 
@@ -20,8 +21,9 @@ export function arenaPostsToGraph(
   ideas: RankedArenaIdea[],
   metadata: ArenaGraphMetadata,
   topic: string | null,
-): NexusGraph {
-  return streamToGraph(
+  friendships: [string, string][] = [],
+): ArenaGraphData {
+  const graph: ArenaGraphData = streamToGraph(
     ideas.map((idea) => ({
       compositeId: idea.id,
       // Arena's preview already respects content warnings. Never copy raw post text to canvas.
@@ -33,11 +35,25 @@ export function arenaPostsToGraph(
     metadata.authors,
     { includeOutsideParents: false, pinnedTag: topic, minTagCount: 2, includeRepresentativeTags: topic === null },
   );
+  addFriendships(graph, friendships);
+  return graph;
 }
 
 function postUri(id: string) {
   const separator = id.indexOf(':');
   return `pubky://${id.slice(0, separator)}/pub/pubky.app/posts/${id.slice(separator + 1)}`;
+}
+
+function addFriendships(graph: ArenaGraphData, friendships: [string, string][]) {
+  const visibleIds = new Set(graph.nodes.filter((node) => node.kind === 'user').map((node) => node.pubky));
+  const seen = new Set<string>();
+  for (const pair of friendships) {
+    const [a, b] = [...pair].sort();
+    const key = JSON.stringify([a, b]);
+    if (a === b || !visibleIds.has(a) || !visibleIds.has(b) || seen.has(key)) continue;
+    seen.add(key);
+    graph.edges.push({ source: `user:${a}`, target: `user:${b}`, type: 'FRIEND' });
+  }
 }
 
 export function arenaPeopleToGraph(
@@ -56,15 +72,7 @@ export function arenaPeopleToGraph(
     })),
     edges: [],
   };
-  const visibleIds = new Set(users.map((user) => user.id));
-  const seen = new Set<string>();
-  for (const pair of friendships) {
-    const [a, b] = [...pair].sort();
-    const key = JSON.stringify([a, b]);
-    if (a === b || !visibleIds.has(a) || !visibleIds.has(b) || seen.has(key)) continue;
-    seen.add(key);
-    graph.edges.push({ source: `user:${a}`, target: `user:${b}`, type: 'FRIEND' });
-  }
+  addFriendships(graph, friendships);
   const members = new Map<string, string[]>();
   const selectedTag = topic === null ? null : canonicalizeTagLabel(topic);
   for (const user of users) {
@@ -93,11 +101,23 @@ export function arenaPeopleToGraph(
 }
 
 export function arenaPersonAnnotation(
-  user: UserStreamUser,
+  user: ArenaPerson,
   index: number,
   metric: ArenaPeopleMetric,
 ): GraphNodeAnnotation {
   const rank = index + 1;
+  if (metric === 'gems') {
+    const stats = arenaPeopleStats(user.counts, metric).map(({ kind, count }) => ({
+      kind,
+      value: count?.toLocaleString('en-US') ?? '…',
+    }));
+    return {
+      rank,
+      title: user.name || user.id.slice(0, 8),
+      stats,
+      metric: stats.map(({ kind, value }) => `${value} ${kind}`).join(', '),
+    };
+  }
   const kind = metric === 'popular' ? 'followers' : metric;
   const labels = { followers: 'followers', posts: 'posts', replies: 'replies written', tags: 'tags applied' };
   const value = kind === 'active' || kind === 'newest' ? undefined : user.counts?.[kind];

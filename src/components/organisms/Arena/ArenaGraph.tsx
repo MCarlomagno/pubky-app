@@ -40,6 +40,7 @@ import {
 import { type ArenaGraphData, arenaPeopleToGraph, arenaPersonAnnotation, arenaPostsToGraph } from '@/libs/arena/graph';
 import { ARENA_PEOPLE_LIMIT, type ArenaPeopleMetric } from '@/libs/arena/people';
 import { arenaPostRankingStats } from '@/libs/arena/stats';
+import type { ArenaTag } from '@/libs/arena/tags';
 import type { GraphPosition, NexusGraph, NexusGraphNode, NexusGraphUserNode } from '@/libs/graph/graph.types';
 import type { GraphTier } from '@/libs/graph/graph.utils';
 import { canonicalizeTagLabel, cn, formatPublicKey, generateRandomColor } from '@/libs/utils/utils';
@@ -55,6 +56,8 @@ import { useAuthStore } from '@/stores/auth/auth.store';
 import type { TimeframeType } from '@/stores/hot/hot.types';
 import styles from './Arena.module.css';
 import { ArenaGraphConnection } from './ArenaGraphConnection';
+import { ArenaGraphImagePreview } from './ArenaGraphImagePreview';
+import { ArenaGraphInfo } from './ArenaGraphInfo';
 import { ArenaGraphLoading } from './ArenaGraphLoading';
 import { ArenaGraphProfileTags } from './ArenaGraphProfileTags';
 import { ArenaGraphTagPosts } from './ArenaGraphTagPosts';
@@ -145,7 +148,8 @@ export function ArenaPostGraph({
     visible.map((idea) => idea.author),
     false,
   );
-  const graph = arenaPostsToGraph(visible, metadata.metadata, props.topic);
+  const friendships = useArenaFriendships(visible.map((idea) => idea.author));
+  const graph = arenaPostsToGraph(visible, metadata.metadata, props.topic, friendships.pairs);
   const { formatRelativeTime } = useRelativeTime();
   const annotations = new Map(
     visible.map((idea) => [
@@ -180,7 +184,14 @@ export function ArenaPostGraph({
       ideas={visible}
       users={[]}
       lead={getArenaLead(visible, metric)}
-      connectionStatus={metadata}
+      connectionStatus={{
+        loading: metadata.loading,
+        error: metadata.error || friendships.error,
+        retry: () => {
+          metadata.retry();
+          friendships.retry();
+        },
+      }}
     />
   );
 }
@@ -225,7 +236,11 @@ export function ArenaPeopleGraph({
   );
 }
 
-export function ArenaTagsGraph({ topics, ...props }: SharedProps & { topics: NexusHotTag[] }) {
+export function ArenaTagsGraph({
+  topics,
+  metric = 'popular',
+  ...props
+}: SharedProps & { topics: ArenaTag[]; metric?: 'popular' | 'gems' }) {
   const visible = topics.slice(0, props.renderLimit ?? ARENA_TOPIC_LIMIT);
   const { isMuted } = useMutedUsers();
   const taggers = visible.map((tag) => [...new Set(tag.taggers_id)].filter((id) => !isMuted(id)).slice(0, 3));
@@ -280,8 +295,14 @@ export function ArenaTagsGraph({ topics, ...props }: SharedProps & { topics: Nex
       {
         rank: index + 1,
         title: tag.label,
-        metric: `${tag.tagged_count.toLocaleString('en-US')} posts`,
-        stats: [{ kind: 'posts' as const, value: tag.tagged_count.toLocaleString('en-US') }],
+        metric:
+          metric === 'gems'
+            ? `${tag.score ?? 0} popularity points`
+            : `${tag.tagged_count.toLocaleString('en-US')} posts`,
+        stats: [
+          ...(metric === 'gems' ? [{ kind: 'popular' as const, value: (tag.score ?? 0).toLocaleString('en-US') }] : []),
+          { kind: 'posts' as const, value: tag.tagged_count.toLocaleString('en-US') },
+        ],
       },
     ]),
   );
@@ -294,7 +315,7 @@ export function ArenaTagsGraph({ topics, ...props }: SharedProps & { topics: Nex
       contentLabel="Tags"
       graph={graph}
       annotations={annotations}
-      metric="popular"
+      metric={metric}
       selectedNodeId={props.selectedId ? `tag:${props.selectedId}` : null}
       ideas={[]}
       users={[]}
@@ -347,7 +368,7 @@ function ArenaGraph({
   const [canvasBoundary, setCanvasBoundary] = useState<HTMLElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const contenderTrigger = useRef<HTMLButtonElement>(null);
-  const [openPanel, setOpenPanel] = useState<'contenders' | 'connection' | null>(null);
+  const [openPanel, setOpenPanel] = useState<'contenders' | 'connection' | 'info' | null>(null);
   const [popupId, setPopupId] = useState<string | null>(null);
   const [userSelection, setUserSelection] = useState<{ scope: string; node: NexusGraphUserNode } | null>(null);
   const viewer = useAuthStore((state) => (state.session ? state.currentUserPubky : null));
@@ -426,7 +447,7 @@ function ArenaGraph({
     setPopupId(id);
     if (primary.has(id) && !(showTagRanks && id.startsWith('tag:'))) onSelect(id.slice(id.indexOf(':') + 1));
   }
-  function togglePanel(panel: 'contenders' | 'connection', open: boolean) {
+  function togglePanel(panel: 'contenders' | 'connection' | 'info', open: boolean) {
     if (open) setPopupId(null);
     setOpenPanel(open ? panel : null);
   }
@@ -518,6 +539,7 @@ function ArenaGraph({
                   );
                 }
                 const user = users.find((user) => `user:${user.id}` === id);
+                const idea = ideas.find((idea) => `post:${idea.id}` === id);
                 const name = user ? user.name || formatPublicKey({ key: user.id }) : annotation.title;
                 return (
                   <li key={id}>
@@ -532,7 +554,6 @@ function ArenaGraph({
                       aria-pressed={id === selectedNodeId}
                       onClick={() => {
                         setOpenPanel(null);
-                        const idea = ideas.find((idea) => `post:${idea.id}` === id);
                         if (isPhone && idea) {
                           setPopupId(null);
                           setUserSelection(null);
@@ -553,16 +574,20 @@ function ArenaGraph({
                         </span>
                       )}
                       <span className="min-w-0 flex-1">
-                        <Typography
-                          as="span"
-                          overrideDefaults
-                          className={cn(
-                            'block text-sm leading-5 font-bold text-foreground',
-                            user ? 'truncate' : 'line-clamp-2 wrap-anywhere',
-                          )}
-                        >
-                          {name}
-                        </Typography>
+                        {idea?.kind === 'image' ? (
+                          <ArenaGraphImagePreview idea={idea} />
+                        ) : (
+                          <Typography
+                            as="span"
+                            overrideDefaults
+                            className={cn(
+                              'block text-sm leading-5 font-bold text-foreground',
+                              user ? 'truncate' : 'line-clamp-2 wrap-anywhere',
+                            )}
+                          >
+                            {name}
+                          </Typography>
+                        )}
                         <ArenaGraphStats annotation={annotation} className="mt-0.5" />
                       </span>
                     </button>
@@ -572,6 +597,12 @@ function ArenaGraph({
             </ArenaGraphStandings>
           </PopoverContent>
         </Popover>
+        <ArenaGraphInfo
+          mode={showTagRanks ? 'tags' : contentLabel === 'People' ? 'people' : 'content'}
+          open={openPanel === 'info'}
+          onOpenChange={(open) => togglePanel('info', open)}
+          boundary={controlsTarget ? undefined : canvasBoundary}
+        />
         <Tooltip disableHoverableContent>
           <TooltipTrigger asChild>
             <Button

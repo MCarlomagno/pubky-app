@@ -1,4 +1,4 @@
-import type { AwardCommand, AwardReceipt, AwardSnapshot } from '@/libs/awards/awards';
+import type { AchievementProgress, AwardCommand, AwardReceipt, AwardSnapshot } from '@/libs/awards/awards';
 import { isAwardVisible, normalizeChoices } from '@/libs/awards/visibility';
 import { ClientErrorCode } from '@/libs/error/error.codes';
 import { Err } from '@/libs/error/error.factories';
@@ -13,6 +13,7 @@ export interface AwardStore {
     command: AwardCommand,
     receipts: AwardReceipt[],
     now?: number,
+    progress?: AchievementProgress,
   ): AwardSnapshot | Promise<AwardSnapshot>;
 }
 

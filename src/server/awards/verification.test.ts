@@ -182,15 +182,21 @@ describe('eligibility verification', () => {
     const responders = ['c', 'd', 'e', 'f', 'g'].map((c) => `${c.repeat(52)}:reply`);
     let tagsApplied = 3;
     let rootDeleted = false;
+    let sharedTopic = false;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
         const address = new URL(url);
         let result: unknown;
         if (address.pathname.endsWith('/counts')) result = { tagged: tagsApplied, tags: 100 };
-        else if (address.pathname.endsWith('/by_ids')) result = [...originals, ...replies];
-        else if (address.pathname.endsWith('/keys'))
+        else if (address.pathname.endsWith('/by_ids')) {
+          const { post_ids: ids } = JSON.parse(String(init?.body)) as { post_ids: string[] };
+          result = [...originals, ...replies].filter((post) =>
+            ids.some((id) => post.details.uri === uri(...(id.split(':') as [string, string]))),
+          );
+        } else if (address.pathname.endsWith('/keys'))
           result = {
+            last_post_score: null,
             post_keys:
               address.searchParams.get('source') === 'post_replies'
                 ? responders
@@ -202,26 +208,46 @@ describe('eligibility verification', () => {
           result = {
             details: { deleted: rootDeleted },
             relationships: { replied: null },
-            tags: [{ label: address.pathname.split('/').pop() }],
+            tags: [{ label: sharedTopic ? 'same-topic' : address.pathname.split('/').pop() }],
           };
         return new Response(JSON.stringify(result));
       }),
     );
     const earned = await verifyAutomatic(user, ledger);
-    expect(earned.map((a) => a.badge)).toEqual(['contender', 'conversation-starter', 'explorer']);
-    expect(earned.every((a) => a.issuer === ledger.issuer && a.source === 'arena')).toBe(true);
+    expect(earned.receipts.map((a) => a.badge)).toEqual(['contender', 'conversation-starter', 'explorer']);
+    expect(earned.receipts.every((a) => a.issuer === ledger.issuer && a.source === 'arena')).toBe(true);
+    expect(earned.progress).toEqual({
+      contender: { posts: 3, replies: 3, tags: 3 },
+      'conversation-starter': 5,
+      explorer: 5,
+    });
     tagsApplied = 2;
-    expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('contender');
+    expect((await verifyAutomatic(user, ledger)).receipts.map((a) => a.badge)).not.toContain('contender');
     responders.splice(1); // repeated replies from one person never meet the threshold
-    expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('conversation-starter');
+    expect((await verifyAutomatic(user, ledger)).receipts.map((a) => a.badge)).not.toContain('conversation-starter');
+    originals[0].counts.replies = 1;
+    originals[1].counts.replies = 1;
+    responders.push(responders[0].replace(':reply', ':another'), `${user}:self`);
+    sharedTopic = true;
+    const partial = await verifyAutomatic(user, ledger);
+    expect(partial.progress).toEqual({
+      contender: { posts: 3, replies: 3, tags: 2 },
+      'conversation-starter': 1,
+      explorer: 1,
+    });
+    // A second post, duplicate replies, self replies and repeated topics do not inflate progress.
+    expect(partial.receipts).toEqual([]);
+    sharedTopic = false;
     tagsApplied = 3;
     originals[0].details.content = '[DELETED]';
-    expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('contender');
+    expect((await verifyAutomatic(user, ledger)).receipts.map((a) => a.badge)).not.toContain('contender');
     originals[0].details.content = 'post';
     replies.slice(0, 3).forEach((reply) => Object.assign(reply.details, { deleted: true }));
-    expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('contender');
+    expect((await verifyAutomatic(user, ledger)).receipts.map((a) => a.badge)).not.toContain('contender');
     replies.forEach((reply) => Object.assign(reply.details, { deleted: false }));
     rootDeleted = true;
-    expect((await verifyAutomatic(user, ledger)).map((a) => a.badge)).not.toContain('explorer');
+    const deleted = await verifyAutomatic(user, ledger);
+    expect(deleted.receipts.map((a) => a.badge)).not.toContain('explorer');
+    expect(deleted.progress.explorer).toBe(0);
   });
 });

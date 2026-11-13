@@ -20,6 +20,7 @@ const idea = (id: string, options: Partial<ArenaSnapshotIdea> = {}): ArenaSnapsh
   replies: 0,
   reposts: 0,
   replyTo: null,
+  isRepost: false,
   ...options,
 });
 
@@ -35,7 +36,7 @@ describe('Arena weekly summary', () => {
           first,
           first,
           idea('second', { author: 'one', indexedAt: generatedAt - 2 * day, tags: 1, taggings: 4 }),
-          idea('third', { author: 'two', indexedAt: generatedAt, replies: 1 }),
+          idea('third', { author: 'two', indexedAt: generatedAt, replies: 1, reposts: 7 }),
           idea('hidden', { author: 'muted', indexedAt: generatedAt, taggings: 100 }),
           idea('old', { indexedAt: generatedAt - 7 * day - 1, taggings: 100 }),
           idea('future', { indexedAt: generatedAt + 1 }),
@@ -50,6 +51,10 @@ describe('Arena weekly summary', () => {
     expect(result.authors).toBe(2);
     expect(result.withReplies).toBe(2);
     expect(result.replyRate).toBe(67);
+    expect(result.withTags).toBe(2);
+    expect(result.tagRate).toBe(67);
+    expect(result.withReposts).toBe(1);
+    expect(result.repostRate).toBe(33);
     expect(result.daily.reduce((sum, bucket) => sum + bucket.posts, 0)).toBe(3);
     expect(result.daily.reduce((sum, bucket) => sum + bucket.authors, 0)).toBe(3);
   });
@@ -69,7 +74,17 @@ describe('Arena weekly summary', () => {
   });
   it('returns actual zero totals for a complete empty week', () => {
     const result = summarizeArenaSnapshot({ generatedAt, ideas: [] }, () => false);
-    expect(result).toMatchObject({ posts: 0, tags: 0, authors: 0, withReplies: 0, replyRate: 0 });
+    expect(result).toMatchObject({
+      posts: 0,
+      tags: 0,
+      authors: 0,
+      withReplies: 0,
+      replyRate: 0,
+      withTags: 0,
+      tagRate: 0,
+      withReposts: 0,
+      repostRate: 0,
+    });
     expect(result.daily.every((bucket) => bucket.posts === 0 && bucket.authors === 0)).toBe(true);
   });
   it('ranks contributions on eligible posts, excluding muted authors and taggers', () => {
@@ -118,6 +133,47 @@ describe('Arena weekly summary', () => {
     const result = summarizeArenaSnapshot({ generatedAt, ideas: posts }, () => false);
     expect(result.topPoster).toEqual({ id: 'a', count: 1, tied: true });
     expect(result.topTagger).toBeNull();
+  });
+  it('ranks people by reposts they authored, not reposts received, within the eligible snapshot', () => {
+    const repost = idea('first', { author: 'sharer', indexedAt: generatedAt, isRepost: true });
+    const snapshot = {
+      generatedAt,
+      ideas: [
+        repost,
+        repost,
+        idea('second', { author: 'sharer', indexedAt: generatedAt, isRepost: true }),
+        idea('third', { author: 'other', indexedAt: generatedAt, isRepost: true }),
+        idea('popular', { author: 'writer', indexedAt: generatedAt, reposts: 100 }),
+        idea('hidden', { author: 'muted', indexedAt: generatedAt, isRepost: undefined }),
+        idea('old', { author: 'other', indexedAt: generatedAt - 8 * day, isRepost: true }),
+        idea('future', { author: 'other', indexedAt: generatedAt + 1, isRepost: true }),
+      ],
+    };
+    const summary = summarizeArenaSnapshot(snapshot, (id) => id === 'muted');
+    expect(summary.topReposter).toEqual({ id: 'sharer', count: 2, tied: false });
+    expect(summary.withReposts).toBe(1);
+    expect(summarizeArenaSnapshot(snapshot, (id) => ['muted', 'sharer'].includes(id)).topReposter).toEqual({
+      id: 'other',
+      count: 1,
+      tied: false,
+    });
+  });
+  it('marks repost ties and withholds the leader when repost metadata is incomplete', () => {
+    const posts = ['z', 'a'].map((author) => idea(author, { author, indexedAt: generatedAt, isRepost: true }));
+    for (const ideas of [posts, posts.toReversed()]) {
+      expect(summarizeArenaSnapshot({ generatedAt, ideas }, () => false).topReposter).toEqual({
+        id: 'a',
+        count: 1,
+        tied: true,
+      });
+    }
+    expect(
+      summarizeArenaSnapshot(
+        { generatedAt, ideas: [...posts, idea('unknown', { indexedAt: generatedAt, isRepost: undefined })] },
+        () => false,
+      ).topReposter,
+    ).toBeNull();
+    expect(summarizeArenaSnapshot({ generatedAt, ideas: [] }, () => false).topReposter).toBeNull();
   });
   it('clears an earlier tie when a higher contributor wins, independently of input order', () => {
     const posts = ['z', 'a', 'winner', 'winner'].map((author, index) =>

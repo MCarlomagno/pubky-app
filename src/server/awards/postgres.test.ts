@@ -215,3 +215,21 @@ it('closing a notification persists without hiding or unwearing its award', asyn
   expect((await ledger.commit('bob', close, [], now)).dismissedNotifications).toHaveLength(1);
   await expect(ledger.commit('alice', { ...close, id: randomUUID() }, [], now)).rejects.toThrow('does not belong');
 });
+
+it('persists checked progress and keeps retries from replacing it', async () => {
+  const progress = { contender: { posts: 1, replies: 2, tags: 3 }, 'conversation-starter': 1, explorer: 2 };
+  const command: AwardCommand = { version: 1, id: randomUUID(), action: 'check', createdAt: now };
+  const first = await ledger.commit('alice', command, [], now, progress);
+  expect(first.progress).toEqual(progress);
+  const store = await PostgresAwardLedger.open(pool);
+  expect((await store.snapshot('alice')).progress).toEqual(progress);
+  await store.commit('alice', command, [], now + 1000, { ...progress, explorer: 4 });
+  const replayed = await store.snapshot('alice');
+  expect(replayed.progress).toEqual(progress);
+  expect(replayed.checkedAt).toBe(now);
+  const next = await store.commit('alice', { ...command, id: randomUUID() }, [], now + 900000, {
+    ...progress,
+    explorer: 4,
+  });
+  expect(next.progress?.explorer).toBe(4);
+});

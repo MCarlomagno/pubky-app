@@ -34,7 +34,8 @@ const data = vi.hoisted(() => {
       revision: 1,
       remaining: 1,
       resetsAt: 1800000000000,
-      checkedAt: null,
+      checkedAt: 1700000000000,
+      progress: { contender: { posts: 3, replies: 3, tags: 3 }, 'conversation-starter': 1, explorer: 5 },
     } as AwardSnapshot,
   };
 });
@@ -78,22 +79,46 @@ vi.mock('@/organisms/AvatarWithFallback/AvatarWithFallback', () => ({
   ),
 }));
 describe('Arena awards visual integration', () => {
-  it.each(['Received award', 'Wearing', 'Given'])('keeps the %s tooltip reachable while artwork is enlarged', async (label) => {
+  it('shows vertically aligned status labels and muted inactive recognition rows', async () => {
     await renderForVRT(
       <div className="grid grid-cols-3 p-12">
-        <AwardCard badge="contender" status="worn" given onClick={() => {}} />
+        <AwardCard badge="made-it-click" status="worn" given onClick={() => {}} />
+        <AwardCard badge="changed-my-mind" unearned onClick={() => {}} />
+        <AwardCard badge="contender" status="visible" onClick={() => {}} />
       </div>,
       { viewport: VRT_VIEWPORT_DESKTOP },
     );
-    const card = page.getByRole('button', { name: 'Contender', exact: true });
-    await card.getByRole('img').hover();
-    await card.getByLabelText(label, { exact: true }).hover();
-    await expect.element(page.getByRole('tooltip', { name: label, exact: true })).toBeVisible();
+    const card = page.getByRole('button', { name: 'Made It Click', exact: true });
+    await expect.element(card.getByLabelText('Earned', { exact: true })).toBeVisible();
+    await expect.element(card.getByLabelText('Wearing', { exact: true })).toBeVisible();
+    await expect.element(card.getByLabelText('Given', { exact: true })).toBeVisible();
+    const received = card.getByLabelText('Earned', { exact: true }).element().getBoundingClientRect();
+    const wearing = card.getByLabelText('Wearing', { exact: true }).element().getBoundingClientRect();
+    const given = card.getByLabelText('Given', { exact: true }).element().getBoundingClientRect();
+    expect(wearing.top).toBeGreaterThan(received.bottom);
+    expect(given.top).toBeGreaterThan(wearing.bottom);
+    expect(wearing.left).toBe(received.left);
+    expect(given.left).toBe(received.left);
+    await matchVrtFrameScreenshot('awards-status-rows');
   });
   for (const [name, viewport] of [
     ['desktop', VRT_VIEWPORT_DESKTOP],
     ['mobile', VRT_VIEWPORT_MOBILE],
   ] as const) {
+    it(`achievement progress ${name}`, async () => {
+      data.search = 'tab=awards&badge=conversation-starter';
+      await renderForVRT(
+        <div className="p-6">
+          <AwardsPage />
+        </div>,
+        { viewport },
+      );
+      await expect
+        .element(page.getByRole('progressbar', { name: 'People who replied' }))
+        .toHaveAttribute('aria-valuenow', '20');
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(viewport.width);
+      await matchVrtFrameScreenshot(`awards-progress-${name}`);
+    });
     it(`notifications ${name}`, async () => {
       const choices = data.state.choices;
       const worn = data.state.worn;
@@ -123,9 +148,12 @@ describe('Arena awards visual integration', () => {
       data.state.worn = [];
       try {
         await renderForVRT(<AwardsContent open />, { viewport });
-        await page.getByRole('button', { name: 'Awards view: All Awards', exact: true }).click();
-        await page.getByRole('menuitem', { name: 'My awards', exact: true }).click();
+        await page.getByRole('radio', { name: 'Earned', exact: true }).click();
         await expect.element(page.getByText('HIDDEN', { exact: true })).toBeVisible();
+        const hiddenCard = page.getByRole('button', { name: 'Contender', exact: true });
+        hiddenCard.element().scrollIntoView({ block: 'center' });
+        await expect.element(hiddenCard.getByLabelText('Hidden', { exact: true })).toBeVisible();
+        expect(getComputedStyle(hiddenCard.getByRole('img').element()).opacity).toBe('0.5');
         await matchVrtFrameScreenshot(`awards-hidden-${name}`);
       } finally {
         data.state.choices = choices;
@@ -141,7 +169,48 @@ describe('Arena awards visual integration', () => {
         { viewport },
       );
       await expect.element(page.getByRole('button', { name: 'Contender', exact: true })).toBeVisible();
+      await expect.element(page.getByRole('radiogroup', { name: 'Awards view' })).toBeVisible();
+      await expect
+        .element(page.getByRole('radio', { name: 'All', exact: true }))
+        .toHaveAttribute('aria-checked', 'true');
+      await expect.element(page.getByRole('radio', { name: 'Earned', exact: true })).toBeVisible();
+      await expect.element(page.getByRole('radio', { name: 'Given', exact: true })).toBeVisible();
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(viewport.width);
       await matchVrtFrameScreenshot(`awards-gallery-${name}`);
+    });
+    it(`recognition details ${name}`, async () => {
+      data.search = 'tab=awards&award=award2';
+      await renderForVRT(
+        <div className="p-6">
+          <AwardsPage />
+        </div>,
+        { viewport },
+      );
+      const received = page.getByLabelText('Earned', { exact: true });
+      await expect.element(received).toBeVisible();
+      await expect.element(page.getByLabelText('Wearing', { exact: true })).toBeVisible();
+      await expect.element(page.getByLabelText('Not given', { exact: true })).toBeVisible();
+      const earnedBounds = received.element().getBoundingClientRect();
+      const wearingBounds = page.getByLabelText('Wearing', { exact: true }).element().getBoundingClientRect();
+      const givenBounds = page.getByLabelText('Not given', { exact: true }).element().getBoundingClientRect();
+      if (name === 'desktop') {
+        expect(wearingBounds.top).toBe(earnedBounds.top);
+        expect(givenBounds.top).toBe(earnedBounds.top);
+        const metadataGap = parseFloat(
+          getComputedStyle(page.getByRole('definition').elements()[0].parentElement!.parentElement!).columnGap,
+        );
+        expect(wearingBounds.left - earnedBounds.right).toBe(metadataGap);
+        expect(givenBounds.left - wearingBounds.right).toBe(metadataGap);
+      }
+      const description = received.element().parentElement?.parentElement?.previousElementSibling;
+      expect(received.element().getBoundingClientRect().top).toBeGreaterThan(
+        description!.getBoundingClientRect().bottom,
+      );
+      await expect
+        .element(page.getByRole('button', { name: 'Hide', exact: true }))
+        .toHaveAttribute('data-variant', 'outline');
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(viewport.width);
+      await matchVrtFrameScreenshot(`awards-recognition-details-${name}`);
     });
     it(`recognition ${name}`, async () => {
       data.search = `tab=awards&recognize=${'b'.repeat(52)}%3Apost1`;

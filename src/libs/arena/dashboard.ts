@@ -18,7 +18,7 @@ export const ARENA_DASHBOARD_POST_LIMITS = {
 export type ArenaDashboardPostRanking = keyof typeof ARENA_DASHBOARD_POST_LIMITS;
 export const ARENA_SNAPSHOT_TIMEFRAMES = [TIMEFRAME.TODAY, TIMEFRAME.THIS_WEEK, TIMEFRAME.THIS_MONTH] as const;
 export type ArenaSnapshotTimeframe = (typeof ARENA_SNAPSHOT_TIMEFRAMES)[number];
-export const ARENA_SNAPSHOT_VERSION = 8;
+export const ARENA_SNAPSHOT_VERSION = 9;
 export const ARENA_SNAPSHOT_DAYS = {
   [TIMEFRAME.TODAY]: 1,
   [TIMEFRAME.THIS_WEEK]: 7,
@@ -85,12 +85,16 @@ export function summarizeArenaSnapshot(
   const seen = new Set<string>();
   const posters = new Map<string, number>();
   const repliers = new Map<string, number>();
+  const reposters = new Map<string, number>();
   const taggers = new Map<string, number>();
   let completeTaggers = true;
   let completeRepliers = true;
+  let completeReposts = true;
   let posts = 0;
   let tags = 0;
   let withReplies = 0;
+  let withTags = 0;
+  let withReposts = 0;
   for (const idea of snapshot.ideas) {
     if (
       seen.has(idea.id) ||
@@ -105,6 +109,8 @@ export function summarizeArenaSnapshot(
     tags += idea.taggings;
     authors.add(idea.author);
     posters.set(idea.author, (posters.get(idea.author) ?? 0) + 1);
+    if (idea.isRepost === undefined) completeReposts = false;
+    if (idea.isRepost) reposters.set(idea.author, (reposters.get(idea.author) ?? 0) + 1);
     if (idea.replies > 0 && !idea.repliers) completeRepliers = false;
     for (const replier of idea.repliers ?? []) {
       if (!isMuted(replier.id)) repliers.set(replier.id, (repliers.get(replier.id) ?? 0) + replier.count);
@@ -114,6 +120,8 @@ export function summarizeArenaSnapshot(
       if (!isMuted(tagger.id)) taggers.set(tagger.id, (taggers.get(tagger.id) ?? 0) + tagger.count);
     }
     if (idea.replies > 0) withReplies++;
+    if (idea.taggings > 0) withTags++;
+    if (idea.reposts > 0) withReposts++;
     const day = daily[Math.floor((idea.indexedAt - firstBucket) / bucketMs)];
     day.posts++;
     day.tags += idea.taggings;
@@ -125,9 +133,14 @@ export function summarizeArenaSnapshot(
     authors: authors.size,
     topPoster: topContributor(posters),
     topReplier: completeRepliers ? topContributor(repliers) : null,
+    topReposter: completeReposts ? topContributor(reposters) : null,
     topTagger: completeTaggers ? topContributor(taggers) : null,
     withReplies,
     replyRate: posts ? Math.round((withReplies / posts) * 100) : 0,
+    withTags,
+    tagRate: posts ? Math.round((withTags / posts) * 100) : 0,
+    withReposts,
+    repostRate: posts ? Math.round((withReposts / posts) * 100) : 0,
     daily: daily.map((day) => ({ ...day, authors: day.authors.size })),
   };
 }

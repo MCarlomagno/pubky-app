@@ -62,7 +62,6 @@ export function PostAwards({
             key={award.id}
             badge={award.badge}
             status={awardCardStatus(award, awards.state)}
-            showStatus
             onClick={() =>
               router.push(
                 getAwardsUrl({ user, postId: profileUser ? undefined : postId, awardId: award.id, showcase: true }),

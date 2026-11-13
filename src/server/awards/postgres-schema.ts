@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS arena_award_profiles (
 );
 ALTER TABLE arena_award_profiles ADD COLUMN IF NOT EXISTS seen JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE arena_award_profiles ADD COLUMN IF NOT EXISTS dismissed_notifications JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE arena_award_profiles ADD COLUMN IF NOT EXISTS progress JSONB;
 CREATE TABLE IF NOT EXISTS arena_award_commands (id TEXT PRIMARY KEY, "user" TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS arena_award_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 DO $$ BEGIN

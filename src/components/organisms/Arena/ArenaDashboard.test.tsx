@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { useArenaPeople } from '@/hooks/useArenaPeople/useArenaPeople';
 import type { useArenaSnapshot } from '@/hooks/useArenaSnapshot/useArenaSnapshot';
@@ -87,6 +88,26 @@ beforeEach(() => {
 });
 
 describe('ArenaDashboard', () => {
+  it.each([
+    ['Most popular post', 'Replies add 4 points, Reposts 3, Each unique tag 1.'],
+    ['Hot topics', 'Tags ranked by the number of tagged posts in the selected period.'],
+    ['Popular people', 'Ranked by total followers, across all time.'],
+    ['Popular articles', 'Articles from the selected period, ranked by popularity score.'],
+    ['Hot images', 'Image posts from the selected period, ranked by popularity score.'],
+  ])('opens %s ranking help with the keyboard and returns focus when dismissed', async (title, copy) => {
+    const user = userEvent.setup();
+    render(<ArenaDashboard />);
+    const trigger = screen.getByRole('button', { name: `About ${title}` });
+    await user.hover(trigger);
+    expect(screen.queryByRole('dialog', { name: `About ${title}` })).not.toBeInTheDocument();
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('dialog', { name: `About ${title}` })).toHaveTextContent(copy);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole('dialog', { name: `About ${title}` })).not.toBeInTheDocument();
+  });
+
   it('matches every loading section to its content and ranking limit', () => {
     mocks.weekly.mockReturnValue({ data: undefined, loading: true, error: false, retry: mocks.retry });
     mocks.people.mockReturnValue({ users: [], loading: true, error: null, retry: mocks.retry });
@@ -97,10 +118,10 @@ describe('ArenaDashboard', () => {
       'Posts',
       'Posts with replies',
       'Hot topics',
-      'Influential people',
+      'Active people',
       'Most popular post',
       'Conversation starters',
-      'Most popular people',
+      'Popular people',
       'Undiscovered gems',
       'Popular articles',
       'Hot images',
@@ -112,11 +133,11 @@ describe('ArenaDashboard', () => {
     }
     const section = (name: string) => screen.getByRole('region', { name });
     expect(section('Hot topics').querySelectorAll('li')).toHaveLength(5);
-    expect(within(section('Influential people')).getAllByTestId('user-list-item-skeleton-full')).toHaveLength(5);
+    expect(within(section('Active people')).getAllByTestId('user-list-item-skeleton-full')).toHaveLength(5);
     expect(section('Most popular post').querySelectorAll('[data-arena-post-skeleton]')).toHaveLength(1);
     expect(section('Undiscovered gems').querySelectorAll('[data-arena-post-skeleton]')).toHaveLength(3);
     expect(section('Popular articles').querySelectorAll('[data-arena-post-skeleton]')).toHaveLength(3);
-    expect(section('Most popular people').querySelectorAll('[data-graph-person-skeleton]')).toHaveLength(5);
+    expect(section('Popular people').querySelectorAll('[data-graph-person-skeleton]')).toHaveLength(5);
     expect(section('Conversation starters').querySelector('[data-arena-visible-count="3"]')).toBeInTheDocument();
   });
   it('opens a ranked tag with the matching monthly post filters', () => {
@@ -154,7 +175,7 @@ describe('ArenaDashboard', () => {
       retry: mocks.retry,
     });
     const { rerender } = render(<ArenaDashboard />);
-    const card = within(screen.getByRole('region', { name: 'Influential people' }));
+    const card = within(screen.getByRole('region', { name: 'Active people' }));
     expect(card.getByText('Posts')).toBeInTheDocument();
     expect(card.getByText('23')).toBeInTheDocument();
     expect(card.getByText('Tags')).toBeInTheDocument();
@@ -200,30 +221,30 @@ describe('ArenaDashboard', () => {
   it('renders three summaries, seven rankings and one visual card with small outline buttons for the presets', () => {
     render(<ArenaDashboard />);
     expect(screen.getAllByRole('region')).toHaveLength(11);
-    const moreLinks = screen.getAllByRole('link', { name: /^More:/ });
+    const moreLinks = screen.getAllByRole('link', { name: /^(Explore (Arena|Graph)|Popular content|See more):/ });
     expect(moreLinks).toHaveLength(8);
     for (const link of moreLinks) {
       expect(link).toHaveAttribute('data-size', 'sm');
       expect(link).toHaveAttribute('data-variant', 'outline');
     }
     expect(screen.queryByText('Overview')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'More: Popular articles' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'See more: Popular articles' })).toHaveAttribute(
       'href',
       expect.stringContaining('content=long'),
     );
-    expect(screen.getByRole('link', { name: 'More: Conversation starters' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Explore Arena: Conversation starters' })).toHaveAttribute(
       'href',
       expect.stringContaining('ranking=replies'),
     );
-    expect(screen.getByRole('link', { name: 'More: Undiscovered gems' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'See more: Undiscovered gems' })).toHaveAttribute(
       'href',
       expect.stringContaining('ranking=gems'),
     );
-    expect(screen.getByRole('link', { name: 'More: Most popular people' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Explore Graph: Popular people' })).toHaveAttribute(
       'href',
       expect.stringContaining('timeframe=all_time'),
     );
-    expect(screen.getByRole('link', { name: 'More: Most popular people' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Explore Graph: Popular people' })).toHaveAttribute(
       'href',
       expect.stringContaining('view=graph'),
     );
@@ -317,12 +338,12 @@ it('shows one popular post and five people in each ranking', () => {
   const tags = within(screen.getByRole('region', { name: 'Tags' }));
   expect(tags.getByText('34', { selector: '.sr-only' })).toBeInTheDocument();
   expect(tags.getByText('Added to posts this month')).toBeInTheDocument();
-  expect(within(screen.getByRole('region', { name: 'Influential people' })).getAllByRole('listitem')).toHaveLength(5);
-  expect(within(screen.getByRole('region', { name: 'Influential people' })).getByLabelText('Rank 5')).toHaveTextContent(
+  expect(within(screen.getByRole('region', { name: 'Active people' })).getAllByRole('listitem')).toHaveLength(5);
+  expect(within(screen.getByRole('region', { name: 'Active people' })).getByLabelText('Rank 5')).toHaveTextContent(
     '#5',
   );
   expect(
-    within(screen.getByRole('region', { name: 'Most popular people' })).getByLabelText('Loading people graph'),
+    within(screen.getByRole('region', { name: 'Popular people' })).getByLabelText('Loading people graph'),
   ).toBeInTheDocument();
 });
 
@@ -330,7 +351,7 @@ it('applies the shared timeframe to every card except the fixed all-time followe
   const { rerender } = render(<ArenaDashboard />);
   expect(mocks.topics).toHaveBeenLastCalledWith({ timeframe: TIMEFRAME.THIS_MONTH, limit: 5, reach: undefined });
   expect(screen.queryByRole('button', { name: /^Timeframe:/ })).not.toBeInTheDocument();
-  expect(within(screen.getByRole('region', { name: 'Most popular people' })).getByText('All time')).toBeInTheDocument();
+  expect(within(screen.getByRole('region', { name: 'Popular people' })).getByText('All time')).toBeInTheDocument();
 
   mocks.weekly.mockClear();
   mocks.people.mockClear();
@@ -343,11 +364,14 @@ it('applies the shared timeframe to every card except the fixed all-time followe
   );
   expect(within(screen.getByRole('region', { name: 'Posts' })).getByText('Today')).toBeInTheDocument();
   expect(within(screen.getByRole('region', { name: 'Tags' })).getByText('Added to posts today')).toBeInTheDocument();
-  for (const link of screen.getAllByRole('link', { name: /^More:/ })) {
+  expect(screen.getByRole('link', { name: 'Popular content: Most popular post' })).toHaveTextContent('Popular content');
+  expect(screen.getByRole('link', { name: 'See more: Active people' })).toHaveTextContent('See more');
+  expect(screen.getByRole('link', { name: 'See more: Hot topics' })).toHaveTextContent('See more');
+  for (const link of screen.getAllByRole('link', { name: /^(Explore (Arena|Graph)|Popular content|See more):/ })) {
     expect(link).toHaveAttribute(
       'href',
       expect.stringContaining(
-        link.getAttribute('aria-label') === 'More: Most popular people' ? 'timeframe=all_time' : 'timeframe=today',
+        link.getAttribute('aria-label') === 'Explore Graph: Popular people' ? 'timeframe=all_time' : 'timeframe=today',
       ),
     );
   }
@@ -375,11 +399,11 @@ it('keeps gems global while other cards follow the selected reach', () => {
   expect(mocks.weekly).toHaveBeenCalledWith(TIMEFRAME.THIS_MONTH, 'all', null);
   expect(mocks.weekly).toHaveBeenCalledWith(TIMEFRAME.THIS_MONTH, 'friends', null);
   expect(within(screen.getByRole('region', { name: 'Undiscovered gems' })).getByText('Everyone')).toBeInTheDocument();
-  for (const link of screen.getAllByRole('link', { name: /^More:/ })) {
+  for (const link of screen.getAllByRole('link', { name: /^(Explore (Arena|Graph)|Popular content|See more):/ })) {
     expect(link).toHaveAttribute(
       'href',
       expect.stringContaining(
-        link.getAttribute('aria-label') === 'More: Undiscovered gems' ? 'reach=all' : 'reach=friends',
+        link.getAttribute('aria-label') === 'See more: Undiscovered gems' ? 'reach=all' : 'reach=friends',
       ),
     );
   }
@@ -435,14 +459,16 @@ it('uses Arena profile-tag rankings, labels people with the tag and preserves it
     metric: 'popular',
     includeRelationships: true,
   });
-  expect(screen.getByRole('region', { name: 'Influential bitcoin friends' })).toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Most popular bitcoin friends' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Active bitcoin friends' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Popular bitcoin friends' })).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Related topics' })).toBeInTheDocument();
   expect(mocks.weekly).toHaveBeenCalledWith(TIMEFRAME.THIS_MONTH, 'friends', 'bitcoin');
   expect(mocks.weekly).toHaveBeenCalledWith(TIMEFRAME.THIS_MONTH, 'all', 'bitcoin');
-  for (const link of screen.getAllByRole('link', { name: /^More:/ })) {
+  for (const link of screen.getAllByRole('link', { name: /^(Explore (Arena|Graph)|Popular content|See more):/ })) {
     const params = new URL(link.getAttribute('href')!, 'http://localhost').searchParams;
     expect(params.get('tag')).toBe('bitcoin');
-    expect(params.get('reach')).toBe(link.getAttribute('aria-label') === 'More: Undiscovered gems' ? 'all' : 'friends');
+    expect(params.get('reach')).toBe(
+      link.getAttribute('aria-label') === 'See more: Undiscovered gems' ? 'all' : 'friends',
+    );
   }
 });

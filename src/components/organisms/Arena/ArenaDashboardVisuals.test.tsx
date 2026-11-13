@@ -86,7 +86,7 @@ it('defers data work until the row approaches the viewport and keeps the drilldo
     expect(link).toHaveAttribute('href', expect.stringContaining('timeframe=this_month'));
   }
   expect(screen.queryByRole('region', { name: 'Topic connections' })).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'More: Conversation starters' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Explore Arena: Conversation starters' })).toHaveAttribute(
     'href',
     expect.stringContaining('view=arena'),
   );
@@ -103,7 +103,7 @@ it('defers data work until the row approaches the viewport and keeps the drilldo
     }),
   );
   expect(screen.queryByRole('button', { name: 'Choose tag' })).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'More: Conversation starters' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Explore Arena: Conversation starters' })).toHaveAttribute(
     'href',
     expect.stringMatching(/tag=$/),
   );
@@ -131,7 +131,7 @@ it('follows the Leaderboard tag, including All, in the heading, preview and More
   expect(screen.queryByRole('button', { name: 'Choose tag' })).not.toBeInTheDocument();
   expect(mocks.results).toHaveBeenLastCalledWith(expect.objectContaining({ topic: 'writing', reach: REACH.FRIENDS }));
   expect(mocks.floor.mock.lastCall![0].topic).toBe('writing');
-  expect(screen.getByRole('link', { name: 'More: Conversation starters' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Explore Arena: Conversation starters' })).toHaveAttribute(
     'href',
     expect.stringContaining('tag=writing'),
   );
@@ -139,7 +139,7 @@ it('follows the Leaderboard tag, including All, in the heading, preview and More
   expect(screen.getByRole('heading', { name: 'Conversation starters' })).toBeInTheDocument();
   expect(mocks.results).toHaveBeenLastCalledWith(expect.objectContaining({ topic: null }));
   expect(mocks.floor.mock.lastCall![0].topic).toBeNull();
-  expect(screen.getByRole('link', { name: 'More: Conversation starters' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Explore Arena: Conversation starters' })).toHaveAttribute(
     'href',
     expect.stringMatching(/tag=$/),
   );
@@ -179,7 +179,7 @@ it('uses the Leaderboard tag instead of the top global tag, even while suggestio
     <ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_MONTH} reach={REACH.ALL} topic="bitcoin" />,
   );
   expect(mocks.results).toHaveBeenLastCalledWith(expect.objectContaining({ topic: 'bitcoin' }));
-  expect(screen.getByRole('link', { name: 'More: Conversation starters' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Explore Arena: Conversation starters' })).toHaveAttribute(
     'href',
     expect.stringContaining('tag=bitcoin'),
   );

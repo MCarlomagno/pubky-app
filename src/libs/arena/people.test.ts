@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { UserStreamUser } from '@/hooks/useUserStream/useUserStream.types';
+import type { ArenaIdea } from '@/libs/arena/arena';
 import { REACH } from '@/stores/home/home.types';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
-import { getArenaPeopleStreamId, rankArenaPeople } from './people';
+import { getArenaPeopleStreamId, getArenaUndiscoveredCandidates, rankArenaPeople } from './people';
 
 const users: UserStreamUser[] = [
   {
@@ -35,6 +36,46 @@ const users: UserStreamUser[] = [
 ];
 
 describe('Arena people ranking', () => {
+  it('qualifies three original posts with engagement on one and ranks combined popularity', () => {
+    const post = (author: string, index: number, patch: Partial<ArenaIdea> = {}): ArenaIdea => ({
+      id: `${author}:${index}`,
+      author,
+      indexedAt: 1,
+      kind: 'short',
+      preview: '',
+      replyTo: null,
+      isRepost: false,
+      tags: 0,
+      replies: 0,
+      reposts: 0,
+      ...patch,
+    });
+    const posts = [
+      post('one', 1, { replies: 2 }),
+      post('one', 2),
+      post('one', 3),
+      post('two', 1, { tags: 1 }),
+      post('two', 2, { replies: 1 }),
+      post('two', 3, { reposts: 2 }),
+      post('quiet', 1),
+      post('quiet', 2),
+      post('quiet', 3),
+      post('short', 1, { replies: 100 }),
+      post('short', 1, { replies: 100 }),
+      post('short', 2),
+      post('short', 3, { replyTo: 'parent' }),
+      post('short', 4, { isRepost: true }),
+      post('short', 5, { isRepost: undefined }),
+      post('short', 6, { kind: 'collection' }),
+    ];
+    expect(getArenaUndiscoveredCandidates(posts)).toEqual([
+      { id: 'two', posts: 3, score: 11 },
+      { id: 'one', posts: 3, score: 8 },
+    ]);
+    expect(getArenaUndiscoveredCandidates(posts.toReversed())).toEqual(getArenaUndiscoveredCandidates(posts));
+    const ties = ['z', 'a'].flatMap((author) => [post(author, 1, { tags: 1 }), post(author, 2), post(author, 3)]);
+    expect(getArenaUndiscoveredCandidates(ties).map(({ id }) => id)).toEqual(['a', 'z']);
+  });
   it('uses the homepage stream with the selected window and maps network to WoT', () => {
     expect(getArenaPeopleStreamId(TIMEFRAME.THIS_WEEK, REACH.NETWORK)).toBe('influencers:this_week:wot');
     expect(getArenaPeopleStreamId(TIMEFRAME.TODAY, REACH.FRIENDS)).toBe('influencers:today:friends');

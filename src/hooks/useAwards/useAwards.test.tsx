@@ -29,6 +29,7 @@ const snapshot = {
   choices: {},
   worn: [],
   checkedAt: null,
+  progress: { contender: { posts: 0, replies: 0, tags: 0 }, 'conversation-starter': 0, explorer: 0 },
   revision: 0,
   remaining: 3,
   resetsAt: 0,
@@ -93,12 +94,27 @@ describe('automatic award checks', () => {
       expect.objectContaining({ action: 'check' }),
     );
   });
-  it('does not check again within fifteen minutes', async () => {
+  it('waits a full hour before the next automatic or available manual check', async () => {
     mocks.auth.currentUserPubky = 'b'.repeat(52);
-    mocks.fetch.mockResolvedValue({ ...snapshot, checkedAt: Date.now() });
-    const { result } = renderHook(() => useAwards(mocks.auth.currentUserPubky, true, true));
-    await waitFor(() => expect(result.current.state).toBeDefined());
-    expect(mocks.commitCreate).not.toHaveBeenCalled();
+    const checkedAt = Date.now();
+    let now = checkedAt + 59 * 60_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      mocks.fetch.mockResolvedValue({ ...snapshot, checkedAt });
+      const { result } = renderHook(() => useAwards(mocks.auth.currentUserPubky, true, true));
+      await waitFor(() => expect(result.current.state).toBeDefined());
+      expect(result.current.canCheck).toBe(false);
+      expect(mocks.commitCreate).not.toHaveBeenCalled();
+      now = checkedAt + 60 * 60_000;
+      mocks.commitCreate.mockResolvedValue({ ...snapshot, checkedAt: now });
+      await act(async () => {
+        await result.current.refresh();
+      });
+      expect(mocks.commitCreate).toHaveBeenCalledTimes(1);
+      expect(result.current.canCheck).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
   });
   it('does not check another user or overwrite a pending request', async () => {
     mocks.auth.currentUserPubky = 'c'.repeat(52);
@@ -415,4 +431,13 @@ it('invalidates the recipient even if a poll observes the receipt before the act
   await waitFor(() => expect(result.current.recipient.state?.awards).toEqual([receipt]));
   expect(mocks.fetch).toHaveBeenCalledTimes(1);
   expect(mocks.fetch).toHaveBeenCalledWith(recipient);
+});
+
+it('backfills progress once for an owner checked before progress was supported', async () => {
+  mocks.auth.currentUserPubky = 'm'.repeat(52);
+  mocks.fetch.mockResolvedValue({ ...snapshot, checkedAt: Date.now(), progress: undefined });
+  const { result } = renderHook(() => useAwards(mocks.auth.currentUserPubky, true, true));
+  await waitFor(() => expect(mocks.commitCreate).toHaveBeenCalledOnce());
+  await waitFor(() => expect(result.current.state?.progress).toEqual(snapshot.progress));
+  expect(result.current.canCheck).toBe(false);
 });

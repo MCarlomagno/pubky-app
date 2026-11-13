@@ -25,6 +25,8 @@ import type { ArenaHistoryState } from '@/hooks/useArenaHistory/useArenaHistory.
 import { useArenaPeople } from '@/hooks/useArenaPeople/useArenaPeople';
 import { useArenaPostResults } from '@/hooks/useArenaPostResults/useArenaPostResults';
 import { useArenaRecentPeople } from '@/hooks/useArenaRecentPeople/useArenaRecentPeople';
+import { useArenaUndiscoveredPeople } from '@/hooks/useArenaUndiscoveredPeople/useArenaUndiscoveredPeople';
+import { useArenaUndiscoveredTags } from '@/hooks/useArenaUndiscoveredTags/useArenaUndiscoveredTags';
 import { useBulkUserAvatars } from '@/hooks/useBulkUserAvatars/useBulkUserAvatars';
 import { useHotTags } from '@/hooks/useHotTags/useHotTags';
 import { useIsMobile } from '@/hooks/useIsMobile/useIsMobile';
@@ -35,12 +37,12 @@ import { normalizeArenaFilters } from '@/libs/arena/filters';
 import { ARENA_PEOPLE, type ArenaPeopleMetric } from '@/libs/arena/people';
 import { ARENA_REACH_OPTIONS } from '@/libs/arena/reach';
 import { scrollToArenaTarget } from '@/libs/arena/scrollToArenaTarget';
+import type { ArenaTag } from '@/libs/arena/tags';
 import type { GraphPosition } from '@/libs/graph/graph.types';
 import { cn, formatPublicKey, generateRandomColor } from '@/libs/utils/utils';
 import { AvatarGroup } from '@/molecules/AvatarGroup/AvatarGroup';
 import { CONTENT_FILTER_OPTIONS } from '@/molecules/Filters/FilterContent/FilterContent.constants';
 import { PostTag } from '@/molecules/PostTag/PostTag';
-import { type NexusHotTag } from '@/services/nexus/nexus.types';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { CONTENT, type ContentType, REACH, type ReachType } from '@/stores/home/home.types';
 import { useHotStore } from '@/stores/hot/hot.store';
@@ -59,6 +61,7 @@ import { ARENA_REACH_MENU_OPTIONS, ArenaReachPicker } from './ArenaReachPicker';
 import { ArenaResetButton } from './ArenaResetButton';
 import { ArenaStage } from './ArenaStage';
 import { ArenaStandings } from './ArenaStandings';
+import { ArenaStat } from './ArenaStats';
 import { ArenaTagPicker } from './ArenaTagPicker';
 import { ARENA_TIMEFRAME_OPTIONS as WINDOWS, ArenaTimeframePicker } from './ArenaTimeframePicker';
 
@@ -100,13 +103,18 @@ const RANK_OPTIONS = [
     icon: Flame,
     indicators: [CONTENT_INDICATOR, PEOPLE_INDICATOR, { label: 'Tags', icon: TagIcon }],
   },
+  {
+    value: 'gems',
+    label: 'Undiscovered',
+    icon: Gem,
+    indicators: [CONTENT_INDICATOR, PEOPLE_INDICATOR, { label: 'Tags', icon: TagIcon }],
+  },
   { value: 'active', label: 'Active', icon: Activity, indicators: [PEOPLE_INDICATOR] },
   { value: 'replies', label: 'Discussed', icon: MessageCircle, indicators: [CONTENT_INDICATOR, PEOPLE_INDICATOR] },
   { value: 'tags', label: 'Tagged', icon: TagIcon, indicators: [CONTENT_INDICATOR, PEOPLE_INDICATOR] },
   { value: 'posts', label: 'Posted', icon: StickyNote, indicators: [PEOPLE_INDICATOR] },
   { value: 'reposts', label: 'Reposted', icon: Repeat, indicators: [CONTENT_INDICATOR] },
   { value: 'newest', label: 'Recent', icon: Clock, indicators: [CONTENT_INDICATOR, PEOPLE_INDICATOR] },
-  { value: 'gems', label: 'Undiscovered', icon: Gem, indicators: [CONTENT_INDICATOR] },
 ] satisfies {
   value: ArenaRanking;
   label: string;
@@ -121,7 +129,7 @@ type StageProps = {
   graphControlsTarget?: HTMLDivElement | null;
   graphPositions: Map<string, GraphPosition>;
   muteControlTarget: HTMLDivElement | null;
-  topics: NexusHotTag[];
+  topics: ArenaTag[];
   postWindow: PostWindow;
   topic: ArenaTopicFilter;
   onTopic: (topic: ArenaTopicFilter) => void;
@@ -160,7 +168,7 @@ export function Arena({
   const contentIndicator = POST_CONTENT_OPTIONS.find((option) => option.value === content) ?? CONTENT_INDICATOR;
   const rankOptions = RANK_OPTIONS.map((option) => ({
     ...option,
-    disabled: content === ARENA_TAGS && option.value !== 'popular',
+    disabled: content === ARENA_TAGS && option.value !== 'popular' && option.value !== 'gems',
     indicators: option.indicators.map((indicator) => (indicator === CONTENT_INDICATOR ? contentIndicator : indicator)),
   }));
   const scope = `${effectiveReach}:${timeframe}:${currentUserPubky ?? 'guest'}`;
@@ -170,10 +178,7 @@ export function Arena({
     limit: ARENA_TOPIC_LIMIT,
   });
   const [chosenTopic, setChosenTopic] = useState<{ scope: string; label: ArenaTopicFilter } | null>(null);
-  const topic =
-    chosenTopic?.label === null || chosenTopic?.scope === scope
-      ? chosenTopic.label
-      : (topics.rawTags[0]?.label ?? (content === ARENA_PEOPLE ? null : undefined));
+  const topic = chosenTopic?.label === null || chosenTopic?.scope === scope ? chosenTopic.label : null;
   const navigateArena = useArenaHistory(
     { view, metric, content, reach: effectiveReach, timeframe, topic, defaultReach: !hasUserSetReach },
     restoreFilters,
@@ -314,7 +319,7 @@ export function Arena({
           onTopic={(label) => {
             navigateArena({
               topic: label,
-              ...(content === ARENA_TAGS ? { content: CONTENT.ALL } : {}),
+              ...(content === ARENA_TAGS ? { content: CONTENT.ALL, metric: 'popular' } : {}),
             });
           }}
           isList={false}
@@ -349,6 +354,7 @@ function ArenaTagsView({ topics, postWindow, ...props }: StageProps) {
           postWindow={postWindow}
           positions={props.graphPositions}
           topics={topics}
+          metric={props.metric === 'gems' ? 'gems' : 'popular'}
           topic={null}
           onSelect={props.onTopic}
           onTopic={props.onTopic}
@@ -359,6 +365,34 @@ function ArenaTagsView({ topics, postWindow, ...props }: StageProps) {
       )}
     </ArenaStage>
   );
+}
+
+function ArenaUndiscoveredTags(props: StageProps & { reach: ReachType }) {
+  const { topics, loading, error, retry } = useArenaUndiscoveredTags({ ...props.postWindow, reach: props.reach });
+  if (error)
+    return (
+      <div className={styles.status} role="alert">
+        Could not load tags.{' '}
+        <Button variant="ghost" onClick={retry}>
+          Retry
+        </Button>
+      </div>
+    );
+  if (loading)
+    return props.isGraph ? (
+      <ArenaGraphLoading />
+    ) : (
+      <div className={styles.status} role="status">
+        Loading tags…
+      </div>
+    );
+  if (!topics.length)
+    return (
+      <div className={styles.status} role="status">
+        No undiscovered tags found for these filters.
+      </div>
+    );
+  return <ArenaTagsView {...props} topics={topics} />;
 }
 
 function ArenaTopics({
@@ -401,6 +435,19 @@ function ArenaTopics({
   ]
     .filter(Boolean)
     .join(' ');
+  if (display.content === ARENA_TAGS && display.metric === 'gems') {
+    return (
+      <ArenaUndiscoveredTags
+        {...display}
+        allTopicsLabel={allTopicsLabel}
+        topics={[]}
+        topic={null}
+        onTopic={onTopic}
+        postWindow={{ timeframe, now }}
+        reach={reach}
+      />
+    );
+  }
   if (isLoading && (topic === undefined || display.content === ARENA_TAGS))
     return display.isGraph ? (
       <ArenaGraphLoading />
@@ -522,7 +569,7 @@ function ArenaTagsFloor({
                   <span className={styles.topicRank} aria-hidden="true">
                     #{index + 1}
                   </span>
-                  <div className={styles.topicLabel}>
+                  <div className={cn(styles.topicLabel, tag.score !== undefined && 'items-center gap-2')}>
                     <PostTag
                       label={tag.label}
                       maxLabelLength={14}
@@ -530,6 +577,7 @@ function ArenaTagsFloor({
                       className={cn('max-w-none shrink-0', styles.topicTag)}
                       onClick={() => onTopic(tag.label)}
                     />
+                    {tag.score !== undefined && <ArenaStat kind="popular" count={tag.score} />}
                     {previews[index].length > 0 && (
                       <div
                         className={styles.topicTaggers}
@@ -557,7 +605,13 @@ function ArenaTagsFloor({
 }
 
 function ArenaPeople(props: StageProps & { reach: ReachType }) {
+  if (props.metric === 'gems') return <ArenaUndiscoveredPeople {...props} />;
   return props.metric === 'newest' ? <ArenaRecentPeople {...props} /> : <ArenaActivePeople {...props} />;
+}
+
+function ArenaUndiscoveredPeople(props: StageProps & { reach: ReachType }) {
+  const people = useArenaUndiscoveredPeople({ ...props.postWindow, reach: props.reach, topic: props.topic });
+  return <ArenaPeopleResults stage={props} people={people} />;
 }
 
 function ArenaRecentPeople(props: StageProps & { reach: ReachType }) {
@@ -570,7 +624,7 @@ function ArenaActivePeople(props: StageProps & { reach: ReachType }) {
     timeframe: props.postWindow.timeframe,
     reach: props.reach,
     topic: props.topic,
-    metric: props.metric as Exclude<ArenaPeopleMetric, 'newest'>,
+    metric: props.metric as Exclude<ArenaPeopleMetric, 'newest' | 'gems'>,
   });
   return <ArenaPeopleResults stage={props} people={people} />;
 }
@@ -599,13 +653,15 @@ function ArenaPeopleResults({
           </div>
         ) : !loading && !users.length ? (
           <div className={styles.status} role="status">
-            {props.topic === null
-              ? metric === 'newest'
-                ? 'No recent people found for these filters.'
-                : 'No active people found for these filters.'
-              : metric === 'newest'
-                ? 'No recent people found with this profile tag.'
-                : 'No active people found with this profile tag.'}
+            {metric === 'gems'
+              ? 'No undiscovered people found for these filters.'
+              : props.topic === null
+                ? metric === 'newest'
+                  ? 'No recent people found for these filters.'
+                  : 'No active people found for these filters.'
+                : metric === 'newest'
+                  ? 'No recent people found with this profile tag.'
+                  : 'No active people found with this profile tag.'}
           </div>
         ) : props.isGraph ? (
           loading ? (

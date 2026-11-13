@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { Check, Gift, Trophy } from 'lucide-react';
+import { ToggleGroup } from 'radix-ui';
 import { Button } from '@/atoms/Button/Button';
 import { Heading } from '@/atoms/Heading/Heading';
 import { Label } from '@/atoms/Label/Label';
@@ -10,7 +11,6 @@ import { useAwards } from '@/hooks/useAwards/useAwards';
 import { useRequireAuth } from '@/hooks/useRequireAuth/useRequireAuth';
 import { type AwardReceipt, type BadgeId, badges } from '@/libs/awards/awards';
 import { awardCardStatus, isAwardVisible } from '@/libs/awards/visibility';
-import { ArenaFilterMenu } from '@/organisms/Arena/ArenaFilterMenu';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { AwardCard } from './AwardCard';
 import { AwardDetails } from './AwardDetails';
@@ -18,6 +18,7 @@ import { AwardGivenDetails } from './AwardGivenDetails';
 import { AwardRecipient } from './AwardRecipient';
 import styles from './Awards.module.css';
 import { AwardSeen } from './AwardSeen';
+import type { AwardStatusState } from './AwardStatusRows';
 
 export type AwardsView = 'all' | 'collection' | 'awarded';
 export interface AwardsNavigation {
@@ -76,19 +77,43 @@ export function AwardsContent({
       ? (awards.state?.awards.filter((a) => !isAwardVisible(awards.state?.choices[a.id])) ?? [])
       : [];
   const isEmptyGivenState = tab === 'awarded' && awards.state?.issued.length === 0;
+  function getStatus(badge: BadgeId, award?: AwardReceipt): AwardStatusState {
+    const received = tab === 'awarded' ? awards.state?.awards.find((item) => item.badge === badge) : award;
+    return {
+      status: received ? awardCardStatus(received, awards.state) : undefined,
+      given:
+        tab === 'awarded' ||
+        Boolean(!showcase && awards.isOwn && awards.state?.issued.some((item) => item.badge === badge)),
+    };
+  }
   const filter = (
-    <ArenaFilterMenu<AwardsView>
-      label="Awards view"
+    <ToggleGroup.Root
+      type="single"
+      aria-label="Awards view"
       value={tab}
-      onChange={setTab}
-      iconOnly="mobile"
-      menuClassName="w-48"
-      options={[
-        { value: 'all', icon: Trophy, label: 'All Awards' },
-        { value: 'collection', icon: Check, label: awards.isOwn ? 'My awards' : 'Awards' },
+      onValueChange={(value) => {
+        if (value === 'all' || value === 'collection' || value === 'awarded') setTab(value);
+      }}
+      className="inline-flex h-10 w-full items-stretch overflow-hidden rounded-full border border-border bg-secondary/30 sm:h-8 sm:w-auto"
+    >
+      {[
+        { value: 'all', icon: Trophy, label: 'All' },
+        { value: 'collection', icon: Check, label: 'Earned' },
         { value: 'awarded', icon: Gift, label: 'Given' },
-      ]}
-    />
+      ].map(({ value, icon: Icon, label }) => (
+        <ToggleGroup.Item key={value} value={value} asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-full flex-1 rounded-none text-muted-foreground first:rounded-l-full last:rounded-r-full focus-visible:ring-inset data-[state=on]:bg-secondary data-[state=on]:text-foreground"
+          >
+            <Icon className="size-4" aria-hidden="true" />
+            {label}
+          </Button>
+        </ToggleGroup.Item>
+      ))}
+    </ToggleGroup.Root>
   );
   return (
     <div className="flex flex-col gap-4">
@@ -99,13 +124,23 @@ export function AwardsContent({
       )}
       {selected ? (
         tab === 'awarded' && selected.award ? (
-          <AwardGivenDetails award={selected.award} back={back} />
+          <AwardGivenDetails
+            award={selected.award}
+            back={back}
+            statusSummary={getStatus(selected.badge, selected.award)}
+          />
         ) : (
           <AwardSeen
             id={selected.award?.id ?? ''}
             awards={selected.award && !showcase ? awards : { ...awards, isOwn: false }}
           >
-            <AwardDetails {...selected} awards={showcase ? { ...awards, isOwn: false } : awards} back={back} />
+            <AwardDetails
+              {...selected}
+              awards={showcase ? { ...awards, isOwn: false } : awards}
+              back={back}
+              backLabel={tab === 'collection' ? 'Earned awards' : tab === 'awarded' ? 'Given awards' : 'All awards'}
+              statusSummary={getStatus(selected.badge, selected.award)}
+            />
           </AwardSeen>
         )
       ) : (
@@ -221,27 +256,24 @@ export function AwardsContent({
                     <p className="text-sm text-muted-foreground sm:p-6">Did not receive any recognition awards yet.</p>
                   )}
                   <div className={`${styles.gallery} ${source === 'user' && tab === 'all' ? styles.galleryUser : ''}`}>
-                    {items.map(({ badge, award }) => (
-                      <AwardSeen
-                        key={award?.id ?? badge.id}
-                        id={award && tab === 'collection' ? award.id : ''}
-                        awards={award && tab === 'collection' ? awards : { ...awards, isOwn: false }}
-                      >
-                        <AwardCard
-                          badge={badge.id}
-                          unearned={tab === 'all' && !earnedBadgeIds.has(badge.id)}
-                          status={award && tab !== 'awarded' ? awardCardStatus(award, awards.state) : undefined}
-                          given={
-                            tab === 'awarded' ||
-                            (!showcase && awards.isOwn && awards.state?.issued.some((item) => item.badge === badge.id))
-                          }
-                          showStatus={tab === 'collection'}
-                          onClick={() => select({ badge: badge.id, award })}
+                    {items.map(({ badge, award }) => {
+                      return (
+                        <AwardSeen
+                          key={award?.id ?? badge.id}
+                          id={award && tab === 'collection' ? award.id : ''}
+                          awards={award && tab === 'collection' ? awards : { ...awards, isOwn: false }}
                         >
-                          {tab === 'awarded' && award && <AwardRecipient user={award.recipient} />}
-                        </AwardCard>
-                      </AwardSeen>
-                    ))}
+                          <AwardCard
+                            badge={badge.id}
+                            unearned={tab === 'all' && !earnedBadgeIds.has(badge.id)}
+                            {...getStatus(badge.id, award)}
+                            onClick={() => select({ badge: badge.id, award })}
+                          >
+                            {tab === 'awarded' && award && <AwardRecipient user={award.recipient} />}
+                          </AwardCard>
+                        </AwardSeen>
+                      );
+                    })}
                   </div>
                 </section>
               );
@@ -270,35 +302,35 @@ export function AwardsContent({
             tab !== 'all' &&
             !isEmptyGivenState &&
             (tab === 'awarded' ? !!currentUser : !awards.isOwn && !currentUser) && (
-              <div className="text-base leading-6 text-muted-foreground sm:p-6">
-                {awards.isOwn ? (
-                  <p>
-                    {tab !== 'collection' && (
+              <div className="space-y-2 text-center text-base leading-6 text-muted-foreground sm:p-6">
+                {awards.isOwn
+                  ? tab !== 'collection' && (
                       <>
-                        Hand out recognition awards by using the award button on posts. You can give 3 awards each week
-                        {awards.state && (
-                          <>
-                            {' '}
-                            <span className="text-foreground">({awards.state.remaining} remaining)</span>
-                          </>
-                        )}
-                        .
+                        <p>Hand out recognition awards by using the award button on posts.</p>
+                        <p>
+                          You can give 3 awards each week
+                          {awards.state && (
+                            <>
+                              {' '}
+                              <span className="text-foreground">({awards.state.remaining} remaining)</span>
+                            </>
+                          )}
+                          .
+                        </p>
                       </>
+                    )
+                  : !currentUser &&
+                    owner &&
+                    (tab !== 'collection' || visibleAwards.length > 0) && (
+                      <Button variant="secondary" size="sm" onClick={() => requireAuth(() => {})}>
+                        Earn awards
+                      </Button>
                     )}
-                  </p>
-                ) : (
-                  !currentUser &&
-                  owner &&
-                  (tab !== 'collection' || visibleAwards.length > 0) && (
-                    <Button variant="secondary" size="sm" onClick={() => requireAuth(() => {})}>
-                      Earn awards
-                    </Button>
-                  )
-                )}
                 {!awards.isOwn && tab === 'awarded' && (
-                  <p className={!currentUser ? 'mt-2' : undefined}>
-                    Hand out recognition awards by using the award button on posts. You can give 3 awards each week.
-                  </p>
+                  <>
+                    <p>Hand out recognition awards by using the award button on posts.</p>
+                    <p>You can give 3 awards each week.</p>
+                  </>
                 )}
               </div>
             )}

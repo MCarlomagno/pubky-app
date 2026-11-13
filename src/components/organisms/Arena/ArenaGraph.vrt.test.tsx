@@ -11,6 +11,7 @@ import type { SocialGraphHandle } from '@/organisms/SocialGraph/SocialGraph.type
 import type { GraphPosition } from '@/libs/graph/graph.types';
 
 const realNow = Date.now;
+const profileFixture = vi.hoisted(() => ({ followers: 90 }));
 vi.mock('@/hooks/useArenaFriendships/useArenaFriendships', () => ({
   useArenaFriendships: () => ({ pairs: [], error: false, retry: vi.fn() }),
 }));
@@ -21,6 +22,7 @@ vi.mock('next/navigation', () => ({
 }));
 const realMatchMedia = window.matchMedia.bind(window);
 beforeEach(() => {
+  profileFixture.followers = 90;
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
     const media = realMatchMedia(query);
     if (query === '(prefers-reduced-motion: reduce)') Object.defineProperty(media, 'matches', { value: true });
@@ -93,7 +95,14 @@ vi.mock('@/hooks/useBulkUserAvatars/useBulkUserAvatars', () => ({
     ]),
   }),
 }));
-vi.mock('./useArenaPostImages', () => ({ useArenaPostImages: () => new Map() }));
+const preview = vi.hoisted(() => ({ enabled: false }));
+vi.mock('./useArenaPostImages', () => ({
+  useArenaPostImages: () =>
+    preview.enabled ? new Map([['alice:three', { src: '/images/landing-webbroken1.png' }]]) : new Map(),
+}));
+vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
+  usePostDetails: () => ({ postDetails: { is_blurred: false }, isLoading: false }),
+}));
 vi.mock('@/hooks/useStreamPagination/useStreamPagination', () => ({
   useStreamPagination: () => ({
     postIds: [],
@@ -115,9 +124,9 @@ vi.mock('@/hooks/useUserInfoPopoverData/useUserInfoPopoverData', () => ({
     profileBio: 'Building shared views of people, posts and ideas.',
     followers: [],
     following: [],
-    followersCount: 90,
+    followersCount: profileFixture.followers,
     followingCount: 12,
-    statsFollowers: 90,
+    statsFollowers: profileFixture.followers,
     statsFollowing: 12,
     isFollowing: false,
     isFollowingStatusLoading: false,
@@ -361,53 +370,58 @@ describe('Arena graph', () => {
     },
   );
 
-  it('renders ranked tags and opens matching posts without changing filters', async () => {
-    const onTopic = vi.fn();
-    const topics = ['pubky', 'self-custody', 'ai'].map((label, index) => ({
-      label,
-      tagged_count: 14 - index,
-      taggers_count: 1,
-      taggers_id: ['alice'],
-    }));
-    await renderForVRT(
-      <div className="p-6">
-        <ArenaTagsGraph
-          topics={topics}
-          positions={fixturePositions([
-            ['tag:pubky', -210, -120],
-            ['tag:self-custody', 190, -120],
-            ['tag:ai', 0, 140],
-            ['user:alice', 0, 0],
-          ])}
-          topic={null}
-          onSelect={vi.fn()}
-          onTopic={onTopic}
-        />
-      </div>,
-      { viewport: { width: 1200, height: 850 } },
-    );
-    Date.now = realNow;
-    await expect.poll(() => document.querySelector('canvas')?.width ?? 0).toBeGreaterThan(0);
-    await expect.element(page.getByRole('region', { name: 'Arena graph' })).toHaveAttribute('aria-busy', 'false');
-    // Painted labels must stay inside the canvas after the camera fits.
-    // The old point-only fit clipped the long self-custody chip at the right edge.
-    const canvas = document.querySelector('canvas')!;
-    const context = canvas.getContext('2d')!;
-    for (const x of [0, canvas.width - 4]) {
-      const pixels = context.getImageData(x, 0, 4, canvas.height).data;
-      expect(
-        Array.from(pixels)
-          .filter((_, index) => index % 4 === 3)
-          .some((alpha) => alpha > 0),
-      ).toBe(false);
-    }
-    await matchVrtFrameScreenshot('arena-graph-tags');
-    await page.getByRole('button', { name: 'Top 10' }).click();
-    await page.getByRole('button', { name: 'self-custody tag (13 posts)' }).click();
-    expect(onTopic).not.toHaveBeenCalled();
-    await expect.element(page.getByRole('dialog', { name: 'Rank 2 details' })).toBeVisible();
-    await expect.element(page.getByRole('list', { name: 'Matching posts' })).toBeVisible();
-  });
+  it.each(['popular', 'gems'] as const)(
+    'renders %s ranked tags and opens matching posts without changing filters',
+    async (metric) => {
+      const onTopic = vi.fn();
+      const topics = ['pubky', 'self-custody', 'ai'].map((label, index) => ({
+        label,
+        tagged_count: metric === 'gems' ? 2 : 14 - index,
+        ...(metric === 'gems' ? { score: 18 - index * 4 } : {}),
+        taggers_count: 1,
+        taggers_id: ['alice'],
+      }));
+      await renderForVRT(
+        <div className="p-6">
+          <ArenaTagsGraph
+            topics={topics}
+            metric={metric}
+            positions={fixturePositions([
+              ['tag:pubky', -210, -120],
+              ['tag:self-custody', 190, -120],
+              ['tag:ai', 0, 140],
+              ['user:alice', 0, 0],
+            ])}
+            topic={null}
+            onSelect={vi.fn()}
+            onTopic={onTopic}
+          />
+        </div>,
+        { viewport: { width: 1200, height: 850 } },
+      );
+      Date.now = realNow;
+      await expect.poll(() => document.querySelector('canvas')?.width ?? 0).toBeGreaterThan(0);
+      await expect.element(page.getByRole('region', { name: 'Arena graph' })).toHaveAttribute('aria-busy', 'false');
+      // Painted labels must stay inside the canvas after the camera fits.
+      // The old point-only fit clipped the long self-custody chip at the right edge.
+      const canvas = document.querySelector('canvas')!;
+      const context = canvas.getContext('2d')!;
+      for (const x of [0, canvas.width - 4]) {
+        const pixels = context.getImageData(x, 0, 4, canvas.height).data;
+        expect(
+          Array.from(pixels)
+            .filter((_, index) => index % 4 === 3)
+            .some((alpha) => alpha > 0),
+        ).toBe(false);
+      }
+      await matchVrtFrameScreenshot(metric === 'gems' ? 'arena-graph-undiscovered-tags' : 'arena-graph-tags');
+      await page.getByRole('button', { name: 'Top 10' }).click();
+      await page.getByRole('button', { name: `self-custody tag (${metric === 'gems' ? 2 : 13} posts)` }).click();
+      expect(onTopic).not.toHaveBeenCalled();
+      await expect.element(page.getByRole('dialog', { name: 'Rank 2 details' })).toBeVisible();
+      await expect.element(page.getByRole('list', { name: 'Matching posts' })).toBeVisible();
+    },
+  );
 
   it.each([
     { reducedMotion: false, nodeDepth: false },
@@ -575,7 +589,12 @@ describe('Arena graph', () => {
     await matchVrtFrameScreenshot('arena-graph-post-popup');
   });
 
-  it('renders people with contextual tags and their existing scores', async () => {
+  it.each([
+    { metric: 'popular' as const, width: 1200 },
+    { metric: 'gems' as const, width: 1200 },
+    { metric: 'gems' as const, width: 390 },
+  ])('renders $metric people with contextual tags and scores at $width', async ({ metric, width }) => {
+    profileFixture.followers = metric === 'gems' ? 9 : 90;
     const users = ['alice', 'bob', 'carol'].map((id, index) => ({
       id,
       name: id,
@@ -583,7 +602,8 @@ describe('Arena graph', () => {
       image: null,
       avatarUrl: null,
       status: null,
-      counts: { posts: 12, tags: 5, followers: 90 - index * 20, following: 2 },
+      counts: { posts: 12, tags: 5, followers: metric === 'gems' ? 9 - index : 90 - index * 20, following: 2 },
+      discovery: { posts: 3, score: 90 - index * 20 },
     }));
     await renderForVRT(
       <div className="p-6">
@@ -595,9 +615,48 @@ describe('Arena graph', () => {
             ['user:carol', -40, -170],
             ['tag:design', 0, 20],
           ])}
-          metric="popular"
+          metric={metric}
           topic={null}
           selectedId="alice"
+          onSelect={vi.fn()}
+          onTopic={vi.fn()}
+        />
+      </div>,
+      { viewport: { width, height: 850 } },
+    );
+    Date.now = realNow;
+    await expect.poll(() => document.querySelector('canvas')?.width ?? 0).toBeGreaterThan(0);
+    await expect.element(page.getByRole('region', { name: 'Arena graph' })).toHaveAttribute('aria-busy', 'false');
+    await page.getByRole('button', { name: 'Top 10' }).click();
+    await page
+      .getByRole('button', { name: `Rank 1, alice, 90 ${metric === 'gems' ? 'popularity points' : 'followers'}` })
+      .click();
+    await expect.element(page.getByRole('dialog', { name: 'Rank 1 details' })).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    await matchVrtFrameScreenshot(
+      metric === 'gems' ? `arena-graph-undiscovered-people-${width}` : 'arena-graph-people',
+    );
+  });
+});
+
+it('shows image entries as 16:9 thumbnails in Top 10 and opens their details', async () => {
+  preview.enabled = true;
+  try {
+    await renderForVRT(
+      <div className="p-6">
+        <ArenaPostGraph
+          ideas={ideas}
+          positions={fixturePositions([
+            ['post:alice:one', -230, 0],
+            ['post:bob:two', 230, 40],
+            ['post:alice:three', -60, 170],
+            ['user:alice', -200, -160],
+            ['user:bob', 230, -170],
+            ['tag:pubky', 0, -90],
+            ['tag:design', 30, 50],
+          ])}
+          metric="popular"
+          topic={null}
           onSelect={vi.fn()}
           onTopic={vi.fn()}
         />
@@ -605,11 +664,22 @@ describe('Arena graph', () => {
       { viewport: { width: 1200, height: 850 } },
     );
     Date.now = realNow;
-    await expect.poll(() => document.querySelector('canvas')?.width ?? 0).toBeGreaterThan(0);
     await expect.element(page.getByRole('region', { name: 'Arena graph' })).toHaveAttribute('aria-busy', 'false');
     await page.getByRole('button', { name: 'Top 10' }).click();
-    await page.getByRole('button', { name: 'Rank 1, alice, 90 followers' }).click();
-    await expect.element(page.getByRole('dialog', { name: 'Rank 1 details' })).toBeVisible();
-    await matchVrtFrameScreenshot('arena-graph-people');
-  });
+    const item = page.getByRole('button', { name: /Rank 3, A different perspective/ });
+    await expect.element(item).toBeVisible();
+    const image = item.element().querySelector('img')!;
+    await expect.poll(() => image.complete && image.naturalWidth > 0).toBe(true);
+    const bounds = image.getBoundingClientRect();
+    expect(bounds.width / bounds.height).toBeCloseTo(16 / 9, 1);
+    expect(item.element().textContent).not.toContain('A different perspective');
+    await item.click();
+    await expect.element(page.getByRole('dialog', { name: 'Rank 3 details' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close details' }).click();
+    await page.getByRole('button', { name: 'Top 10' }).click();
+    await expect.element(item).toBeVisible();
+    await matchVrtFrameScreenshot('arena-graph-image-ranking');
+  } finally {
+    preview.enabled = false;
+  }
 });

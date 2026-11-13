@@ -1,6 +1,6 @@
 'use client';
 
-import { type ComponentType, Fragment, useState } from 'react';
+import { type ComponentType, Fragment, type ReactElement, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { Container } from '@/atoms/Container/Container';
 import {
@@ -31,6 +31,7 @@ interface ArenaFilterMenuProps<T extends string> {
   iconOnly?: boolean | 'mobile';
   className?: string;
   menuClassName?: string;
+  trigger?: ReactElement;
 }
 
 /** Collection picker presentation, composed from the same native menu and button atoms. */
@@ -44,6 +45,7 @@ export function ArenaFilterMenu<T extends string>({
   iconOnly = false,
   className = '',
   menuClassName,
+  trigger,
 }: ArenaFilterMenuProps<T>) {
   const [open, setOpen] = useState(false);
   const active = options.find((option) => option.value === value) ?? options[0];
@@ -51,18 +53,20 @@ export function ArenaFilterMenu<T extends string>({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <SidebarButton
-          icon={ActiveIcon}
-          className={`w-auto focus-visible:border-border focus-visible:ring-0 ${className}`}
-          aria-label={`${label}: ${active.label}`}
-        >
-          {iconOnly !== true && (
-            <Typography as="span" overrideDefaults className={iconOnly === 'mobile' ? 'hidden lg:inline' : undefined}>
-              {lowercase ? active.label.toLowerCase() : active.label}
-            </Typography>
-          )}
-          <ChevronDown className="size-3.5" aria-hidden="true" />
-        </SidebarButton>
+        {trigger ?? (
+          <SidebarButton
+            icon={ActiveIcon}
+            className={`w-auto focus-visible:border-border focus-visible:ring-0 ${className}`}
+            aria-label={`${label}: ${active.label}`}
+          >
+            {iconOnly !== true && (
+              <Typography as="span" overrideDefaults className={iconOnly === 'mobile' ? 'hidden lg:inline' : undefined}>
+                {lowercase ? active.label.toLowerCase() : active.label}
+              </Typography>
+            )}
+            <ChevronDown className="size-3.5" aria-hidden="true" />
+          </SidebarButton>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align={iconOnly ? 'end' : 'start'}

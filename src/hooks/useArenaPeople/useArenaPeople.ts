@@ -26,7 +26,7 @@ export function useArenaPeople({
   timeframe: TimeframeType;
   reach: ReachType;
   topic: string | null;
-  metric: Exclude<ArenaPeopleMetric, 'newest'>;
+  metric: Exclude<ArenaPeopleMetric, 'newest' | 'gems'>;
   includeRelationships?: boolean;
 }) {
   const stream = useUserStream({

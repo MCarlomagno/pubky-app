@@ -28,6 +28,21 @@ function responses(...pages: unknown[]) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Arena weekly server snapshot', () => {
+  it('attributes authored reposts from existing hydration without extra requests', async () => {
+    const fetch = responses(
+      { post_keys: ['author:original', 'author:repost', 'author:quote', 'author:unknown'], last_post_score: now - 10 },
+      [
+        { ...post('original'), relationships: { reposted: null } },
+        { ...post('repost', { content: '' }), relationships: { reposted: 'pubky://other/pub/pubky.app/posts/source' } },
+        { ...post('quote'), relationships: { reposted: 'pubky://other/pub/pubky.app/posts/source' } },
+        post('unknown'),
+      ],
+    );
+    const result = await scanArenaSnapshot('https://nexus.example', now);
+    expect(result.ideas.map(({ isRepost }) => isRepost)).toEqual([false, true, true, undefined]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('retains public lock references from the existing hydration without extra requests', async () => {
     const lock = 'pubky://creator/pub/locks/item';
     const fetch = responses({ post_keys: ['author:locked', 'author:regular'], last_post_score: now - 10 }, [

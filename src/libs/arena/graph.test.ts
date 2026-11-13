@@ -32,6 +32,33 @@ const person = (id: string): UserStreamUser => ({
 });
 
 describe('Arena graph projection', () => {
+  it('shows profile counts for undiscovered people while preserving their assigned rank', () => {
+    const annotation = arenaPersonAnnotation({ ...person('river'), discovery: { posts: 3, score: 17 } }, 1, 'gems');
+    expect(annotation).toMatchObject({
+      rank: 2,
+      stats: [
+        { kind: 'tags', value: '400' },
+        { kind: 'posts', value: '12' },
+        { kind: 'followers', value: '55' },
+      ],
+      metric: '400 tags, 12 posts, 55 followers',
+    });
+  });
+
+  it('connects friends among visible post authors without adding people or duplicate edges', () => {
+    const ideas = rankArenaIdeas([post('a:one'), post('b:two'), post('a:three')], 'popular');
+    const input = metadata();
+    const original = arenaPostsToGraph(ideas, input, null);
+    const graph = arenaPostsToGraph(ideas, input, null, [
+      ['a', 'b'],
+      ['b', 'a'],
+      ['a', 'a'],
+      ['a', 'outside'],
+    ]);
+    expect(graph.nodes).toEqual(original.nodes);
+    expect(graph.edges).toEqual([...original.edges, { source: 'user:a', target: 'user:b', type: 'FRIEND' }]);
+  });
+
   it('adds one undirected friendship per visible pair without changing ranks or adding people', () => {
     const users = [person('b'), person('a'), person('c')];
     const graph = arenaPeopleToGraph(users, metadata(), null, [

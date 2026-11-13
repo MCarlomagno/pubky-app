@@ -117,3 +117,22 @@ describe('award API contract', () => {
     expect(proof.ledger).not.toHaveBeenCalled();
   });
 });
+
+it('stores only verified progress and preserves it when a later check fails', async () => {
+  const id = randomUUID();
+  const progress = { contender: { posts: 1, replies: 2, tags: 3 }, 'conversation-starter': 1, explorer: 2 };
+  proof.read.mockResolvedValue({ version: 1, id, createdAt: Date.now(), action: 'check' });
+  proof.automatic.mockResolvedValue({ receipts: [], progress });
+  const response = await post({ user, id, progress: { explorer: 5 } });
+  expect(response.status).toBe(200);
+  expect((await response.json()).progress).toEqual(progress);
+  expect((await (await GET(new Request(`http://localhost/api/awards?user=${user}`))).json()).progress).toEqual(
+    progress,
+  );
+  await post({ user, id });
+  expect(proof.automatic).toHaveBeenCalledOnce();
+  proof.read.mockResolvedValue({ version: 1, id: randomUUID(), createdAt: Date.now(), action: 'check' });
+  proof.automatic.mockRejectedValue({ context: { statusCode: 503 } });
+  expect((await post({ user, id: randomUUID() })).status).toBe(503);
+  expect(ledger.snapshot(user).progress).toEqual(progress);
+});

@@ -9,19 +9,28 @@ export function getHoverTiltProps({ enabled = true, maxDegrees = 3, minAngleChan
     const degrees = Math.abs(candidate - previous) < minAngleChange ? -candidate : candidate;
     element.style.setProperty('--hover-rotation', `${degrees}deg`);
   };
+  const activate = (element: HTMLElement, attribute: 'data-hover-tilt' | 'data-focus-tilt') => {
+    if (!element.hasAttribute('data-hover-tilt') && !element.hasAttribute('data-focus-tilt')) rotate(element);
+    // Set the angle before enabling the transition, so CSS cannot animate to a stale angle first.
+    element.setAttribute(attribute, '');
+  };
 
   return {
     onPointerEnter: (event: PointerEvent<HTMLElement>) => {
-      if (enabled && event.pointerType !== 'touch') rotate(event.currentTarget);
+      if (enabled && event.pointerType !== 'touch') activate(event.currentTarget, 'data-hover-tilt');
+    },
+    onPointerLeave: (event: PointerEvent<HTMLElement>) => {
+      event.currentTarget.removeAttribute('data-hover-tilt');
+    },
+    onPointerCancel: (event: PointerEvent<HTMLElement>) => {
+      event.currentTarget.removeAttribute('data-hover-tilt');
     },
     onFocus: (event: FocusEvent<HTMLElement>) => {
-      if (
-        enabled &&
-        !event.currentTarget.matches(':hover') &&
-        !event.currentTarget.contains(event.relatedTarget) &&
-        event.target.matches(':focus-visible')
-      ) {
-        rotate(event.currentTarget);
+      if (enabled && event.target.matches(':focus-visible')) activate(event.currentTarget, 'data-focus-tilt');
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) {
+        event.currentTarget.removeAttribute('data-focus-tilt');
       }
     },
   };

@@ -110,6 +110,7 @@ function MostDiscussedCard({ timeframe, reach, selectedTopic }: VisualProps) {
   return (
     <ArenaDashboardCard
       title="Conversation starters"
+      info={<p>Posts from the selected period, ranked by how many replies they have.</p>}
       titleContent={topic ? `Conversation starters in #${topic}` : undefined}
       contentClassName="px-0"
       preset={{ ...ARENA_DASHBOARD_PRESETS.conversations, view: 'arena', topic, timeframe, reach }}
@@ -150,6 +151,7 @@ export function ArenaDashboardVisuals({
       ) : (
         <ArenaDashboardCard
           title="Conversation starters"
+          info={<p>Posts from the selected period, ranked by how many replies they have.</p>}
           titleContent={topic ? `Conversation starters in #${topic}` : undefined}
           contentClassName="px-0"
           preset={{ ...ARENA_DASHBOARD_PRESETS.conversations, view: 'arena', timeframe, reach, topic: topic ?? null }}

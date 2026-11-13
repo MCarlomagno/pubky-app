@@ -72,6 +72,16 @@ describe('Arena local data projection', () => {
     expect((await state.read()).ideas[0].lock).toBeNull();
   });
 
+  it('distinguishes originals, reposts and unknown relationships for discovery eligibility', async () => {
+    renderHook(() => useArenaIdeas([fixture.compositeId]));
+    snapshot.relationships = { ...fixture.relationships, id: fixture.compositeId, reposted: null };
+    expect((await state.read()).ideas[0].isRepost).toBe(false);
+    snapshot.relationships.reposted = `pubky://${author}/pub/pubky.app/posts/original`;
+    expect((await state.read()).ideas[0].isRepost).toBe(true);
+    snapshot.relationships = null;
+    expect((await state.read()).ideas[0].isRepost).toBeUndefined();
+  });
+
   it('distinguishes a pending new page from an already-read page with no eligible posts', async () => {
     const { result, rerender } = renderHook(({ ids }) => useArenaIdeas(ids), {
       initialProps: { ids: [fixture.compositeId] },

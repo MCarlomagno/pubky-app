@@ -67,13 +67,10 @@ export async function POST(request: Request) {
     // The public homeserver command is the authorization, bound to this exact
     // owner, ID, action and payload. Posting arbitrary API JSON cannot issue an award.
     const command = await readCommand(user, id);
+    const verification = command.action === 'check' ? await verifyAutomatic(user, ledger) : undefined;
     const receipts =
-      command.action === 'recognize'
-        ? await verifyRecognition(user, command)
-        : command.action === 'check'
-          ? await verifyAutomatic(user, ledger)
-          : [];
-    return NextResponse.json(await ledger.commit(user, command, receipts));
+      command.action === 'recognize' ? await verifyRecognition(user, command) : (verification?.receipts ?? []);
+    return NextResponse.json(await ledger.commit(user, command, receipts, Date.now(), verification?.progress));
   } catch (error) {
     return failure(error);
   } finally {

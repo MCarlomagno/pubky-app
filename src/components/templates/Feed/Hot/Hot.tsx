@@ -20,6 +20,7 @@ import { ArenaDashboardTagPicker } from '@/organisms/Arena/ArenaDashboardTagPick
 import { ArenaMobileFilters } from '@/organisms/Arena/ArenaMobileFilters';
 import { ARENA_REACH_MENU_OPTIONS, ArenaReachPicker } from '@/organisms/Arena/ArenaReachPicker';
 import { ArenaResetButton } from '@/organisms/Arena/ArenaResetButton';
+import type { ArenaPostCoverage } from '@/organisms/Arena/ArenaSummaryCards';
 import { ArenaTimeframePicker } from '@/organisms/Arena/ArenaTimeframePicker';
 import { AwardsPage } from '@/organisms/Awards/AwardsPage';
 import { ContentLayout } from '@/organisms/ContentLayout/ContentLayout';
@@ -72,15 +73,16 @@ function HotContent() {
     return () => observer.disconnect();
   }, [tab, newAwards]);
   const [controlsTarget, setControlsTarget] = useState<HTMLDivElement | null>(null);
-  const [mobileAwardsControlsTarget, setMobileAwardsControlsTarget] = useState<HTMLDivElement | null>(null);
   const isMobile = useIsMobile();
   const isPhone = useIsMobile({ breakpoint: 'sm' });
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  // Keep the metric above the dashboard's filter-keyed remounts.
+  const [postCoverage, setPostCoverage] = useState<ArenaPostCoverage>('replies');
   useEffect(() => {
     if (!isPhone || !hasMobileFilters) setMobileFiltersOpen(false);
   }, [isPhone, hasMobileFilters]);
   const leaderboardFilters = (
-    <div className={isPhone ? styles.filters : 'ml-auto flex flex-wrap items-center justify-end gap-2'}>
+    <div className={isPhone ? styles.filters : 'ml-auto flex flex-wrap items-center justify-end gap-y-2'}>
       <div className={styles.filterClause}>
         <ArenaDashboardTagPicker
           topic={leaderboardTopic}
@@ -121,7 +123,12 @@ function HotContent() {
         />
       </div>
       <div>
-        <ArenaResetButton onReset={() => router.push(getArenaTabUrl('dashboard', new URLSearchParams()))} />
+        <ArenaResetButton
+          onReset={() => {
+            setPostCoverage('replies');
+            router.push(getArenaTabUrl('dashboard', new URLSearchParams()));
+          }}
+        />
       </div>
     </div>
   );
@@ -130,7 +137,6 @@ function HotContent() {
       <MobileHeader
         showLeftButton={isPhone && hasMobileFilters}
         showRightButton={false}
-        rightContent={tab === 'awards' ? <div ref={setMobileAwardsControlsTarget} /> : undefined}
         onLeftIconClick={() => setMobileFiltersOpen(true)}
       />
       {tab === 'dashboard' && isPhone && (
@@ -206,6 +212,8 @@ function HotContent() {
               timeframe={leaderboardTimeframe}
               reach={leaderboardReach}
               topic={leaderboardTopic}
+              coverage={postCoverage}
+              onCoverageChange={setPostCoverage}
             />
           </TabsContent>
           <TabsContent
@@ -220,7 +228,7 @@ function HotContent() {
             />
           </TabsContent>
           <TabsContent value="awards" className="pt-6">
-            <AwardsPage controlsTarget={isMobile ? mobileAwardsControlsTarget : controlsTarget} />
+            <AwardsPage controlsTarget={isMobile ? undefined : controlsTarget} />
           </TabsContent>
         </Tabs>
       </ContentLayout>

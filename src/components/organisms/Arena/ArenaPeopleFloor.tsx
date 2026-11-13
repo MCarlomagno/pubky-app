@@ -3,16 +3,14 @@
 import { type CSSProperties } from 'react';
 import { SquareUserRound, StickyNote } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import { getUserProfileUrl } from '@/app/routes';
 import { Button } from '@/atoms/Button/Button';
 import { Card } from '@/atoms/Card/Card';
-import { Link } from '@/atoms/Link/Link';
 import { Skeleton } from '@/atoms/Skeleton/Skeleton';
 import { Tooltip, TooltipContent, TooltipPortal, TooltipTrigger } from '@/atoms/Tooltip/Tooltip';
-import type { UserStreamUser } from '@/hooks/useUserStream/useUserStream.types';
-import { ARENA_PEOPLE_LIMIT, type ArenaPeopleMetric } from '@/libs/arena/people';
+import { ARENA_PEOPLE_LIMIT, type ArenaPeopleMetric, type ArenaPerson } from '@/libs/arena/people';
 import { arenaPeopleStats } from '@/libs/arena/stats';
 import { cn, formatPublicKey } from '@/libs/utils/utils';
+import { UserInfoPopover } from '@/molecules/UserInfoPopover/UserInfoPopover';
 import { AvatarWithFallback } from '@/organisms/AvatarWithFallback/AvatarWithFallback';
 import { AwardTrophy } from '@/organisms/Awards/AwardTrophy';
 import { ARENA_PLACEMENTS, getArenaPlacementStyle } from './Arena.constants';
@@ -30,7 +28,7 @@ export function ArenaPeopleFloor({
   onSelect,
   onExpand,
 }: {
-  users: UserStreamUser[];
+  users: ArenaPerson[];
   isList: boolean;
   renderLimit?: number;
   metric: ArenaPeopleMetric;
@@ -50,7 +48,13 @@ export function ArenaPeopleFloor({
       itemIds={visible.map((user, index) => user?.id ?? `person-skeleton-${index}`)}
       className={styles.peopleFloor}
       aria-label={
-        loading ? (metric === 'newest' ? 'Loading recent people' : 'Loading active people') : 'People standings'
+        loading
+          ? metric === 'gems'
+            ? 'Loading undiscovered people'
+            : metric === 'newest'
+              ? 'Loading recent people'
+              : 'Loading active people'
+          : 'People standings'
       }
       aria-busy={loading}
       data-arena-floor
@@ -115,21 +119,27 @@ export function ArenaPeopleFloor({
                   </Button>
                   <div className={styles.personActions}>
                     <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          asChild
-                          overrideDefaults
-                          className={cn(styles.awardIcon, styles.personProfile, styles.personAction)}
-                        >
-                          <Link
-                            href={`https://pubky.app${getUserProfileUrl(user.id)}`}
+                      <UserInfoPopover
+                        userId={user.id}
+                        userName={name}
+                        avatarUrl={user.avatarUrl ?? undefined}
+                        formattedPublicKey={formatPublicKey({ key: user.id })}
+                        hover={false}
+                        sideOffset={8}
+                        alignOffset={0}
+                        contentClassName="max-w-[calc(100vw-2rem)] font-medium"
+                      >
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
                             overrideDefaults
+                            className={cn(styles.awardIcon, styles.personProfile, styles.personAction)}
                             aria-label={`View ${name}'s profile`}
                           >
                             <SquareUserRound className="size-4" aria-hidden="true" />
-                          </Link>
-                        </Button>
-                      </TooltipTrigger>
+                          </Button>
+                        </TooltipTrigger>
+                      </UserInfoPopover>
                       <TooltipPortal>
                         <TooltipContent variant="accent">View profile</TooltipContent>
                       </TooltipPortal>

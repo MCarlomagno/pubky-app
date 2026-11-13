@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { ChevronDown, MessageCircle, Repeat2, Tag } from 'lucide-react';
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { getUserProfileUrl } from '@/app/routes';
 import { Button } from '@/atoms/Button/Button';
@@ -16,16 +17,23 @@ import { cn, formatPublicKey } from '@/libs/utils/utils';
 import { AvatarWithFallback } from '@/organisms/AvatarWithFallback/AvatarWithFallback';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { ArenaDashboardRow } from './ArenaDashboardCard';
+import { ArenaFilterMenu } from './ArenaFilterMenu';
 import { ArenaSummaryCardSkeleton } from './ArenaSummaryCards.skeleton';
 import { ARENA_TIMEFRAME_OPTIONS } from './ArenaTimeframePicker';
 
-function SummaryLeader({ leader, metric }: { leader: ArenaTopContributor; metric: 'posts' | 'tags' | 'replies' }) {
+function SummaryLeader({
+  leader,
+  metric,
+}: {
+  leader: ArenaTopContributor;
+  metric: 'posts' | 'tags' | 'replies' | 'reposts';
+}) {
   const { profile, isLoading } = useUserProfile(leader.id);
   const name = profile?.name ?? formatPublicKey({ key: leader.id });
-  const label = `${leader.tied ? 'Joint top' : 'Top'} ${metric === 'tags' ? 'tagger' : metric === 'replies' ? 'commenter' : 'poster'}`;
+  const label = `${leader.tied ? 'Joint top' : 'Top'} ${metric === 'tags' ? 'tagger' : metric === 'replies' ? 'commenter' : metric === 'reposts' ? 'reposter' : 'poster'}`;
   const unit = leader.count === 1 ? (metric === 'replies' ? 'reply' : metric.slice(0, -1)) : metric;
   const count = `${leader.count.toLocaleString()} ${unit}`;
-  const description = `${label} ${metric === 'posts' ? 'in this timeframe' : 'on these posts'}: ${name} · ${count}`;
+  const description = `${label} ${metric === 'posts' || metric === 'reposts' ? 'in this timeframe' : 'on these posts'}: ${name} · ${count}`;
   return (
     <TooltipProvider>
       <Tooltip>
@@ -166,6 +174,8 @@ function DailyBars({
   );
 }
 
+export type ArenaPostCoverage = 'replies' | 'tags' | 'reposts';
+
 function SummaryCard({
   title,
   metric,
@@ -174,6 +184,8 @@ function SummaryCard({
   loading,
   error,
   retry,
+  coverage,
+  onCoverageChange,
 }: {
   title: string;
   metric: 'posts' | 'tags' | 'replies';
@@ -182,10 +194,25 @@ function SummaryCard({
   loading: boolean;
   error: boolean;
   retry: () => void;
+  coverage: ArenaPostCoverage;
+  onCoverageChange: (coverage: ArenaPostCoverage) => void;
 }) {
   const reduceMotion = useReducedMotion();
-  const value = metric === 'posts' ? summary?.posts : metric === 'tags' ? summary?.tags : summary?.replyRate;
-  const leader = metric === 'posts' ? summary?.topPoster : metric === 'tags' ? summary?.topTagger : summary?.topReplier;
+  const coverageCount =
+    coverage === 'tags' ? summary?.withTags : coverage === 'reposts' ? summary?.withReposts : summary?.withReplies;
+  const coverageRate =
+    coverage === 'tags' ? summary?.tagRate : coverage === 'reposts' ? summary?.repostRate : summary?.replyRate;
+  const heading = metric === 'replies' ? `Posts with ${coverage}` : title;
+  const value = metric === 'posts' ? summary?.posts : metric === 'tags' ? summary?.tags : coverageRate;
+  const leaderMetric = metric === 'replies' ? coverage : metric;
+  const leader =
+    leaderMetric === 'posts'
+      ? summary?.topPoster
+      : leaderMetric === 'tags'
+        ? summary?.topTagger
+        : leaderMetric === 'replies'
+          ? summary?.topReplier
+          : summary?.topReposter;
   const tagDescriptions = {
     [TIMEFRAME.TODAY]: 'Added to posts today',
     [TIMEFRAME.THIS_WEEK]: 'Added to posts this week',
@@ -196,17 +223,42 @@ function SummaryCard({
       ? ARENA_TIMEFRAME_OPTIONS.find((option) => option.value === timeframe)?.label
       : metric === 'tags'
         ? tagDescriptions[timeframe]
-        : `${summary?.withReplies.toLocaleString() ?? '—'} of ${summary?.posts.toLocaleString() ?? '—'} posts`;
+        : `${coverageCount?.toLocaleString() ?? '—'} of ${summary?.posts.toLocaleString() ?? '—'} posts`;
   return (
-    <Card role="region" aria-label={title} className="min-w-0 gap-4 rounded-none bg-transparent shadow-none">
+    <Card role="region" aria-label={heading} className="min-w-0 gap-4 rounded-none bg-transparent shadow-none">
       <CardHeader className="min-h-8 items-center">
         <CardTitle className="min-w-0">
-          <h2 className="text-lg font-bold">{title}</h2>
+          <h2 className="text-lg font-bold">
+            {metric === 'replies' ? (
+              <ArenaFilterMenu
+                label="Post coverage"
+                value={coverage}
+                onChange={onCoverageChange}
+                options={[
+                  { value: 'replies', label: 'Replies', icon: MessageCircle },
+                  { value: 'tags', label: 'Tags', icon: Tag },
+                  { value: 'reposts', label: 'Reposts', icon: Repeat2 },
+                ]}
+                menuClassName="w-44"
+                trigger={
+                  <Button
+                    variant="ghost"
+                    className="h-auto gap-2 rounded-sm p-0 text-lg font-bold hover:bg-transparent has-[>svg]:px-0"
+                  >
+                    {heading}
+                    <ChevronDown className="size-4" aria-hidden="true" />
+                  </Button>
+                }
+              />
+            ) : (
+              heading
+            )}
+          </h2>
         </CardTitle>
         {(leader || (!summary && loading)) && (
           <CardAction className="self-center">
             {leader ? (
-              <SummaryLeader key={leader.id} leader={leader} metric={metric} />
+              <SummaryLeader key={leader.id} leader={leader} metric={leaderMetric} />
             ) : (
               <div aria-hidden="true" className="flex items-center gap-2">
                 <div className="space-y-1">
@@ -243,7 +295,7 @@ function SummaryCard({
               <svg
                 viewBox="7 7 86 86"
                 role="img"
-                aria-label={`${summary.withReplies} posts with replies, ${summary.posts - summary.withReplies} without replies`}
+                aria-label={`${coverageCount} posts with ${coverage}, ${summary.posts - (coverageCount ?? 0)} without ${coverage}`}
                 className="size-16 shrink-0 -rotate-90 text-brand"
               >
                 <circle cx="50" cy="50" r="38" fill="none" strokeWidth="10" className="stroke-muted" />
@@ -257,7 +309,7 @@ function SummaryCard({
                   pathLength="100"
                   strokeDasharray="100 100"
                   initial={reduceMotion ? false : { strokeDashoffset: 100 }}
-                  animate={{ strokeDashoffset: 100 - summary.replyRate }}
+                  animate={{ strokeDashoffset: 100 - (coverageRate ?? 0) }}
                   transition={{ duration: reduceMotion ? 0 : 0.9, ease: [0.22, 1, 0.36, 1] }}
                 />
               </svg>
@@ -275,15 +327,28 @@ export function ArenaSummaryCards({
   timeframe,
   reach,
   topic = null,
+  coverage,
+  onCoverageChange,
 }: {
   isMuted: (author: string) => boolean;
   timeframe: ArenaSnapshotTimeframe;
   reach: ArenaReach;
   topic?: string | null;
+  coverage?: ArenaPostCoverage;
+  onCoverageChange?: (coverage: ArenaPostCoverage) => void;
 }) {
+  const [localCoverage, setLocalCoverage] = useState<ArenaPostCoverage>('replies');
   const { data: snapshot, loading, error, retry } = useArenaSnapshot(timeframe, reach, topic);
   const summary = snapshot ? summarizeArenaSnapshot(snapshot, isMuted, timeframe) : undefined;
-  const shared = { timeframe, summary, loading, error, retry };
+  const shared = {
+    timeframe,
+    summary,
+    loading,
+    error,
+    retry,
+    coverage: coverage ?? localCoverage,
+    onCoverageChange: onCoverageChange ?? setLocalCoverage,
+  };
   return (
     <ArenaDashboardRow data-arena-summaries>
       <SummaryCard title={topic ? `Tag ${topic}` : 'Tags'} metric="tags" {...shared} />
