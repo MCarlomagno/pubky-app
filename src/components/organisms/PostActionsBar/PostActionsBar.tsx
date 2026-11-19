@@ -117,9 +117,7 @@ export function PostActionsBar({
         </Button>
       )}
       <PostMenuActions postId={postId} trigger={moreButton} />
-      {recognizeOpen && (
-        <RecognizeDialog postId={postId} open onOpenChange={setRecognizeOpen} />
-      )}
+      {recognizeOpen && <RecognizeDialog postId={postId} open onOpenChange={setRecognizeOpen} />}
     </Container>
   );
 }

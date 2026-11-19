@@ -10,19 +10,21 @@ import { VRT_VIEWPORT_DESKTOP, VRT_VIEWPORT_MOBILE } from '@/test-utils/vrt.view
 import { createZustandLikeHook } from '@/test-utils/stores';
 import { Header } from '@/organisms/Header/Header';
 import { Hot } from '@/templates/Feed/Hot/Hot';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
+import { TIMEFRAME } from '@/stores/hot/hot.types';
 
-const muteState = vi.hoisted(() => ({ allMuted: false, personConversation: false }));
-vi.mock('@/hooks/useAwards/useAwards', () => ({
-  useAwardNotificationCount: () => 0,
-  useAwards: () => ({ state: undefined, isOwn: false, busy: false, pending: false, error: '' }),
-}));
+const muteState = vi.hoisted(() => ({ allMuted: false, personConversation: false, empty: false }));
 
 // Keep the deliberately randomized card rotations reproducible in screenshots.
 let restoreRotationRandom: (() => void) | undefined;
-beforeEach(() => {
+beforeEach(async () => {
+  const { useHotStore } = await import('@/stores/hot/hot.store');
+  // Ranking People by popularity switches to All time. Reset that persisted
+  // choice so the next case starts with the same explicit Everyone fixture.
+  useHotStore.setState({ reach: 'all', timeframe: TIMEFRAME.THIS_MONTH, hasUserSetReach: true });
   muteState.allMuted = false;
   muteState.personConversation = false;
+  muteState.empty = false;
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
   restoreRotationRandom = () => random.mockRestore();
 });
@@ -109,13 +111,17 @@ vi.mock('@/stores/hot/hot.store', async () => {
     useHotStore: create<{
       reach: string;
       timeframe: string;
+      hasUserSetReach: boolean;
+      applyDefaultReach: (reach: string) => void;
       setReach: (reach: string) => void;
       setTimeframe: (timeframe: string) => void;
       reset: () => void;
     }>((set) => ({
       reach: 'all',
       timeframe: 'this_month',
-      setReach: vi.fn((reach) => set({ reach })),
+      hasUserSetReach: true,
+      applyDefaultReach: vi.fn((reach) => set({ reach, hasUserSetReach: false })),
+      setReach: vi.fn((reach) => set({ reach, hasUserSetReach: true })),
       setTimeframe: vi.fn((timeframe) => set({ timeframe })),
       reset: vi.fn(() => set({ reach: 'all', timeframe: 'this_month' })),
     })),
@@ -164,6 +170,7 @@ vi.mock('@/stores/localFiles/localFiles.store', () => ({
   useLocalFilesStore: createZustandLikeHook({
     profile: null,
     posts: {} as Record<string, never>,
+    articleCovers: {} as Record<string, never>,
   }),
 }));
 
@@ -193,7 +200,8 @@ vi.mock('@/hooks/useStreamPagination/useStreamPagination', async () => {
     prependPosts: async () => {},
     removePosts: () => {},
   };
-  return { useStreamPagination: vi.fn(() => result) };
+  const emptyResult = { ...result, postIds: [] };
+  return { useStreamPagination: vi.fn(() => (muteState.empty ? emptyResult : result)) };
 });
 
 vi.mock('@/hooks/useUserStream/useUserStream', async () => {
@@ -512,12 +520,32 @@ function HotWithHeader() {
   );
 }
 
+async function closeMobileFilters() {
+  const backdrop = document.querySelector<HTMLElement>('[data-cy="side-drawer-left-overlay"] > div')!;
+  await page.elementLocator(backdrop).click({ position: { x: window.innerWidth - 8, y: 100 } });
+  await expect.poll(() => document.querySelector('[data-cy="side-drawer-left-overlay"]')).toBeNull();
+}
+
 function expectContendersToFit() {
   const floor = document.querySelector('[aria-label="Idea standings"]') as HTMLElement;
   const bounds = floor.getBoundingClientRect();
   const cards = [...floor.querySelectorAll('li > [data-slot="card"]')].map((node) => node.getBoundingClientRect());
   // Engines round fractional grid tracks differently, by much less than a pixel.
   const tolerance = 0.5;
+  if (window.innerWidth < 640) {
+    // Phones deliberately use three tilted cards, with the side cards clipped
+    // at the viewport edges. Their bodies must remain readable without adding
+    // horizontal document scrolling.
+    expect(cards).toHaveLength(3);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    for (const card of cards) {
+      const visibleWidth = Math.min(card.right, window.innerWidth) - Math.max(card.left, 0);
+      expect(visibleWidth / card.width).toBeGreaterThan(0.9);
+      expect(card.top + card.height / 2).toBeGreaterThanOrEqual(bounds.top);
+      expect(card.top + card.height / 2).toBeLessThanOrEqual(bounds.bottom);
+    }
+    return;
+  }
   // The cluster deliberately overlaps cards, with #1 above its neighbors.
   for (const card of cards) {
     expect(card.left).toBeGreaterThanOrEqual(bounds.left - tolerance);
@@ -527,40 +555,55 @@ function expectContendersToFit() {
 }
 
 describe('Hot — visual regression', () => {
+  it.each([VRT_VIEWPORT_DESKTOP, VRT_VIEWPORT_MOBILE])('shows empty result recovery at $width px', async (viewport) => {
+    const { useHotStore } = await import('@/stores/hot/hot.store');
+    muteState.empty = true;
+    useHotStore.setState({ reach: 'friends', timeframe: TIMEFRAME.TODAY });
+    await renderForVRT(<HotWithHeader />, { viewport });
+    if (viewport.width < 640) await page.getByRole('button', { name: 'Open filters' }).click();
+    await page.getByRole('button', { name: 'Choose tag' }).click();
+    await page.getByRole('button', { name: /^pubky tag/ }).click();
+    if (viewport.width < 640) await closeMobileFilters();
+    for (const name of ['Try Everyone', 'Expand timeframe', 'Clear topic']) {
+      await expect.element(page.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(viewport.width);
+    await matchVrtFrameScreenshot(`hot-empty-${viewport.width}`);
+    await page.getByRole('button', { name: 'Clear topic' }).click();
+    await expect.element(page.getByRole('button', { name: 'Clear topic' })).not.toBeInTheDocument();
+    await page.getByRole('button', { name: 'Try Everyone' }).click();
+    expect(useHotStore.getState().reach).toBe('all');
+    expect(useHotStore.getState().timeframe).toBe(TIMEFRAME.TODAY);
+  });
+
   it.each([VRT_VIEWPORT_DESKTOP, VRT_VIEWPORT_MOBILE])(
-    'scrolls to the original post on the first card click at $width px',
+    'opens the original post on the first card click and restores focus at $width px',
     async (viewport) => {
       await renderForVRT(<HotWithHeader />, { viewport });
-      // Screenshots clip this wrapper; navigation checks need a real scrolling document.
-      const root = document.querySelector<HTMLElement>('[data-testid="vrt-root"]')!;
-      root.style.height = 'auto';
-      root.style.overflow = 'visible';
-      window.scrollTo({ top: 0, behavior: 'instant' });
-      await page.getByRole('button', { name: /^Rank 1,/ }).click();
-      await expect.poll(() => document.activeElement?.getAttribute('aria-label')).toBe('Original post conversation');
-      await expect
-        .poll(
-          () => {
-            const target = document.querySelector('[aria-label="Original post conversation"]')!;
-            const top = target.getBoundingClientRect().top;
-            return Math.abs(top - 104);
-          },
-          { timeout: 5000 },
-        )
-        .toBeLessThan(8);
-      // Clicking a different card must also work without a second click.
-      window.scrollTo({ top: 0, behavior: 'instant' });
-      await page.getByRole('button', { name: /^Rank 2,/ }).click();
-      await expect
-        .poll(
-          () => {
-            const target = document.querySelector('[aria-label="Original post conversation"]')!;
-            const top = target.getBoundingClientRect().top;
-            return Math.abs(top - 104);
-          },
-          { timeout: 5000 },
-        )
-        .toBeLessThan(8);
+      const f = await fixtures;
+      for (const rank of [1, 2]) {
+        const trigger = page.getByRole('button', { name: new RegExp(`^Rank ${rank},`) });
+        const id = trigger.element().closest('[data-arena-post]')!.getAttribute('data-arena-post')!;
+        const post = f.postsByCompositeId.get(id)!;
+        const root = post.relationships.replied
+          ? f.postsByCompositeId.get(f.compositeIdByUri.get(post.relationships.replied)!)!
+          : post;
+        // WebKit does not focus buttons on pointer clicks. Start with keyboard
+        // focus so every engine checks the same focus-restoration contract.
+        trigger.element().focus();
+        await trigger.click();
+        const dialog = page.getByRole('dialog', { name: 'Original Post', exact: true });
+        await expect.element(dialog).toBeVisible();
+        await expect.poll(() => dialog.element().textContent).toContain(root.details.content);
+        const bounds = dialog.element().getBoundingClientRect();
+        expect(bounds.left).toBeGreaterThanOrEqual(0);
+        expect(bounds.right).toBeLessThanOrEqual(viewport.width);
+        expect(bounds.bottom).toBeLessThanOrEqual(viewport.height);
+        if (rank === 1) await matchVrtFrameScreenshot(`hot-post-dialog-${viewport.width}`);
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        await expect.element(trigger).toHaveFocus();
+      }
     },
   );
 
@@ -577,9 +620,12 @@ describe('Hot — visual regression', () => {
       await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_DESKTOP });
       await expect.element(page.getByRole('button', { name: 'Reach: My network', exact: true })).toBeVisible();
       expect(useHotTags).toHaveBeenCalledWith(expect.objectContaining({ reach: 'wot' }));
-      expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:all:all:pubky' }));
-      await page.getByRole('button', { name: 'Choose topic tag' }).click();
-      await page.getByRole('button', { name: 'all', exact: true }).click();
+      expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:wot:all' }));
+      await page.getByRole('button', { name: 'Choose tag' }).click();
+      await page.getByRole('button', { name: /^pubky tag/ }).click();
+      expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:wot:all:pubky' }));
+      await page.getByRole('button', { name: 'Choose tag' }).click();
+      await page.getByRole('button', { name: 'Reset tag filter to all', exact: true }).click();
       expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:wot:all' }));
     } finally {
       useHotStore.setState({ reach: previousReach });
@@ -593,64 +639,64 @@ describe('Hot — visual regression', () => {
     const previousTimeframe = useHotStore.getState().timeframe;
     try {
       await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_DESKTOP });
-      await expect.element(page.getByRole('button', { name: 'Ranking: Most popular', exact: true })).toBeVisible();
+      await expect.element(page.getByRole('button', { name: 'Ranking: Popular', exact: true })).toBeVisible();
       expect(document.querySelector('[aria-label="Arena filters"] a')).toBeNull();
       expect(
         [...document.querySelectorAll('[aria-label="Arena filters"] button[aria-label]')].map((button) =>
           button.getAttribute('aria-label'),
         ),
       ).toEqual([
-        'Timeframe: This month’s',
-        'Ranking: Most popular',
-        'Choose topic tag',
+        'Choose tag',
+        'Ranking: Popular',
         'Content: Content',
+        'Timeframe: This month',
         'Reach: Everyone',
-        'View: In arena',
+        'Reset filters',
       ]);
-      await page.getByRole('button', { name: 'Timeframe: This month’s', exact: true }).click();
+      await page.getByRole('button', { name: 'Timeframe: This month', exact: true }).click();
       await expect
-        .element(page.getByRole('menuitem', { name: 'This month’s', exact: true }))
+        .element(page.getByRole('menuitem', { name: 'This month', exact: true }))
         .toHaveAttribute('aria-current', 'true');
       await matchVrtFrameScreenshot('hot-post-window-menu');
       vi.mocked(useHotTags).mockClear();
       vi.mocked(useStreamPagination).mockClear();
-      await page.getByRole('menuitem', { name: 'Today’s', exact: true }).click();
-      await expect.element(page.getByRole('button', { name: 'Timeframe: Today’s', exact: true })).toBeVisible();
+      await page.getByRole('menuitem', { name: 'Today', exact: true }).click();
+      await expect.element(page.getByRole('button', { name: 'Timeframe: Today', exact: true })).toBeVisible();
       expect(useHotTags).toHaveBeenCalledWith(expect.objectContaining({ timeframe: 'today' }));
-      expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:all:all:pubky' }));
-      await page.getByRole('button', { name: 'View: In arena', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'In grid', exact: true }).click();
-      await expect.element(page.getByRole('button', { name: 'View: In grid', exact: true })).toBeVisible();
-      await expect.element(page.getByRole('button', { name: 'Timeframe: Today’s', exact: true })).toBeVisible();
-      await page.getByRole('button', { name: 'Timeframe: Today’s', exact: true }).click();
+      expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:all:all' }));
+      await expect
+        .element(page.getByRole('tab', { name: 'Arena', exact: true }))
+        .toHaveAttribute('aria-selected', 'true');
+      await page.getByRole('button', { name: 'Timeframe: Today', exact: true }).click();
       vi.mocked(useHotTags).mockClear();
       vi.mocked(useStreamPagination).mockClear();
-      await page.getByRole('menuitem', { name: 'All-time', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'All time', exact: true }).click();
       expect(useHotTags).toHaveBeenCalledWith(expect.objectContaining({ timeframe: 'all_time' }));
       expect(useStreamPagination).toHaveBeenCalledWith(
-        expect.objectContaining({ streamId: 'total_engagement:all:all:pubky' }),
+        expect.objectContaining({ streamId: 'total_engagement:all:all' }),
       );
-      await page.getByRole('button', { name: 'Ranking: Most popular', exact: true }).click();
+      await page.getByRole('button', { name: 'Ranking: Popular', exact: true }).click();
       await expect
-        .element(page.getByRole('menuitem', { name: 'Most popular', exact: true }))
+        .element(page.getByRole('menuitem', { name: 'Popular', exact: true }))
         .toHaveAttribute('aria-current', 'true');
       expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
-        'Most popular',
-        'Most active',
-        'Most replied',
-        'Most tagged',
-        'Most posted',
-        'Most reposted',
-        'Most recent',
+        'Popular',
+        'Undiscovered',
+        'Active',
+        'Discussed',
+        'Tagged',
+        'Posted',
+        'Reposted',
+        'Recent',
       ]);
       expect(document.querySelector('[role="menu"] [role="separator"]')).toBeNull();
-      await page.getByRole('menuitem', { name: 'Most reposted', exact: true }).click();
-      await expect.element(page.getByRole('button', { name: 'Ranking: Most reposted', exact: true })).toBeVisible();
-      await page.getByRole('button', { name: 'Ranking: Most reposted', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Reposted', exact: true }).click();
+      await expect.element(page.getByRole('button', { name: 'Ranking: Reposted', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Ranking: Reposted', exact: true }).click();
       vi.mocked(useStreamPagination).mockClear();
-      await page.getByRole('menuitem', { name: 'Most recent', exact: true }).click();
-      expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:all:all:pubky' }));
-      await expect.element(page.getByRole('button', { name: 'Ranking: Most recent', exact: true })).toBeVisible();
+      await page.getByRole('menuitem', { name: 'Recent', exact: true }).click();
+      expect(useStreamPagination).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'timeline:all:all' }));
+      await expect.element(page.getByRole('button', { name: 'Ranking: Recent', exact: true })).toBeVisible();
       expect(document.querySelector('[aria-label="Idea standings"] [aria-label="Leading"]')).toBeNull();
     } finally {
       useHotStore.setState({ timeframe: previousTimeframe });
@@ -665,14 +711,15 @@ describe('Hot — visual regression', () => {
     await renderForVRT(<HotWithHeader />, { viewport });
     await expect.element(page.getByText('Posts are hidden by your mute settings.')).toBeVisible();
     expect(document.querySelector('[aria-label="Idea standings"]')).toBeNull();
-    const showButton = page.getByRole('button', { name: 'Show muted', exact: true });
+    const showButton = page.getByRole('button', { name: 'Show Muted', exact: true });
     await expect.element(showButton).toBeVisible();
     await matchVrtFrameScreenshot(`hot-muted-${name}`);
     await showButton.click();
-    await expect.element(page.getByRole('button', { name: 'Hide muted', exact: true })).toBeVisible();
     await matchVrtFrameScreenshot(`hot-muted-revealed-${name}`);
     expectContendersToFit();
+    if (viewport.width < 640) await page.getByRole('button', { name: 'Open filters', exact: true }).click();
     await page.getByRole('button', { name: 'Hide muted', exact: true }).click();
+    if (viewport.width < 640) await closeMobileFilters();
     await expect.element(page.getByText('Posts are hidden by your mute settings.')).toBeVisible();
     expect(document.querySelector('[aria-label="Idea standings"]')).toBeNull();
     expect(muteState.allMuted).toBe(true);
@@ -684,15 +731,17 @@ describe('Hot — visual regression', () => {
     ['mobile', VRT_VIEWPORT_MOBILE],
   ] as const)('renders active people at %s viewport', async (name, viewport) => {
     await renderForVRT(<HotWithHeader />, { viewport });
-    await page.getByRole('button', { name: 'Choose topic tag' }).click();
-    await page.getByRole('button', { name: 'all', exact: true }).click();
-    await page.getByRole('button', { name: 'Ranking: Most popular' }).click();
-    await page.getByRole('menuitem', { name: 'Most active', exact: true }).click();
+    if (viewport.width < 640) await page.getByRole('button', { name: 'Open filters', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose tag' }).click();
+    await page.getByRole('button', { name: 'Reset tag filter to all', exact: true }).click();
+    await page.getByRole('button', { name: 'Ranking: Popular' }).click();
+    await page.getByRole('menuitem', { name: 'Active', exact: true }).click();
     await expect.element(page.getByRole('button', { name: 'Content: People' })).toBeVisible();
+    if (viewport.width < 640) await closeMobileFilters();
     await expect.element(page.getByRole('list', { name: 'People standings' })).toBeVisible();
-    expect(document.querySelector('[aria-label="Original post conversation"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     const people = [...document.querySelectorAll<HTMLElement>('[data-arena-person]')];
-    expect(people).toHaveLength(5);
+    expect(people).toHaveLength(name === 'mobile' ? 3 : 5);
     for (const person of people) {
       const bounds = person.getBoundingClientRect();
       expect(bounds.left).toBeGreaterThanOrEqual(0);
@@ -700,44 +749,44 @@ describe('Hot — visual regression', () => {
       expect(person.querySelectorAll('[aria-label$="followers"]')).toHaveLength(1);
     }
     await matchVrtFrameScreenshot(`hot-people-${name}`);
-    if (name !== 'mobile') {
-      await expect
-        .element(page.getByRole('img', { name: 'Award: Coming soon' }))
-        .toHaveAttribute('title', 'Coming soon');
-    }
     const portraits = people.map((person) => person.querySelector<HTMLElement>('[data-arena-person-portrait]')!);
     const avatars = portraits.map((portrait) => portrait.firstElementChild!);
     avatars.forEach((avatar, index) => {
       expect(Number(getComputedStyle(avatar).opacity)).toBeCloseTo(1 - index * 0.05);
     });
     if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-      const postButton = page.getByRole('button', { name: 'Scroll to most popular post', exact: true });
+      await page.elementLocator(people[0]).hover();
+      const postButton = page.getByRole('button', { name: /^Open most popular post by/ }).first();
       await postButton.hover();
-      const postButtonStyle = getComputedStyle(document.querySelector('[aria-label="Scroll to most popular post"]')!);
+      const postButtonStyle = getComputedStyle(postButton.element());
       expect(postButtonStyle.color).toBe('rgb(255, 255, 255)');
       expect(postButtonStyle.borderTopColor).toBe('rgb(255, 255, 255)');
       await page.elementLocator(people[1]).hover();
       expect(getComputedStyle(avatars[1]).opacity).toBe('1');
-      await page.getByRole('button', { name: 'Ranking: Most active' }).hover();
+      await page.getByRole('tab', { name: 'Arena', exact: true }).hover();
       expect(getComputedStyle(avatars[1]).opacity).toBe('0.95');
     }
     await page.elementLocator(people[1]).click();
-    await page.getByRole('button', { name: 'Ranking: Most active' }).hover();
+    await page.getByRole('tab', { name: 'Arena', exact: true }).hover();
     await expect.element(page.elementLocator(people[1])).toHaveAttribute('aria-pressed', 'true');
-    expect(getComputedStyle(avatars[1]).opacity).toBe('1');
+    expect(getComputedStyle(avatars[1]).opacity).toBe('0.95');
     expect(getComputedStyle(portraits[0]).outlineStyle).toBe('none');
-    expect(getComputedStyle(portraits[1]).outlineStyle).toBe('solid');
+    expect(getComputedStyle(portraits[1]).outlineStyle).toBe('none');
     await page.elementLocator(people[0]).click();
-    await page.getByRole('button', { name: 'Ranking: Most active' }).click();
-    await page.getByRole('menuitem', { name: 'Most popular', exact: true }).click();
+    if (viewport.width < 640) await page.getByRole('button', { name: 'Open filters', exact: true }).click();
+    await page.getByRole('button', { name: 'Ranking: Active' }).click();
+    await page.getByRole('menuitem', { name: 'Popular', exact: true }).click();
+    if (viewport.width < 640) await closeMobileFilters();
     const f = await fixtures;
     const mostFollowed = [...f.whoToFollow].sort((a, b) => (b.counts?.followers ?? 0) - (a.counts?.followers ?? 0))[0];
     await expect
       .element(page.getByRole('button', { name: `Rank 1, ${mostFollowed.name}. Show most popular post` }))
       .toBeVisible();
-    await page.getByRole('button', { name: 'Ranking: Most popular' }).click();
-    await page.getByRole('menuitem', { name: 'Most replied', exact: true }).click();
+    if (viewport.width < 640) await page.getByRole('button', { name: 'Open filters', exact: true }).click();
+    await page.getByRole('button', { name: 'Ranking: Popular' }).click();
+    await page.getByRole('menuitem', { name: 'Discussed', exact: true }).click();
     await expect.element(page.getByRole('button', { name: 'Content: People' })).toBeVisible();
+    if (viewport.width < 640) await closeMobileFilters();
     await expect
       .element(page.getByRole('button', { name: `Rank 1, ${f.whoToFollow[4].name}. Show most popular post` }))
       .toBeVisible();
@@ -750,10 +799,12 @@ describe('Hot — visual regression', () => {
   ] as const)('shows a selected person’s popular post and leading reply at %s viewport', async (name, viewport) => {
     muteState.personConversation = true;
     await renderForVRT(<HotWithHeader />, { viewport });
-    await page.getByRole('button', { name: 'Choose topic tag' }).click();
-    await page.getByRole('button', { name: 'all', exact: true }).click();
-    await page.getByRole('button', { name: 'Ranking: Most popular' }).click();
-    await page.getByRole('menuitem', { name: 'Most active', exact: true }).click();
+    if (viewport.width < 640) await page.getByRole('button', { name: 'Open filters', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose tag' }).click();
+    await page.getByRole('button', { name: 'Reset tag filter to all', exact: true }).click();
+    await page.getByRole('button', { name: 'Ranking: Popular' }).click();
+    await page.getByRole('menuitem', { name: 'Active', exact: true }).click();
+    if (viewport.width < 640) await closeMobileFilters();
     const f = await fixtures;
     const reply = [...f.postsByCompositeId.values()].find((post) => post.relationships.replied)!;
     const root = f.postsByCompositeId.get(f.compositeIdByUri.get(reply.relationships.replied!)!)!;
@@ -762,29 +813,37 @@ describe('Hot — visual regression', () => {
     });
     await selected.click();
     await expect.element(selected).toHaveAttribute('aria-pressed', 'true');
-    const conversation = document.querySelector<HTMLElement>('[aria-label="Original post conversation"]')!;
-    const floor = document.querySelector<HTMLElement>('[aria-label="People standings"]')!;
-    expect(conversation.getBoundingClientRect().top).toBeGreaterThanOrEqual(floor.getBoundingClientRect().bottom);
-    await page.getByRole('button', { name: 'Scroll to most popular post', exact: true }).click();
-    expect(document.activeElement).toBe(conversation);
-    await expect.poll(() => conversation.getBoundingClientRect().top).toBeLessThan(viewport.height);
+    await selected.hover();
+    const openPost = page.getByRole('button', {
+      name: `Open most popular post by ${f.profiles[root.details.author].name}`,
+    });
+    openPost.element().focus();
+    await openPost.click();
+    const dialog = page.getByRole('dialog', { name: `Popular post by ${f.profiles[root.details.author].name}` });
+    await expect.element(dialog).toBeVisible();
+    await page.getByRole('button', { name: 'Show leading reply', exact: true }).click();
     await expect
-      .element(
-        page.getByRole('region', {
-          name: `POPULAR POST BY ${f.profiles[root.details.author].name}`.toUpperCase(),
-          exact: true,
-        }),
+      .poll(
+        () =>
+          page
+            .getByRole('region', {
+              name: `POPULAR POST BY ${f.profiles[root.details.author].name}`.toUpperCase(),
+              exact: true,
+            })
+            .element().textContent,
       )
-      .toHaveTextContent(root.details.content);
+      .toContain(root.details.content);
     await expect
-      .element(page.getByRole('region', { name: 'Replies', exact: true }))
-      .toHaveTextContent(reply.details.content);
+      .poll(() => page.getByRole('region', { name: 'Replies', exact: true }).element().textContent)
+      .toContain(reply.details.content);
     await expect
       .element(page.getByRole('link', { name: /^Show all \d+ replies$/ }))
       .toHaveAttribute('href', `/post/${root.compositeId.replace(':', '/')}`);
     await matchVrtFrameScreenshot(`hot-person-conversation-${name}`);
-    await page.getByRole('button', { name: `Rank 1, ${f.whoToFollow[0].name}. Show most popular post` }).click();
-    conversation.scrollIntoView();
+    await userEvent.keyboard('{Escape}');
+    await expect.element(openPost).toHaveFocus();
+    await page.getByRole('button', { name: `Rank 1, ${f.whoToFollow[0].name}. Show most popular post` }).hover();
+    await page.getByRole('button', { name: `Open most popular post by ${f.whoToFollow[0].name}` }).click();
     // This fixture person only authored a reply, so selecting them clears the previous conversation.
     await expect.element(page.getByText('This person has no posts in this timeframe.', { exact: true })).toBeVisible();
     expect(document.querySelector('[aria-label^="POPULAR POST BY "]')).toBeNull();
@@ -793,8 +852,10 @@ describe('Hot — visual regression', () => {
 
   it('connects the selected tag to people portraits without rectangular gaps', async () => {
     await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_DESKTOP });
-    await page.getByRole('button', { name: 'Ranking: Most popular' }).click();
-    await page.getByRole('menuitem', { name: 'Most active', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose tag' }).click();
+    await page.getByRole('button', { name: /^pubky tag/ }).click();
+    await page.getByRole('button', { name: 'Ranking: Popular' }).click();
+    await page.getByRole('menuitem', { name: 'Active', exact: true }).click();
     await expect.element(page.getByRole('list', { name: 'People standings' })).toBeVisible();
     await expect.poll(() => document.querySelectorAll('[data-arena-connection]').length).toBe(5);
     const masks = [...document.querySelectorAll('mask rect[fill="black"]')];
@@ -846,12 +907,12 @@ describe('Hot — visual regression', () => {
     const floor = document.querySelector('[aria-label="Idea standings"]') as HTMLElement;
     const cards = [...floor.querySelectorAll('li > [data-slot="card"]')];
     const controls = [...document.querySelectorAll('[aria-label="Arena filters"] button')];
-    for (const node of [...cards, ...controls]) {
+    for (const node of [...(width < 640 ? [] : cards), ...controls]) {
       const bounds = node.getBoundingClientRect();
       expect(bounds.left).toBeGreaterThanOrEqual(-0.5);
       expect(bounds.right).toBeLessThanOrEqual(width + 0.5);
     }
-    if (width <= 900) {
+    if (width >= 640 && width <= 900) {
       for (const card of cards) {
         expect(getComputedStyle(card).transform).toBe('none');
         expect(card.getBoundingClientRect().width).toBeGreaterThan(250);
@@ -862,11 +923,11 @@ describe('Hot — visual regression', () => {
   it('renders the leading reply and native thread link', async () => {
     await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_DESKTOP });
     await page.getByRole('button', { name: /Rank \d+, .*Hot take: a feed reads better/ }).click();
-    await page.getByRole('button', { name: 'See full post', exact: true }).click();
-    await expect.element(page.getByRole('heading', { name: /^LEADING REPLY\b/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Show leading reply', exact: true }).click();
+    await expect.element(page.getByRole('heading', { name: /^Leading Reply\b/ })).toBeVisible();
     await expect
-      .element(page.getByRole('region', { name: 'Replies', exact: true }))
-      .toHaveTextContent('@bran disagree — putting them under the author keeps reading flow uninterrupted on mobile.');
+      .poll(() => page.getByRole('region', { name: 'Replies', exact: true }).element().textContent)
+      .toContain('@bran disagree — putting them under the author keeps reading flow uninterrupted on mobile.');
     const f = await fixtures;
     const reply = [...f.postsByCompositeId.values()].find((post) => post.relationships.replied);
     const rootId = f.compositeIdByUri.get(reply!.relationships.replied!);
@@ -875,27 +936,24 @@ describe('Hot — visual regression', () => {
       .toHaveAttribute('href', `/post/${rootId!.replace(':', '/')}`);
   });
 
-  it('keeps every tablet contender and its stats above the conversation', async () => {
+  it('keeps all ten tablet contenders and their stats inside the standings', async () => {
     await renderForVRT(<HotWithHeader />, { viewport: { width: 768, height: 1024 } });
     expectContendersToFit();
     const floor = document.querySelector('[aria-label="Idea standings"]') as HTMLElement;
     const contenders = [...floor.querySelectorAll('li')];
-    // The conversation contents load only near the viewport; compare its stable outer boundary.
-    const reader = document.querySelector('[aria-label="Original post conversation"]') as HTMLElement;
-    expect(reader).not.toBeNull();
     expect(contenders).toHaveLength(10);
-    expect(Math.max(...contenders.map((node) => node.getBoundingClientRect().bottom))).toBeLessThan(
-      reader.getBoundingClientRect().top,
-    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     await matchVrtFrameScreenshot('hot-tablet');
   });
 
-  it('keeps a selected side contender clear of the topic tags', async () => {
+  it('keeps a hovered side contender clear of the topic tags', async () => {
     await renderForVRT(<HotWithHeader />, { viewport: { width: 1487, height: 1058 } });
-    const contender = document.querySelector('[data-position="2"] button') as HTMLElement;
-    await page.elementLocator(contender).click();
-    expect(contender.getAttribute('aria-pressed')).toBe('true');
-    const topic = document.querySelector('[aria-label="Topic standings"] > :nth-child(9)') as HTMLElement;
+    await page.getByRole('button', { name: 'Choose tag' }).click();
+    await page.getByRole('button', { name: /^pubky tag/ }).click();
+    const contender = document.querySelector('[aria-label="Idea standings"] [data-position="2"] button') as HTMLElement;
+    await page.elementLocator(contender).hover();
+    await expect.element(page.elementLocator(contender.closest('li')!)).toHaveAttribute('data-arena-spotlight', 'true');
+    const topic = document.querySelector('[data-arena-selected-topic]') as HTMLElement;
     expect(contender.getBoundingClientRect().left).toBeGreaterThan(topic.getBoundingClientRect().right);
     await matchVrtFrameScreenshot('hot-selected-side');
   });

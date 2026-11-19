@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { type ReactNode, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Radio } from 'lucide-react';
 import { Badge } from '@/atoms/Badge/Badge';
 import { GRID_FEED_COLUMNS_CLASS } from '@/config/feed';
@@ -22,13 +22,14 @@ import {
   ARENA_DASHBOARD_POST_LIMITS,
   ARENA_DASHBOARD_PRESETS,
   ARENA_DASHBOARD_TOPICS_LIMIT,
+  ARENA_SNAPSHOT_TIMEFRAMES,
   type ArenaDashboardPostRanking,
   type ArenaSnapshotTimeframe,
   selectArenaDashboardPosts,
   selectArenaRelatedTopics,
 } from '@/libs/arena/dashboard';
 import { ARENA_REACH_OPTIONS, type ArenaReach } from '@/libs/arena/reach';
-import { getArenaUrl } from '@/libs/arena/url';
+import { getArenaTabUrl, getArenaUrl } from '@/libs/arena/url';
 import { cn } from '@/libs/utils/utils';
 import { ArenaPeopleGraphSkeleton } from '@/organisms/ArenaPeopleGraphSkeleton/ArenaPeopleGraphSkeleton';
 import { VisualTimelinePosts } from '@/organisms/Timeline/Feed/TimelineFeed/VisualTimelinePosts';
@@ -50,6 +51,7 @@ import {
 } from './ArenaDashboardCard';
 import { ArenaDashboardPeopleGraph } from './ArenaDashboardPeopleGraph';
 import { ArenaDashboardVisuals } from './ArenaDashboardVisuals';
+import { type ArenaEmptyFilters, ArenaEmptyState } from './ArenaEmptyState';
 import { ArenaPostCard } from './ArenaPostCard';
 import { ArenaPostDialog } from './ArenaPostDialog';
 import { ArenaRankedTag } from './ArenaRankedTag';
@@ -142,12 +144,14 @@ function PostRankingCard({
   timeframe,
   reach,
   topic,
+  emptyState,
 }: {
   title: string;
   cardKey: ArenaDashboardPostRanking;
   timeframe: ArenaSnapshotTimeframe;
   reach: ArenaReach;
   topic: string | null;
+  emptyState: ReactNode;
 }) {
   const effectiveReach = cardKey === 'gems' ? REACH.ALL : reach;
   const snapshot = useArenaSnapshot(timeframe, effectiveReach, topic);
@@ -168,6 +172,13 @@ function PostRankingCard({
     <>
       <DashboardCard
         title={title}
+        titleContent={
+          cardKey === 'gems' ? (
+            <span>
+              Undiscovered<span className="hidden sm:inline"> gems</span>
+            </span>
+          ) : undefined
+        }
         info={
           cardKey === 'popular' ? (
             <p>
@@ -201,6 +212,7 @@ function PostRankingCard({
           loading={snapshot.loading || gemAuthors.loading}
           error={snapshot.error || gemAuthors.error}
           empty={!posts.length}
+          emptyState={emptyState}
           retry={() => {
             snapshot.retry();
             gemAuthors.retry();
@@ -230,7 +242,7 @@ function PostRankingCard({
               maxRows={4}
               compact
               openImagesInLightbox
-              emptyState={<p className="text-sm text-muted-foreground">Nothing here yet.</p>}
+              emptyState={emptyState}
               onPostClick={(postId) => setSelected(posts.find((post) => post.id === postId))}
             />
           ) : (
@@ -278,6 +290,25 @@ export function ArenaDashboard({
   onCoverageChange?: (coverage: ArenaPostCoverage) => void;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  function changeFilters(changes: Partial<ArenaEmptyFilters>) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (changes.reach !== undefined) params.set('reach', changes.reach);
+    if (changes.timeframe !== undefined) params.set('timeframe', changes.timeframe);
+    if (changes.topic !== undefined) params.set('tag', changes.topic ?? '');
+    router.push(getArenaTabUrl('dashboard', params), { scroll: false });
+  }
+  function renderEmptyState(message: string, overrides: Partial<ArenaEmptyFilters> = {}) {
+    return (
+      <ArenaEmptyState
+        message={message}
+        filters={{ reach, timeframe, topic, ...overrides }}
+        availableTimeframes={ARENA_SNAPSHOT_TIMEFRAMES}
+        onChange={changeFilters}
+        className="px-6 py-4 text-center"
+      />
+    );
+  }
   const topics = useHotTags({
     timeframe,
     reach: ARENA_REACH_OPTIONS.find((option) => option.value === reach)?.hotReach,
@@ -344,6 +375,7 @@ export function ArenaDashboard({
               loading={topic ? snapshot.loading : topics.isLoading}
               error={topic ? snapshot.error || Boolean(snapshot.data && related === null) : Boolean(topics.error)}
               empty={!displayedTopics.length}
+              emptyState={renderEmptyState(topic ? 'No related topics found.' : 'No topics found for these filters.')}
               retry={topic ? snapshot.retry : () => void topics.refetch()}
               loadingFallback={<ArenaDashboardTopicsSkeleton />}
             >
@@ -385,6 +417,7 @@ export function ArenaDashboard({
               loading={influential.loading}
               error={Boolean(influential.error)}
               empty={!influential.users.length}
+              emptyState={renderEmptyState('No active people found for these filters.')}
               retry={influential.retry}
               loadingFallback={<ArenaDashboardPeopleSkeleton />}
             >
@@ -397,10 +430,16 @@ export function ArenaDashboard({
             timeframe={timeframe}
             reach={reach}
             topic={topic}
+            emptyState={renderEmptyState('No posts found for these filters.')}
           />
         </ArenaDashboardRow>
         <ArenaDashboardRow>
-          <ArenaDashboardVisuals timeframe={timeframe} reach={reach} topic={topic} />
+          <ArenaDashboardVisuals
+            timeframe={timeframe}
+            reach={reach}
+            topic={topic}
+            emptyState={renderEmptyState('No conversations found for these filters.')}
+          />
           <DashboardCard
             title={`Popular ${peopleScope}`}
             info={<p>Ranked by total followers, across all time.</p>}
@@ -412,6 +451,7 @@ export function ArenaDashboard({
               loading={followed.loading}
               error={Boolean(followed.error)}
               empty={!followed.users.length}
+              emptyState={renderEmptyState('No people found for these filters.', { timeframe: TIMEFRAME.ALL_TIME })}
               retry={followed.retry}
               loadingFallback={<ArenaPeopleGraphSkeleton />}
             >
@@ -420,15 +460,30 @@ export function ArenaDashboard({
           </DashboardCard>
         </ArenaDashboardRow>
         <ArenaDashboardRow>
-          <PostRankingCard title="Undiscovered gems" cardKey="gems" timeframe={timeframe} reach={reach} topic={topic} />
+          <PostRankingCard
+            title="Undiscovered gems"
+            cardKey="gems"
+            timeframe={timeframe}
+            reach={reach}
+            topic={topic}
+            emptyState={renderEmptyState('No undiscovered gems found for these filters.', { reach: REACH.ALL })}
+          />
           <PostRankingCard
             title="Popular articles"
             cardKey="articles"
             timeframe={timeframe}
             reach={reach}
             topic={topic}
+            emptyState={renderEmptyState('No articles found for these filters.')}
           />
-          <PostRankingCard title="Hot images" cardKey="images" timeframe={timeframe} reach={reach} topic={topic} />
+          <PostRankingCard
+            title="Hot images"
+            cardKey="images"
+            timeframe={timeframe}
+            reach={reach}
+            topic={topic}
+            emptyState={renderEmptyState('No images found for these filters.')}
+          />
         </ArenaDashboardRow>
       </div>
     </>

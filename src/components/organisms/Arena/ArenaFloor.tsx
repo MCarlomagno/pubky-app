@@ -123,7 +123,7 @@ export function ArenaFloor({
   selectedId?: string;
   onAwards?: (user: string, postId?: string) => void;
   onSelect: (id: string) => void;
-  onExpand?: () => void;
+  onExpand?: (trigger?: HTMLElement) => void;
   isList: boolean;
   renderLimit?: number;
   metric: ArenaMetric;
@@ -213,9 +213,9 @@ export function ArenaFloor({
               topic={topic}
               contentLabel={contentLabel}
               lead={lead}
-              onOpen={(id) => {
+              onOpen={(id, trigger) => {
                 onSelect(id);
-                onExpand?.();
+                onExpand?.(trigger);
               }}
               onAwards={onAwards}
               style={

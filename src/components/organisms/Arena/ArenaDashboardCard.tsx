@@ -119,8 +119,10 @@ export function ArenaDashboardCardState({
   retry,
   children,
   loadingFallback,
+  emptyState,
 }: {
   loadingFallback: ReactNode;
+  emptyState: ReactNode;
   loading: boolean;
   error: boolean;
   empty: boolean;
@@ -137,7 +139,7 @@ export function ArenaDashboardCardState({
         </Button>
       </div>
     );
-  if (empty) return <p className="text-sm text-muted-foreground">Nothing here yet.</p>;
+  if (empty) return emptyState;
   return (
     <>
       {children}

@@ -1201,6 +1201,15 @@
   inset: 0;
 }
 
+@media (width < 640px) {
+  .compactStage .floor:not(.list) .contender[data-position='1'] {
+    --arena-responsive-x: 26%;
+  }
+  .compactStage .floor:not(.list) .contender[data-position='2'] {
+    --arena-responsive-x: 74%;
+  }
+}
+
 @keyframes arena-appear {
   from {
     opacity: 0;

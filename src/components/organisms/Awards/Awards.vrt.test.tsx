@@ -14,6 +14,7 @@ const data = vi.hoisted(() => {
   const user = 'a'.repeat(52);
   return {
     user,
+    profileName: 'Alex',
     search: 'tab=awards',
     state: {
       awards: ['contender', 'explorer', 'good-sport'].map((badge, index) => ({
@@ -63,7 +64,9 @@ vi.mock('@/stores/auth/auth.store', () => ({
   useAuthStore: (selector: (s: { currentUserPubky: string }) => unknown) => selector({ currentUserPubky: data.user }),
 }));
 vi.mock('@/hooks/useRequireAuth/useRequireAuth', () => ({ useRequireAuth: () => ({ requireAuth: vi.fn() }) }));
-vi.mock('@/hooks/useUserProfile/useUserProfile', () => ({ useUserProfile: () => ({ profile: { name: 'Alex' } }) }));
+vi.mock('@/hooks/useUserProfile/useUserProfile', () => ({
+  useUserProfile: () => ({ profile: { name: data.profileName } }),
+}));
 vi.mock('@/hooks/useTtlSubscription/useTtlSubscription', () => ({ useTtlSubscription: () => ({ ref: null }) }));
 vi.mock('@/organisms/ProfileMenuActions/ProfileMenuActions', () => ({
   ProfileMenuActions: ({ trigger }: { trigger: React.ReactNode }) => trigger,
@@ -105,6 +108,44 @@ describe('Arena awards visual integration', () => {
     ['desktop', VRT_VIEWPORT_DESKTOP],
     ['mobile', VRT_VIEWPORT_MOBILE],
   ] as const) {
+    it(`given recipient ${name}`, async () => {
+      const issued = data.state.issued;
+      const search = data.search;
+      data.profileName = 'Robin Alexandra Taylor';
+      data.search = 'tab=awards&awardsView=awarded';
+      data.state.issued = [
+        {
+          ...data.state.awards[2],
+          id: 'given1',
+          badge: 'built-on-this',
+          issuer: data.user,
+          recipient: 'b'.repeat(52),
+        },
+      ];
+      try {
+        await renderForVRT(
+          <div className="p-6 lg:p-12">
+            <AwardsPage />
+          </div>,
+          { viewport },
+        );
+        const card = page.getByRole('button', { name: 'Built on This', exact: true });
+        const given = card.getByLabelText('Given to Robin Alexandra Taylor', { exact: true });
+        await expect.element(given).toBeVisible();
+        await expect.element(card.getByLabelText('Given', { exact: true })).not.toBeInTheDocument();
+        const cardBounds = card.element().getBoundingClientRect();
+        const givenBounds = given.element().getBoundingClientRect();
+        expect(givenBounds.left).toBeGreaterThanOrEqual(cardBounds.left);
+        expect(givenBounds.right).toBeLessThanOrEqual(cardBounds.right);
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(viewport.width);
+        await matchVrtFrameScreenshot(`awards-given-recipient-${name}`);
+      } finally {
+        data.state.issued = issued;
+        data.search = search;
+        data.profileName = 'Alex';
+      }
+    });
+
     it(`achievement progress ${name}`, async () => {
       data.search = 'tab=awards&badge=conversation-starter';
       await renderForVRT(

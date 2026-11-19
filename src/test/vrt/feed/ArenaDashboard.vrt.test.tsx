@@ -6,7 +6,9 @@ import { page } from 'vitest/browser';
 import { renderForVRT, matchVrtFrameScreenshot, matchVrtElementScreenshot } from '@/test-utils/vrt';
 import { Hot } from '@/templates/Feed/Hot/Hot';
 import { ArenaDashboard } from '@/organisms/Arena/ArenaDashboard';
+import { ArenaDashboardVisuals } from '@/organisms/Arena/ArenaDashboardVisuals';
 import { ArenaSummaryCards } from '@/organisms/Arena/ArenaSummaryCards';
+import { CONTENT_GUTTER_CLASS } from '@/config/layoutClasses';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 
 const realNow = Date.now;
@@ -68,7 +70,7 @@ vi.mock('@/hooks/useArenaPostResults/useArenaPostResults', async () => {
   const { rankArenaIdeas } = await import('@/libs/arena/arena');
   return {
     useArenaPostResults: () => ({
-      ranked: rankArenaIdeas(fixture.ideas, 'replies'),
+      ranked: rankArenaIdeas(fixture.empty ? [] : fixture.ideas, 'replies'),
       preparingCandidates: fixture.loading,
       error: null,
       streamError: null,
@@ -81,10 +83,6 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/arena',
   useRouter: () => ({ push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
-}));
-vi.mock('@/hooks/useAwards/useAwards', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/hooks/useAwards/useAwards')>()),
-  useAwardNotificationCount: () => 0,
 }));
 vi.mock('@/organisms/Arena/Arena', () => ({ Arena: () => null }));
 vi.mock('@/organisms/Awards/AwardsPage', () => ({ AwardsPage: () => null }));
@@ -132,11 +130,11 @@ const fixture = vi.hoisted(() => {
     status: null,
     counts: { followers: 120 - i * 20, posts: 20, tags: 10, following: 15 },
   }));
-  return { ideas, users, generatedAt, loading: false };
+  return { ideas, users, generatedAt, loading: false, empty: false };
 });
 vi.mock('@/hooks/useArenaSnapshot/useArenaSnapshot', () => ({
   useArenaSnapshot: () => ({
-    data: fixture.loading ? undefined : { generatedAt: fixture.generatedAt, ideas: fixture.ideas },
+    data: fixture.loading ? undefined : { generatedAt: fixture.generatedAt, ideas: fixture.empty ? [] : fixture.ideas },
     loading: fixture.loading,
     error: false,
     retry: vi.fn(),
@@ -144,7 +142,7 @@ vi.mock('@/hooks/useArenaSnapshot/useArenaSnapshot', () => ({
 }));
 vi.mock('@/hooks/useArenaPeople/useArenaPeople', () => ({
   useArenaPeople: () => ({
-    users: fixture.loading ? [] : fixture.users,
+    users: fixture.loading || fixture.empty ? [] : fixture.users,
     loading: fixture.loading,
     error: null,
     retry: vi.fn(),
@@ -197,9 +195,56 @@ vi.mock('@/organisms/Arena/ArenaPostDialog', () => ({ ArenaPostDialog: () => nul
 
 beforeEach(() => {
   fixture.loading = false;
+  fixture.empty = false;
+});
+
+describe('Arena dashboard empty rankings', () => {
+  it.each([1440, 390])('offers filter recovery at %s px', async (width) => {
+    fixture.empty = true;
+    await renderForVRT(<ArenaDashboard reach="friends" timeframe={TIMEFRAME.TODAY} topic="design" />, {
+      viewport: { width, height: 900 },
+    });
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    const region = page.getByRole('region', { name: 'Most popular post', exact: true });
+    region.element().scrollIntoView({ block: 'center' });
+    for (const name of ['Try Everyone', 'Expand timeframe', 'Clear topic']) {
+      await expect.element(region.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+    await matchVrtElementScreenshot(region, `arena-dashboard-empty-${width}`);
+  });
 });
 
 describe('Arena dashboard', () => {
+  it.each([375, 390])('keeps mobile conversation cards separated at %s px', async (width) => {
+    await renderForVRT(
+      <div className={CONTENT_GUTTER_CLASS} data-mobile-conversation-preview>
+        <ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_MONTH} reach="all" emptyState={null} />
+      </div>,
+      { viewport: { width, height: 900 } },
+    );
+    const region = page.getByRole('region', { name: 'Conversation starters', exact: true });
+    region.element().scrollIntoView({ block: 'center' });
+    const cards = [...region.element().querySelectorAll('[data-position] > [data-slot="card"]')];
+    expect(cards).toHaveLength(3);
+    const left = cards[1].getBoundingClientRect();
+    const right = cards[2].getBoundingClientRect();
+    const overlap = Math.max(0, Math.min(left.right, right.right) - Math.max(left.left, right.left));
+    expect(overlap / Math.min(left.width, right.width)).toBeLessThan(0.3);
+    for (const card of cards) {
+      const bounds = card.getBoundingClientRect();
+      const visibleWidth = Math.min(bounds.right, width) - Math.max(bounds.left, 0);
+      expect(visibleWidth / bounds.width).toBeGreaterThan(0.9);
+    }
+    for (const name of ['Robin', 'Sage']) {
+      const bounds = region.getByText(name, { exact: true }).element().getBoundingClientRect();
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(width);
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    const preview = document.querySelector<HTMLElement>('[data-mobile-conversation-preview]')!;
+    await matchVrtElementScreenshot(page.elementLocator(preview), `arena-conversations-spread-${width}`);
+  });
+
   it.each([
     { width: 1440, height: 1000, columns: 3 },
     { width: 900, height: 1000, columns: 2 },

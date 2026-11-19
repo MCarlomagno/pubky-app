@@ -6,6 +6,7 @@ import { PostController } from '@/controllers/post/post';
 import { useMutedUsers } from '@/hooks/useMutedUsers/useMutedUsers';
 import type { ArenaIdea } from '@/libs/arena/arena';
 import { Logger } from '@/libs/logger/logger';
+import { resolveArticleCover } from '@/libs/post/articleCover';
 import { deriveTextPreview } from '@/libs/post/postPreview';
 import { isPostDeleted } from '@/libs/utils/utils';
 import { CompositeIdDomain } from '@/models/models.types';
@@ -34,7 +35,13 @@ export function useArenaIdeas(postIds: string[], { includeMuted = false } = {}) 
           const { details: post, counts, relationships } = snapshot;
           if (!post || !counts || isPostDeleted(post) || (!includeMuted && mutedUserIdSet.has(author))) return null;
           const previous = cache.current.get(compositeId);
-          const attachments = post.attachments ?? [];
+          const storedAttachments = post.attachments ?? [];
+          const articleCover =
+            post.kind === 'long'
+              ? resolveArticleCover({ content: post.content, attachments: storedAttachments })
+              : null;
+          const coverUri = articleCover?.cover ?? articleCover?.coverCandidate;
+          const attachments = articleCover ? (coverUri ? [coverUri] : []) : storedAttachments;
           const attachmentsKey = attachments.join('|');
           const lock = post.lock ?? null;
           const sameContent =

@@ -3,7 +3,7 @@
 # Vitest does not prune baselines when a test file is renamed or deleted.
 set -euo pipefail
 
-ROOT="${1:-src/test/vrt}"
+ROOT="${1:-src}"
 
 if [[ ! -d "$ROOT" ]]; then
   echo "VRT root not found: $ROOT" >&2

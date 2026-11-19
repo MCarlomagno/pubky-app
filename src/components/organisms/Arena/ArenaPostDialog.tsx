@@ -21,11 +21,13 @@ export function ArenaFullscreenLayer({
   onOpenChange,
   title,
   children,
+  returnFocusTo,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: ReactNode;
   children: ReactNode;
+  returnFocusTo?: HTMLElement | null;
 }) {
   const trigger = useRef<HTMLElement | null>(null);
   return (
@@ -41,7 +43,7 @@ export function ArenaFullscreenLayer({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          trigger.current?.focus({ preventScroll: true });
+          (returnFocusTo ?? trigger.current)?.focus({ preventScroll: true });
         }}
       >
         <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-6 sm:px-6">
@@ -61,17 +63,24 @@ export function ArenaPostDialog({
   onOpenChange,
   postWindow,
   showMuted,
+  returnFocusTo,
 }: {
   idea: ArenaIdea;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   postWindow?: { timeframe: TimeframeType; now: number };
   showMuted?: boolean;
+  returnFocusTo?: HTMLElement | null;
 }) {
   const [openedAt] = useState(Date.now);
   const rootId = idea.replyTo ?? idea.id;
   return (
-    <ArenaFullscreenLayer open={open} onOpenChange={onOpenChange} title={<ArenaPostHeading postId={rootId} />}>
+    <ArenaFullscreenLayer
+      open={open}
+      onOpenChange={onOpenChange}
+      title={<ArenaPostHeading postId={rootId} />}
+      returnFocusTo={returnFocusTo}
+    >
       <ArenaConversation
         key={rootId}
         eager

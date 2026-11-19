@@ -1,3 +1,4 @@
+import { fakeOwner } from 'pubky-social-specs/testing';
 import { describe, expect, it } from 'vitest';
 import type { UserStreamUser } from '@/hooks/useUserStream/useUserStream.types';
 import { type ArenaIdea, getArenaVisibleIdeas, rankArenaIdeas } from './arena';
@@ -140,15 +141,17 @@ describe('Arena graph projection', () => {
 
   it('draws reply/repost lineage only between included contenders regardless of order', () => {
     const input = metadata();
-    input.reposts.set('b:child', 'pubky://a/pub/pubky.app/posts/root');
+    const owner = fakeOwner(1);
+    const root = `${owner}:0035QZPT4QG00`;
+    input.reposts.set('b:child', `pubky://${owner}/pub/pubky.app/posts/0035QZPT4QG00`);
     const graph = arenaPostsToGraph(
-      rankArenaIdeas([post('b:child', { replyTo: 'a:root', tags: 20 }), post('a:root')], 'tags'),
+      rankArenaIdeas([post('b:child', { replyTo: root, tags: 20 }), post(root)], 'tags'),
       input,
       null,
     );
     expect(graph.edges.filter((edge) => edge.type === 'REPLIED' || edge.type === 'REPOSTED')).toEqual([
-      expect.objectContaining({ source: 'post:b:child', target: 'post:a:root', type: 'REPLIED' }),
-      expect.objectContaining({ source: 'post:b:child', target: 'post:a:root', type: 'REPOSTED' }),
+      expect.objectContaining({ source: 'post:b:child', target: `post:${root}`, type: 'REPLIED' }),
+      expect.objectContaining({ source: 'post:b:child', target: `post:${root}`, type: 'REPOSTED' }),
     ]);
   });
 

@@ -99,9 +99,11 @@ describe('Arena floor', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: 'Open full post' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Rank 1, Jules/ }));
+    const trigger = screen.getByRole('button', { name: /Rank 1, Jules/ });
+    fireEvent.click(trigger);
     expect(onSelect).toHaveBeenCalledWith('b:2');
     expect(onExpand).toHaveBeenCalledOnce();
+    expect(onExpand).toHaveBeenCalledWith(trigger);
     expect(onSelect.mock.invocationCallOrder[0]).toBeLessThan(onExpand.mock.invocationCallOrder[0]);
     fireEvent.click(screen.getByRole('button', { name: /Rank 2, Mira/ }));
     expect(onSelect).toHaveBeenLastCalledWith('a:1');

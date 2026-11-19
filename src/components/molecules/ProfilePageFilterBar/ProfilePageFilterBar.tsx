@@ -1,7 +1,17 @@
 'use client';
 
 import * as React from 'react';
-import { Bell, HeartHandshake, Library, LockOpen, MessageCircle, StickyNote, Tag, Trophy, UsersRound } from 'lucide-react';
+import {
+  Bell,
+  HeartHandshake,
+  Library,
+  LockOpen,
+  MessageCircle,
+  StickyNote,
+  Tag,
+  Trophy,
+  UsersRound,
+} from 'lucide-react';
 import { type FilterBarPageType, PROFILE_PAGE_TYPES } from '@/app/profile/types';
 import { Container } from '@/atoms/Container/Container';
 import { FilterItem, FilterItemIcon, FilterItemLabel } from '@/atoms/Filter/Filter';
@@ -145,11 +155,7 @@ export const getDefaultItems = ({
     const isUnlocked = config.pageType === PROFILE_PAGE_TYPES.UNLOCKED;
     // Undefined count = still loading, which renders a spinner instead of a number.
     const statCount =
-      config.statKey && stats
-        ? config.statKey === 'awards'
-          ? stats.awards
-          : (stats[config.statKey] ?? 0)
-        : undefined;
+      config.statKey && stats ? (config.statKey === 'awards' ? stats.awards : (stats[config.statKey] ?? 0)) : undefined;
 
     return {
       icon: config.icon,

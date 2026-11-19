@@ -9,8 +9,8 @@ import { useAttachmentsMetadata } from '@/hooks/useAttachmentsMetadata/useAttach
 import { POST_CONTENT_PENDING_PROPS } from '@/hooks/useCardsLayout/useCardsLayout.utils';
 import { useLinkConfirmation } from '@/hooks/useLinkConfirmation/useLinkConfirmation';
 import { usePostArticle } from '@/hooks/usePostArticle/usePostArticle';
+import { resolveArticleCover } from '@/libs/post/articleCover';
 import { collectAttachmentRefIndexes, isAuthorFileUri } from '@/libs/post/articleInlineMedia';
-import { getAttachmentAtSlot } from '@/libs/utils/unlockedMedia';
 import { cn } from '@/libs/utils/utils';
 import { parseCompositeId } from '@/models/models.utils';
 import type { PostDetailsModel } from '@/models/post/details/postDetails';
@@ -24,13 +24,19 @@ interface PostArticleProps {
   /** Enables the shared inline-image renderer for an explicitly expanded published article. */
   postId?: string;
   attachments: PostDetailsModel['attachments'];
+  /**
+   * The media the reader holds locally: unlocked (Locks) content, whose slot 0 is its cover under the
+   * slot-0 convention, or the inline entries this session published.
+   */
   localAttachments: AttachmentConstructed[] | undefined;
+  /** The cover this session published or edited (its own entry: the cover is no slot). */
+  localCover?: AttachmentConstructed;
   className?: string;
   textClassName?: string;
   /** 'full' reads the whole article, as the post page does; 'preview' clamps it to a card. */
   variant?: 'preview' | 'full';
   presentation?: 'default' | 'cards';
-  /** Unlocked content whose bytes are still downloading: a skeleton stands in for the cover and each body image. */
+  /** Unlocked content whose bytes are still downloading: a skeleton stands in for each visible image. */
   pendingAttachments?: PendingAttachment[];
 }
 
@@ -38,11 +44,24 @@ interface PostArticleProps {
 const PREVIEW_COVER_CLASS =
   'aspect-video h-auto w-full rounded-md object-cover object-center lg:aspect-auto lg:h-25 lg:w-45 @max-xl/grid:aspect-video! @max-xl/grid:h-auto! @max-xl/grid:w-full!';
 
+/** Also heads the profile's full read, which opens inside the card. */
+export function PostArticleTitle({ title }: { title: string }) {
+  return (
+    <Container className="flex-row items-start gap-2">
+      <Newspaper aria-hidden="true" className="mt-1 size-5 shrink-0" />
+      <Typography size="lg" className="min-w-0 text-xl wrap-anywhere">
+        {title}
+      </Typography>
+    </Container>
+  );
+}
+
 export const PostArticle = ({
   content,
   postId,
   attachments,
   localAttachments,
+  localCover,
   className,
   textClassName,
   variant = 'preview',
@@ -50,72 +69,45 @@ export const PostArticle = ({
   pendingAttachments = [],
 }: PostArticleProps) => {
   const isFull = variant === 'full';
-  const { title, body, coverImage, hasCover, isCoverLoading } = usePostArticle({
+  const { title, body, coverImage, isCoverPending, isCoverLoading } = usePostArticle({
     content,
     attachments,
+    localAttachments,
+    pendingAttachments,
+    localCover,
     coverImageVariant: FileVariant.FEED,
-    // While the bytes download the local list is still empty; the pending list says what it will hold.
-    localAttachmentCount: pendingAttachments.length || localAttachments?.length,
-    // A pending slot 0 already knows its type too: a video there vetoes the cover before its bytes land
-    localCoverType: (getAttachmentAtSlot(localAttachments, 0) ?? getAttachmentAtSlot(pendingAttachments, 0))?.type,
   });
 
   const articleAuthorId = postId ? parseCompositeId(postId).pubky : '';
+  const { slots } = resolveArticleCover({ content, attachments });
   const inlineSlotIndexes = collectAttachmentRefIndexes(body);
   const inlineSlotUris =
     isFull && postId
-      ? (attachments ?? []).filter(
-          (uri, index) => inlineSlotIndexes.has(index) && isAuthorFileUri(uri, articleAuthorId),
-        )
+      ? slots.filter((uri, index) => inlineSlotIndexes.has(index) && isAuthorFileUri(uri, articleAuthorId))
       : [];
   const { files: inlineFiles, isLoading: inlineFilesLoading } = useAttachmentsMetadata({ fileUris: inlineSlotUris });
 
   const { dialogOpen, setDialogOpen, clickedLink, handleLinkClick } = useLinkConfirmation();
 
-  // Local entries are index-aligned with attachments; slot 0 is the cover
-  // only when the slot-0 rule says so (otherwise it's an inline image).
-  // TODO:[Locks] #2660 — the other half of the cover rule: the hook says a slot 0 exists, this says
-  // whether it is an image, so a video in slot 0 reports a cover that never renders.
-  const localCover = getAttachmentAtSlot(localAttachments, 0);
-  const localCoverImage =
-    hasCover && localCover?.type.startsWith('image')
-      ? { src: localCover.urls.main, alt: localCover.name, width: localCover.width, height: localCover.height }
-      : null;
-
-  const finalCoverImage = localCoverImage || coverImage;
-  // Same image-only rule as `localCoverImage`: a video in slot 0 never becomes a cover, so no skeleton for it.
-  const isCoverPending =
-    hasCover && !finalCoverImage && Boolean(getAttachmentAtSlot(pendingAttachments, 0)?.type.startsWith('image'));
-
   return (
     <>
       <Container
         className={cn(
-          presentation === 'cards' ? 'gap-3' : 'justify-between gap-6',
-          presentation !== 'cards' && !isFull && 'lg:flex-row @max-xl/grid:flex-col!',
+          presentation === 'cards' ? 'gap-3' : 'justify-between gap-6 lg:flex-row @max-xl/grid:flex-col!',
           className,
         )}
       >
-        {presentation === 'cards' && isCoverLoading && !localCoverImage && (
-          <span hidden {...POST_CONTENT_PENDING_PROPS} />
-        )}
-        {/* A full read puts the cover above the title, the way the article page does; the preview
-            card keeps it beside the text. */}
+        {presentation === 'cards' && isCoverLoading && <span hidden {...POST_CONTENT_PENDING_PROPS} />}
         {isFull && isCoverPending && <Skeleton className="mb-2 aspect-video w-full rounded-md" />}
-        {isFull && finalCoverImage && (
+        {isFull && coverImage && (
           <Image
-            src={finalCoverImage.src}
-            alt={finalCoverImage.alt}
+            src={coverImage.src}
+            alt={coverImage.alt}
             className="mb-2 aspect-video w-full rounded-md object-cover object-center"
           />
         )}
         <Container className="gap-y-1">
-          <Container className="flex-row items-start gap-2">
-            <Newspaper aria-hidden="true" className="mt-1 size-5 shrink-0" />
-            <Typography size="lg" className="min-w-0 text-xl wrap-anywhere">
-              {title}
-            </Typography>
-          </Container>
+          <PostArticleTitle title={title} />
 
           <PostText
             content={body}
@@ -126,7 +118,7 @@ export const PostArticle = ({
                 ? undefined
                 : postId
                   ? {
-                      attachments: attachments ?? [],
+                      attachments: [...slots],
                       authorId: articleAuthorId,
                       postId,
                       files: inlineFiles,
@@ -144,17 +136,17 @@ export const PostArticle = ({
         {!isFull && presentation !== 'cards' && isCoverPending && (
           <Skeleton className={cn(PREVIEW_COVER_CLASS, 'shrink-0')} />
         )}
-        {!isFull && finalCoverImage && (
+        {!isFull && coverImage && (
           <Image
-            src={finalCoverImage.src}
-            alt={finalCoverImage.alt}
+            src={coverImage.src}
+            alt={coverImage.alt}
             className={
               presentation === 'cards'
                 ? 'order-first -mx-6 h-auto max-h-160 w-auto max-w-none object-contain'
                 : PREVIEW_COVER_CLASS
             }
-            width={presentation === 'cards' ? finalCoverImage.width : 180}
-            height={presentation === 'cards' ? finalCoverImage.height : 100}
+            width={presentation === 'cards' ? coverImage.width : 180}
+            height={presentation === 'cards' ? coverImage.height : 100}
           />
         )}
       </Container>

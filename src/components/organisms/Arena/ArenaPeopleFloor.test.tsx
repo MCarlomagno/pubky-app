@@ -80,8 +80,9 @@ describe('Arena people profile preview', () => {
       expect(trigger).toHaveFocus();
       await user.click(screen.getByRole('button', { name: /Rank 1, Alice Example/ }));
       expect(onSelect).toHaveBeenCalledWith(person.id);
-      await user.click(screen.getByRole('button', { name: 'Open most popular post by Alice Example' }));
-      expect(onExpand).toHaveBeenCalledWith(person.id);
+      const openPost = screen.getByRole('button', { name: 'Open most popular post by Alice Example' });
+      await user.click(openPost);
+      expect(onExpand).toHaveBeenCalledWith(person.id, openPost);
     },
   );
 });

@@ -1,5 +1,5 @@
 'use client';
-import { type CSSProperties, useState } from 'react';
+import { type CSSProperties, type ReactNode, useState } from 'react';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import {
@@ -50,6 +50,7 @@ import { TIMEFRAME, type TimeframeType } from '@/stores/hot/hot.types';
 import { ARENA_PLACEMENTS, getArenaPlacementStyle } from './Arena.constants';
 import styles from './Arena.module.css';
 import { ArenaAwardsSection } from './ArenaAwardsSection';
+import { ArenaEmptyState } from './ArenaEmptyState';
 import { ArenaFilterMenu } from './ArenaFilterMenu';
 import { ArenaFloor, ArenaFloorSkeleton } from './ArenaFloor';
 import { ArenaGraphLoading } from './ArenaGraphLoading';
@@ -125,6 +126,7 @@ const RANK_OPTIONS = [
 type PostWindow = { timeframe: TimeframeType; now: number };
 
 type StageProps = {
+  renderEmptyState: (message: string) => ReactNode;
   allTopicsLabel: string;
   graphControlsTarget?: HTMLDivElement | null;
   graphPositions: Map<string, GraphPosition>;
@@ -313,7 +315,15 @@ export function Arena({
           key={`${scope}:${resetCount}`}
           reach={effectiveReach}
           timeframe={timeframe}
-          onReach={changeReach}
+          renderEmptyState={(message) => (
+            <ArenaEmptyState
+              className={styles.status}
+              message={message}
+              filters={{ reach: effectiveReach, timeframe, topic: content === ARENA_TAGS ? null : topic }}
+              availableTimeframes={content === ARENA_PEOPLE && metric === 'popular' ? [TIMEFRAME.ALL_TIME] : undefined}
+              onChange={(changes) => navigateArena({ ...changes, ...(changes.reach ? { defaultReach: false } : {}) })}
+            />
+          )}
           data={topics}
           topic={topic}
           onTopic={(label) => {
@@ -386,12 +396,7 @@ function ArenaUndiscoveredTags(props: StageProps & { reach: ReachType }) {
         Loading tags…
       </div>
     );
-  if (!topics.length)
-    return (
-      <div className={styles.status} role="status">
-        No undiscovered tags found for these filters.
-      </div>
-    );
+  if (!topics.length) return props.renderEmptyState('No undiscovered tags found for these filters.');
   return <ArenaTagsView {...props} topics={topics} />;
 }
 
@@ -401,7 +406,7 @@ function ArenaTopics({
   data,
   topic,
   onTopic,
-  onReach,
+  renderEmptyState,
   ...display
 }: {
   reach: ReachType;
@@ -409,7 +414,7 @@ function ArenaTopics({
   data: ReturnType<typeof useHotTags>;
   topic?: ArenaTopicFilter;
   onTopic: StageProps['onTopic'];
-  onReach: (reach: ReachType) => void;
+  renderEmptyState: StageProps['renderEmptyState'];
 } & Pick<
   StageProps,
   | 'isList'
@@ -439,6 +444,7 @@ function ArenaTopics({
     return (
       <ArenaUndiscoveredTags
         {...display}
+        renderEmptyState={renderEmptyState}
         allTopicsLabel={allTopicsLabel}
         topics={[]}
         topic={null}
@@ -468,20 +474,12 @@ function ArenaTopics({
       </div>
     );
   if (display.content === ARENA_TAGS ? rawTags.length === 0 : topic === undefined)
-    return (
-      <div className={styles.status} role="status">
-        <p>No topics in this window. Try a wider timeframe or reach.</p>
-        {reach !== REACH.ALL && (
-          <Button variant="secondary" size="sm" className="mt-4" onClick={() => onReach(REACH.ALL)}>
-            Show from everyone
-          </Button>
-        )}
-      </div>
-    );
+    return renderEmptyState('No topics found for these filters.');
   if (display.content === ARENA_TAGS) {
     return (
       <ArenaTagsView
         {...display}
+        renderEmptyState={renderEmptyState}
         allTopicsLabel={allTopicsLabel}
         topics={rawTags}
         topic={null}
@@ -496,6 +494,7 @@ function ArenaTopics({
       <ArenaPeople
         key={JSON.stringify([topic, display.metric])}
         {...display}
+        renderEmptyState={renderEmptyState}
         allTopicsLabel={allTopicsLabel}
         postWindow={{ timeframe, now }}
         topics={rawTags}
@@ -509,6 +508,7 @@ function ArenaTopics({
     <ArenaTopic
       key={JSON.stringify([topic, display.content, display.metric])}
       {...display}
+      renderEmptyState={renderEmptyState}
       allTopicsLabel={allTopicsLabel}
       metric={display.metric as ArenaMetric}
       content={display.content}
@@ -637,6 +637,7 @@ function ArenaPeopleResults({
   people: ReturnType<typeof useArenaPeople>;
 }) {
   const [conversationOpen, setConversationOpen] = useState(false);
+  const [conversationTrigger, setConversationTrigger] = useState<HTMLElement | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const metric = props.metric as ArenaPeopleMetric;
   const { users, loading, error, retry } = people;
@@ -652,8 +653,8 @@ function ArenaPeopleResults({
             </Button>
           </div>
         ) : !loading && !users.length ? (
-          <div className={styles.status} role="status">
-            {metric === 'gems'
+          props.renderEmptyState(
+            metric === 'gems'
               ? 'No undiscovered people found for these filters.'
               : props.topic === null
                 ? metric === 'newest'
@@ -661,8 +662,8 @@ function ArenaPeopleResults({
                   : 'No active people found for these filters.'
                 : metric === 'newest'
                   ? 'No recent people found with this profile tag.'
-                  : 'No active people found with this profile tag.'}
-          </div>
+                  : 'No active people found with this profile tag.',
+          )
         ) : props.isGraph ? (
           loading ? (
             <ArenaGraphLoading />
@@ -690,8 +691,9 @@ function ArenaPeopleResults({
             loading={loading}
             selectedId={selected?.id}
             onSelect={setChosen}
-            onExpand={(id) => {
+            onExpand={(id, trigger) => {
               setChosen(id);
+              setConversationTrigger(trigger);
               setConversationOpen(true);
             }}
           />
@@ -701,6 +703,7 @@ function ArenaPeopleResults({
         <ArenaFullscreenLayer
           open={conversationOpen}
           onOpenChange={setConversationOpen}
+          returnFocusTo={conversationTrigger}
           title={`Popular post by ${selected.name || formatPublicKey({ key: selected.id })}`}
         >
           <ArenaPersonConversation
@@ -721,6 +724,7 @@ function ArenaTopic(
 ) {
   const [awardTarget, setAwardTarget] = useState<{ user: string; postId?: string; request: number }>();
   const [conversationOpen, setConversationOpen] = useState(false);
+  const [conversationTrigger, setConversationTrigger] = useState<HTMLElement | null>(null);
   const [showMuted, setShowMuted] = useState(false);
   const { ranked, hiddenByMute, preparingCandidates, streamError, error, refresh } = useArenaPostResults({
     topic: props.topic,
@@ -774,21 +778,19 @@ function ArenaTopic(
             </Button>
           </div>
         ) : !ranked.length ? (
-          <div className={styles.status} role="status">
-            {hiddenByMute && !showMuted ? (
-              <>
-                <p>Posts are hidden by your mute settings.</p>
-                <Button className="mt-4" variant="secondary" onClick={() => setShowMuted(true)}>
-                  <Eye className="size-4" aria-hidden="true" />
-                  <span>Show Muted</span>
-                </Button>
-              </>
-            ) : props.topic === null ? (
-              'No posts found for these filters.'
-            ) : (
-              'No posts found for this tag.'
-            )}
-          </div>
+          hiddenByMute && !showMuted ? (
+            <div className={styles.status} role="status">
+              <p>Posts are hidden by your mute settings.</p>
+              <Button className="mt-4" variant="secondary" onClick={() => setShowMuted(true)}>
+                <Eye className="size-4" aria-hidden="true" />
+                <span>Show Muted</span>
+              </Button>
+            </div>
+          ) : (
+            props.renderEmptyState(
+              props.topic === null ? 'No posts found for these filters.' : 'No posts found for this tag.',
+            )
+          )
         ) : props.isGraph ? (
           <ArenaPostGraph
             contentLabel={CONTENT_OPTIONS.find((option) => option.value === props.content)?.label ?? 'Content'}
@@ -818,7 +820,11 @@ function ArenaTopic(
             renderLimit={props.renderLimit}
             selectedId={selected?.id}
             onSelect={setChosen}
-            onExpand={() => setConversationOpen(true)}
+            onExpand={(trigger) => {
+              // Keep the actual opener; WebKit can move focus before the dialog mounts.
+              setConversationTrigger(trigger ?? null);
+              setConversationOpen(true);
+            }}
             isList={props.isList}
             metric={props.metric}
             topic={props.topic}
@@ -832,6 +838,7 @@ function ArenaTopic(
           idea={selected}
           open={conversationOpen}
           onOpenChange={setConversationOpen}
+          returnFocusTo={conversationTrigger}
           postWindow={props.postWindow}
           showMuted={showMuted}
         />

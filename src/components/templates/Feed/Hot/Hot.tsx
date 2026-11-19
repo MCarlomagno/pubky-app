@@ -155,7 +155,7 @@ function HotContent() {
         showRightSidebar={false}
         showLeftMobileButton={false}
         showRightMobileButton={false}
-        className="overflow-visible pb-24 has-[[data-arena-graph]]:pb-6 sm:has-[[data-arena-view=graph]]:pb-0 lg:pb-12"
+        className="overflow-visible pb-24 has-[[data-arena-graph]]:pb-6 max-sm:overflow-x-clip sm:has-[[data-arena-view=graph]]:pb-0 lg:pb-12"
         classNameWrapperContent="gap-0 lg:overflow-visible"
         disableWideShellLayout
       >

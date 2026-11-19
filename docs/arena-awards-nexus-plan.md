@@ -19,18 +19,18 @@ Local development and Vercel are intentionally configured to share Neon for the 
 
 ## Current implementation and boundaries
 
-| Concern | Current owner / behavior |
-| --- | --- |
-| Intent | User publishes `commands/<uuid>.json` in `/pub/pubky.app/awards/arena/v1/` |
-| Command authorization | Arena fetches the exact record through resolved Pubky storage; checks owner-bound location, schema, ID and a 10-minute age window |
-| Execution | `POST /api/awards` accepts `{user,id}`; someone else may trigger processing but cannot substitute an arbitrary command payload |
-| Recognition validation | Arena checks source contribution ownership via Nexus and rejects self-recognition |
-| Achievement validation | Arena queries bounded Nexus activity and computes eligibility |
-| Durable state | Neon stores receipts, profiles/choices, processed command IDs and issuer metadata |
-| Concurrency | Transactional per-actor row locking, weekly quota, duplicate constraints and expected recipient revision |
-| Homeserver mirrors | Issuer receipt after recognition; recipient receipt after a choice or achievement check; revisioned choices and `display.json` |
-| Recovery | Browser Dexie outbox records command/mirror stages; retry uses the same command identity |
-| Reads | Arena snapshots include received/issued awards, choices, wearing state and weekly allowance |
+| Concern                | Current owner / behavior                                                                                                          |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Intent                 | User publishes `commands/<uuid>.json` in `/pub/pubky.app/awards/arena/v1/`                                                        |
+| Command authorization  | Arena fetches the exact record through resolved Pubky storage; checks owner-bound location, schema, ID and a 10-minute age window |
+| Execution              | `POST /api/awards` accepts `{user,id}`; someone else may trigger processing but cannot substitute an arbitrary command payload    |
+| Recognition validation | Arena checks source contribution ownership via Nexus and rejects self-recognition                                                 |
+| Achievement validation | Arena queries bounded Nexus activity and computes eligibility                                                                     |
+| Durable state          | Neon stores receipts, profiles/choices, processed command IDs and issuer metadata                                                 |
+| Concurrency            | Transactional per-actor row locking, weekly quota, duplicate constraints and expected recipient revision                          |
+| Homeserver mirrors     | Issuer receipt after recognition; recipient receipt after a choice or achievement check; revisioned choices and `display.json`    |
+| Recovery               | Browser Dexie outbox records command/mirror stages; retry uses the same command identity                                          |
+| Reads                  | Arena snapshots include received/issued awards, choices, wearing state and weekly allowance                                       |
 
 Relevant code:
 
@@ -79,17 +79,17 @@ Legacy MVP receipts must be marked as imported, service-verified historical reco
 
 Agree on a product namespace and schema version before changing the existing Arena namespace. Continue reading legacy records through an explicit compatibility adapter.
 
-| Entity | Minimum proposed fields / constraints |
-| --- | --- |
-| Definition | Stable ID, version, display copy, criteria/policy version, issuer class, artwork URI/hash/media type |
-| Command | Owner, command ID, action, canonical payload digest, created time, ingestion time, expected revision where applicable |
-| Command outcome | Unique owner/ID, payload digest, pending/committed/rejected status, structured reason, resulting receipt/revision |
-| Receipt | Stable ID, issuer, recipient, definition reference, contribution, reason/artifact, issued time, evidence references, source provenance |
-| Policy attestation | Receipt digest, authority/key ID, policy version, signature and status reference |
-| Recipient state | Owner, monotonically increasing revision, choices and ordered worn receipt IDs |
-| Quota entry | Issuer, UTC week, issuance ID; updated atomically with receipt issuance |
-| Publication outbox | Event ID, payload reference, destination, attempt count, next attempt, completion state |
-| Index projection | Recipient/issuer/post indexes, pagination cursors, revision/watermark and deletion/status state |
+| Entity             | Minimum proposed fields / constraints                                                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Definition         | Stable ID, version, display copy, criteria/policy version, issuer class, artwork URI/hash/media type                                   |
+| Command            | Owner, command ID, action, canonical payload digest, created time, ingestion time, expected revision where applicable                  |
+| Command outcome    | Unique owner/ID, payload digest, pending/committed/rejected status, structured reason, resulting receipt/revision                      |
+| Receipt            | Stable ID, issuer, recipient, definition reference, contribution, reason/artifact, issued time, evidence references, source provenance |
+| Policy attestation | Receipt digest, authority/key ID, policy version, signature and status reference                                                       |
+| Recipient state    | Owner, monotonically increasing revision, choices and ordered worn receipt IDs                                                         |
+| Quota entry        | Issuer, UTC week, issuance ID; updated atomically with receipt issuance                                                                |
+| Publication outbox | Event ID, payload reference, destination, attempt count, next attempt, completion state                                                |
+| Index projection   | Recipient/issuer/post indexes, pagination cursors, revision/watermark and deletion/status state                                        |
 
 Required invariants, unless product explicitly changes them:
 
@@ -179,13 +179,11 @@ Before new writes occur, rollback can restore the old routing. After Nexus accep
 
 No implementation work in Nexus, remote schema changes or deployment is authorized by this proposal itself.
 
-
 ## Product decision update: automatic receipt and reversible hiding
 
 The approved follow-up removes the acceptance step. Awards are visible on receipt. Only wearing is opt-in. Hide removes an award from the public collection and profile, but preserves issuance. Owners can find it in HIDDEN and choose Show in awards without automatically wearing it. Hidden notifications are excluded; viewed notifications remain accessible.
 
 The Nexus target must keep a monotonic owner-bound seen-ID set separate from visibility and wearing. Counts/New indicators reflect unseen visible receipts. Seen events must be idempotent, merge across devices, and must not invalidate a concurrent choice revision. Include this state in backfill and rollback. Legacy accepted/dismissed records normalize to visible/hidden; previously handled receipts initialize as seen. Hiding is presentation control, not a promise to delete public data.
-
 
 ### Notification dismissal (follow-up product decision)
 

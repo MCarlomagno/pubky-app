@@ -279,6 +279,7 @@ vi.mock('@/stores/localFiles/localFiles.store', () => ({
   useLocalFilesStore: createZustandLikeHook({
     profile: null,
     posts: {} as Record<string, never>,
+    articleCovers: {} as Record<string, never>,
     collections: {} as Record<string, never>,
   }),
 }));
@@ -683,6 +684,7 @@ vi.mock('@/hooks/useProfileStats/useProfileStats', async () => {
     posts: f.postIds.length,
     replies: f.replyIds.length,
     collections: f.collectionIds.length,
+    awards: 0,
     followers: f.followers.length,
     following: f.following.length,
     friends: f.friends.length,
@@ -693,6 +695,7 @@ vi.mock('@/hooks/useProfileStats/useProfileStats', async () => {
     posts: f.otherPostIds.length,
     replies: 8,
     collections: 2,
+    awards: 0,
     followers: 11,
     following: 9,
     friends: 4,
@@ -761,6 +764,7 @@ vi.mock('@/hooks/useProfileConnections/useProfileConnections', async () => {
       return {
         connections,
         count: connections.length,
+        retainedCount: 0,
         isLoading: false,
         isLoadingMore: false,
         error: null as string | null,

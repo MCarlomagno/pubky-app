@@ -40,11 +40,7 @@ export function PostInlineTagsActions({
   return (
     <Container
       onClick={(event) => event.stopPropagation()}
-      className={cn(
-        'flex-col items-start gap-3',
-        presentation !== 'cards' && '@max-xl/grid:mt-auto',
-        className,
-      )}
+      className={cn('flex-col items-start gap-3', presentation !== 'cards' && '@max-xl/grid:mt-auto', className)}
     >
       {tagsExpanded ? (
         <PostTagsPanel

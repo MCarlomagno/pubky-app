@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { handleApiError } from '@/libs/api/route-error-handler';
 import { ARENA_SNAPSHOT_TIMEFRAMES } from '@/libs/arena/dashboard';
-import { canonicalizeTagLabel, isPubkyIdentifier,isValidTagLabel } from '@/libs/utils/utils';
+import { canonicalizeTagLabel, isPubkyIdentifier, isValidTagLabel } from '@/libs/utils/utils';
 import { getArenaSnapshot } from '@/server/arena/snapshot';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 

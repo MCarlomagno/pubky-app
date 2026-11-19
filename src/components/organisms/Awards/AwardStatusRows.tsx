@@ -1,5 +1,6 @@
 import { Check, CircleUserRound, EyeOff, Gift, type LucideIcon } from 'lucide-react';
 import { badgeById, type BadgeId } from '@/libs/awards/awards';
+import { AwardRecipient } from './AwardRecipient';
 
 export interface AwardStatusState {
   status?: 'new' | 'worn' | 'hidden' | 'visible';
@@ -35,14 +36,15 @@ export function AwardStatusRows({
   badge,
   status,
   given,
+  recipient,
   id,
   layout = 'stacked',
-}: AwardStatusState & { badge: BadgeId; id?: string; layout?: 'stacked' | 'inline' }) {
+}: AwardStatusState & { badge: BadgeId; recipient?: string; id?: string; layout?: 'stacked' | 'inline' }) {
   const achievement = badgeById(badge).source === 'arena';
   return (
     <span
       id={id}
-      className={`relative z-10 flex ${layout === 'inline' ? 'flex-wrap items-center justify-center gap-x-8 gap-y-2' : 'flex-col items-start gap-2'}`}
+      className={`relative z-10 flex max-w-full min-w-0 ${layout === 'inline' ? 'flex-wrap items-center justify-center gap-x-8 gap-y-2' : 'flex-col items-start gap-2'}`}
     >
       <AwardStatusRow label="Earned" inactiveLabel="Not earned yet" active={!!status} icon={Check}>
         {status === 'new' && <span aria-label="New award" className="size-1.5 rounded-full bg-brand" />}
@@ -53,7 +55,12 @@ export function AwardStatusRows({
           <EyeOff className="size-5 shrink-0" aria-hidden="true" /> Hidden
         </span>
       )}
-      {!achievement && <AwardStatusRow label="Given" inactiveLabel="Not given" active={given} icon={Gift} />}
+      {!achievement &&
+        (given && recipient ? (
+          <AwardRecipient user={recipient} />
+        ) : (
+          <AwardStatusRow label="Given" inactiveLabel="Not given" active={given} icon={Gift} />
+        ))}
     </span>
   );
 }

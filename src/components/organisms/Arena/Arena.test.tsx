@@ -1153,9 +1153,41 @@ describe('Arena filters and topic standings', () => {
 
     render(<Arena />);
 
-    expect(screen.getByText('No topics in this window. Try a wider timeframe or reach.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Show from everyone' }));
+    expect(screen.getByText('No topics found for these filters.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try Everyone' }));
     expect(screen.getByRole('button', { name: 'Reach: Everyone' })).toBeInTheDocument();
+  });
+
+  it.each(['arena', 'graph'])('recovers empty %s results one filter at a time', (view) => {
+    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    window.history.replaceState(
+      null,
+      '',
+      `/arena?tab=${view}&view=${view}&ranking=replies&content=images&reach=friends&timeframe=today&tag=design`,
+    );
+    render(<Arena />);
+    const expected = new URLSearchParams(window.location.search);
+    for (const [label, key, value] of [
+      ['Try Everyone', 'reach', 'all'],
+      ['Expand timeframe', 'timeframe', 'this_week'],
+      ['Clear topic', 'tag', ''],
+    ]) {
+      fireEvent.click(screen.getByRole('button', { name: label }));
+      expected.set(key, value);
+      expect(new URLSearchParams(window.location.search).toString()).toBe(expected.toString());
+    }
+    expect(useHotStore.getState()).toMatchObject({
+      reach: REACH.ALL,
+      timeframe: TIMEFRAME.THIS_WEEK,
+      hasUserSetReach: true,
+    });
+  });
+
+  it('does not offer a wider timeframe for popular people', () => {
+    window.history.replaceState(null, '', '/arena?content=people&ranking=popular&tag=design');
+    render(<Arena />);
+    expect(screen.getByRole('button', { name: 'Clear topic' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Expand timeframe' })).not.toBeInTheDocument();
   });
 
   it('keeps an explicitly selected network reach for a small network', () => {

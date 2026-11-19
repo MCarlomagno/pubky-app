@@ -15,7 +15,6 @@ import { useAuthStore } from '@/stores/auth/auth.store';
 import { AwardCard } from './AwardCard';
 import { AwardDetails } from './AwardDetails';
 import { AwardGivenDetails } from './AwardGivenDetails';
-import { AwardRecipient } from './AwardRecipient';
 import styles from './Awards.module.css';
 import { AwardSeen } from './AwardSeen';
 import type { AwardStatusState } from './AwardStatusRows';
@@ -244,7 +243,7 @@ export function AwardsContent({
               if (!items.length && !showEmptyRecognition) return null;
               return (
                 <section key={source}>
-                  <div className="sm:p-6">
+                  <div className="p-6">
                     <Heading level={2} size="lg" className="font-medium text-muted-foreground">
                       {source === 'arena' ? 'Achievements' : 'Recognition'}
                     </Heading>
@@ -253,7 +252,7 @@ export function AwardsContent({
                     </p>
                   </div>
                   {!items.length && (
-                    <p className="text-sm text-muted-foreground sm:p-6">Did not receive any recognition awards yet.</p>
+                    <p className="p-6 text-sm text-muted-foreground">Did not receive any recognition awards yet.</p>
                   )}
                   <div className={`${styles.gallery} ${source === 'user' && tab === 'all' ? styles.galleryUser : ''}`}>
                     {items.map(({ badge, award }) => {
@@ -267,10 +266,9 @@ export function AwardsContent({
                             badge={badge.id}
                             unearned={tab === 'all' && !earnedBadgeIds.has(badge.id)}
                             {...getStatus(badge.id, award)}
+                            recipient={tab === 'awarded' ? award?.recipient : undefined}
                             onClick={() => select({ badge: badge.id, award })}
-                          >
-                            {tab === 'awarded' && award && <AwardRecipient user={award.recipient} />}
-                          </AwardCard>
+                          />
                         </AwardSeen>
                       );
                     })}
@@ -280,7 +278,7 @@ export function AwardsContent({
             })}
             {tab === 'collection' && hiddenAwards.length > 0 && (
               <section aria-label="Hidden awards">
-                <Label asChild className="text-xs font-medium tracking-wide text-muted-foreground uppercase sm:p-6">
+                <Label asChild className="p-6 text-xs font-medium tracking-wide text-muted-foreground uppercase">
                   <p>HIDDEN</p>
                 </Label>
                 <div className={styles.gallery}>
@@ -302,7 +300,7 @@ export function AwardsContent({
             tab !== 'all' &&
             !isEmptyGivenState &&
             (tab === 'awarded' ? !!currentUser : !awards.isOwn && !currentUser) && (
-              <div className="space-y-2 text-center text-base leading-6 text-muted-foreground sm:p-6">
+              <div className="space-y-2 p-6 text-center text-base leading-6 text-muted-foreground">
                 {awards.isOwn
                   ? tab !== 'collection' && (
                       <>

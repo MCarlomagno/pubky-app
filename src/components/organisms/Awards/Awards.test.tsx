@@ -165,7 +165,8 @@ describe('awards UI', () => {
     expect(screen.getByText('(2 remaining)').parentElement).toHaveTextContent(
       'You can give 3 awards each week (2 remaining).',
     );
-    expect(screen.getByText('To Alex')).toBeInTheDocument();
+    expect(screen.getByText('Given to Alex')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Given', { exact: true })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Made It Click' }));
     expect(screen.getByText('Awarded to')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
@@ -434,7 +435,7 @@ it('shows received and given status together for an issued award', () => {
   render(<AwardsPage />);
 
   const card = within(screen.getByRole('button', { name: 'Made It Click' }));
-  expect(card.getByLabelText('Given')).toBeInTheDocument();
+  expect(card.getByLabelText('Given to Alex')).toBeInTheDocument();
   expect(card.getByLabelText('Earned')).toHaveClass('text-brand');
   expect(card.getByText('Not wearing')).toHaveClass('text-input');
 });

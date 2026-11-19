@@ -165,7 +165,7 @@ export function AwardDetails({
             <AwardStatusRows badge={badge} {...statusSummary} layout="inline" />
           </div>
         </Card>
-        <Container display="grid" className="gap-4">
+        <Container display="grid" className="gap-4 px-6 sm:px-0">
           {!award && (
             <div className="min-w-0 text-sm wrap-break-word">
               <p className="mb-1 text-xs font-semibold text-muted-foreground">HOW TO EARN</p>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { useArenaPostResults } from '@/hooks/useArenaPostResults/useArenaPostResults';
 import { useHotTags } from '@/hooks/useHotTags/useHotTags';
 import { useViewportObserver } from '@/hooks/useViewportObserver/useViewportObserver';
@@ -21,7 +21,12 @@ import { ArenaFloor } from './ArenaFloor';
 import { ArenaPostDialog } from './ArenaPostDialog';
 import { ArenaStage } from './ArenaStage';
 
-type VisualProps = { timeframe: ArenaSnapshotTimeframe; reach: ArenaReach; selectedTopic?: string | null };
+type VisualProps = {
+  timeframe: ArenaSnapshotTimeframe;
+  reach: ArenaReach;
+  selectedTopic?: string | null;
+  emptyState: ReactNode;
+};
 
 function ConversationFloor({
   ideas,
@@ -67,6 +72,7 @@ function MostDiscussed({
   reach,
   topic,
   topics,
+  emptyState,
 }: VisualProps & {
   topic: ArenaTopicFilter;
   topics: NexusHotTag[];
@@ -87,6 +93,7 @@ function MostDiscussed({
       loading={results.preparingCandidates}
       error={Boolean(results.error || results.streamError)}
       empty={!results.ranked.length}
+      emptyState={emptyState}
       retry={() => void results.refresh()}
       loadingFallback={<ArenaDashboardVisualsSkeleton />}
     >
@@ -100,7 +107,7 @@ function MostDiscussed({
   );
 }
 
-function MostDiscussedCard({ timeframe, reach, selectedTopic }: VisualProps) {
+function MostDiscussedCard({ timeframe, reach, selectedTopic, emptyState }: VisualProps) {
   const topics = useHotTags({
     timeframe,
     reach: ARENA_REACH_OPTIONS.find((option) => option.value === reach)?.hotReach,
@@ -122,6 +129,7 @@ function MostDiscussedCard({ timeframe, reach, selectedTopic }: VisualProps) {
           reach={reach}
           topic={topic}
           topics={topics.rawTags}
+          emptyState={emptyState}
         />
       </div>
     </ArenaDashboardCard>
@@ -132,6 +140,7 @@ export function ArenaDashboardVisuals({
   timeframe,
   reach,
   topic,
+  emptyState,
 }: Omit<VisualProps, 'selectedTopic'> & { topic?: string | null }) {
   const { ref, isVisible } = useViewportObserver();
   const [activated, setActivated] = useState(false);
@@ -147,6 +156,7 @@ export function ArenaDashboardVisuals({
           timeframe={timeframe}
           reach={reach}
           selectedTopic={topic}
+          emptyState={emptyState}
         />
       ) : (
         <ArenaDashboardCard

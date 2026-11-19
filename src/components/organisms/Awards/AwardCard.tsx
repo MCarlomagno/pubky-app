@@ -11,14 +11,14 @@ export function AwardCard({
   given = false,
   unearned = false,
   onClick,
-  children,
+  recipient,
 }: {
   badge: BadgeId;
   status?: AwardStatusState['status'];
   given?: boolean;
   unearned?: boolean;
   onClick: () => void;
-  children?: React.ReactNode;
+  recipient?: string;
 }) {
   const definition = badgeById(badge);
   const statusId = useId();
@@ -32,8 +32,7 @@ export function AwardCard({
     >
       <AwardArt badge={badge} size={168} unearned={unearned} hidden={status === 'hidden'} />
       <span className="relative z-10 text-center text-lg font-bold">{definition.name}</span>
-      <AwardStatusRows id={statusId} badge={badge} status={status} given={given} />
-      {children}
+      <AwardStatusRows id={statusId} badge={badge} status={status} given={given} recipient={recipient} />
     </button>
   );
 }

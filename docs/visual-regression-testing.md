@@ -12,6 +12,7 @@ interaction tests for those).
   below).
 - Run: `npm run test:vrt`. Update baselines: `npm run test:vrt:regenerate-baseline`.
 - Orphan check: `npm run test:vrt:check-baselines` (also in Code Quality CI).
+  This checks all of `src`, including colocated component suites such as Arena and Awards.
 - Baselines: `__screenshots__/<file>/<name>-<browser>-<platform>.png`, one per
   browser × platform: chromium and firefox on darwin and linux, webkit on darwin
   only. Nobody browses with WebKit on Linux, so `vitest.config.ts` omits the
@@ -44,8 +45,11 @@ data dependency (store/hook/fetch/router) so the pixels are deterministic.
 Captures are dark by default. Pass `theme: 'light'` to capture the light
 theme (the harness sets the `.dark` or `.light` class on `<html>` per render,
 exactly as next-themes does, so `dark:` and `light:` utilities apply). Light coverage is deliberately limited to a few core
-signed-in surfaces — Home feed, Hot and the own-profile posts tab, desktop + mobile,
-named `<surface>-light-<viewport>` — not a duplicate of every dark baseline.
+signed-in surfaces — Home feed, Hot and the own-profile posts tab, plus two screens the social v1 migration added (the
+`/settings/edit` migration note and the database version-conflict screen), desktop + mobile,
+named `<surface>-light-<viewport>` — not a duplicate of every dark baseline. A surface `ThemeProvider` forces dark (a
+signed-out route, or no one signed in) gets no light capture: it would show a theme no one sees. That is why the
+`/migration` states are captured dark only.
 
 ## Capture dimensions
 
@@ -142,6 +146,10 @@ those baselines, delete the PNGs first so they are regenerated from scratch.
   chrome change under the 0.1% tolerance (one 48px icon button, one sidebar
   row) does not fail existing baselines and `--update` does not rewrite them;
   delete the affected PNGs so they are regenerated with the new chrome.
+- **Arena awards** — `vrt.setup.ts` also settles `useAwards` to an empty snapshot
+  and `useAwardNotificationCount` to `0`. This prevents shared profile/post chrome
+  from polling the live awards service or capturing a transient count spinner.
+  The Awards suite overrides that default with its populated fixture.
 - **Pubky Passport and popups** — "Continue with Google" renders only once
   `usePassportEligibility` resolves `enabled`, which needs an HTTPS page, so the
   real hook never enables it on the http VRT server. `vrt.setup.ts` mocks it to
@@ -287,6 +295,10 @@ job per OS × browser (`ubuntu-latest` × chromium, firefox; `macos-latest` ×
 chromium, firefox, webkit), merges every job's `*-<browser>-<platform>.png`
 artifact, then commits the combined result. `vrt.yml` uses the same matrix for
 the checks.
+
+The upload, overlay and commit steps include every `src/**/__screenshots__` directory,
+preserving its path relative to `src`. Component baselines are included alongside
+the page suites in `src/test/vrt`; otherwise their updates would be discarded after capture.
 
 Linux jobs run inside the official Playwright image
 (`mcr.microsoft.com/playwright:v<version>-noble`, resolved from the `playwright`

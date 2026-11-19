@@ -78,8 +78,8 @@ export function useArenaPostImages(ideas: ArenaImageInput[]) {
             type: file.content_type,
             name: file.name,
             urls: {
-              main: FileController.getFileUrl({ fileId: file.id, variant: FileVariant.MAIN }),
-              feed: FileController.getFileUrl({ fileId: file.id, variant: FileVariant.FEED }),
+              main: FileController.getFileUrl({ fileId: file.id, uri, variant: FileVariant.MAIN }),
+              feed: FileController.getFileUrl({ fileId: file.id, uri, variant: FileVariant.FEED }),
             },
           };
           const image = imageFromLocalAttachment(attachment);

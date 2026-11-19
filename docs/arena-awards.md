@@ -34,6 +34,12 @@ Unearned achievement details show verified progress below the criteria for the o
 
 The gallery uses an All / Earned / Given segmented pill, with the selected view retained in the URL. It sits beside the main tabs on desktop and above the gallery on mobile. Detail back buttons use the matching view label and return to that view.
 
+Given award cards combine the gift status and recipient into one sentence, “Given to [name]”, with natural wrapping for long names.
+
+Gallery section headings, descriptions and supporting copy retain 24px padding on mobile as well as desktop.
+
+Award detail instructions, metadata and achievement progress use 24px horizontal padding on phones, aligning with the title and description.
+
 Gallery cards show stacked Earned and Wearing rows for achievements, and Earned, Wearing and Given rows for recognition. Active rows use brand green; inactive rows read Not earned yet, Not wearing, and Not given, with icons and labels in the darker input color. Details reuse these statuses in one centered horizontal row below the description, wrapping only when space is limited, replacing the separate Status field and unearned subtitle. Given details retain the sender’s overview status, while the receipt metadata identifies its recipient. Hide uses an outline button. Hidden awards show artwork at 50% opacity and a matching eye-off Hidden status in the destructive color after Not wearing. Metadata items are centered with a fixed gap and wrap without distributing extra space.
 
 ## Storage and authorization
@@ -47,6 +53,8 @@ Award observation is shared by `AwardCoordinator` (ADR-0008): one 60-second poll
 Award writes use a per-account Web Lock across tabs, with a same-tab queue fallback when Web Locks are unavailable. Pending-command transitions and removal are atomic and conditional on the command ID, so a delayed retry cannot overwrite or delete a newer action. Cached snapshots carry an optional local generation field; reads capture it before network IO and cannot replace a newer save, including read-state changes that do not increment the ledger's choice revision. Lower choice revisions are also rejected. This adds no index, schema version, database reset or server field. Subscriber generations separately reject reads started before or during a successful action. Browsers without Web Locks retain queue/cache protections but cannot serialize homeserver mirrors across tabs.
 
 User-owned homeserver namespace: `/pub/pubky.app/awards/arena/v1/`.
+
+Social v1 compatibility: Arena's custom award command and receipt namespace remains stable. It is not a legacy social object and is not moved by the social migrator; changing it would strand published commands and receipt mirrors. The existing legacy capability continues to authorize these custom files. The compliance gate allows this one existing namespace explicitly. Activity verification uses the current Nexus API and accepts both legacy and Social v1 post references, including versioned references.
 
 - `commands/<uuid>.json`: versioned exact intent (recognize, choose, check, seen), with timestamp and ID.
 - `issued/<receipt-id>.json`: issuer's copy of the Arena-verified user receipt.

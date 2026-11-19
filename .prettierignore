@@ -10,10 +10,12 @@ build/
 
 # Coverage
 coverage/
+.vitest-attachments/
 
 # Cache
 .eslintcache
 .turbo
+.vercel/
 
 # Logs
 *.log

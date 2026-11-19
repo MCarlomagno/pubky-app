@@ -110,8 +110,8 @@ jobs:
           STAGING="${RUNNER_TEMP}/vrt-baselines"
           rm -rf "$STAGING"
           mkdir -p "$STAGING"
-          find src/test/vrt -name "*-${{ matrix.browser }}-${PLATFORM_SUFFIX}.png" | while IFS= read -r file; do
-            rel="${file#src/test/vrt/}"
+          find src -path "*/__screenshots__/*-${{ matrix.browser }}-${PLATFORM_SUFFIX}.png" | while IFS= read -r file; do
+            rel="${file#src/}"
             dest="${STAGING}/${rel}"
             mkdir -p "$(dirname "$dest")"
             cp "$file" "$dest"
@@ -177,14 +177,14 @@ jobs:
           merge-multiple: true
 
       - name: Overlay baselines
-        run: rsync -a "${{ runner.temp }}/vrt-baselines/" src/test/vrt/
+        run: rsync -a "${{ runner.temp }}/vrt-baselines/" src/
 
       - name: Collect changed baseline files
         id: changes
         run: |
           FILE_LIST="${RUNNER_TEMP}/vrt-baseline-files.txt"
 
-          find src/test/vrt -path '*/__screenshots__/*.png' -print0 | xargs -0 git add --
+          find src -path '*/__screenshots__/*.png' -print0 | xargs -0 git add --
           git diff --staged --name-only > "$FILE_LIST"
 
           if [ ! -s "$FILE_LIST" ]; then

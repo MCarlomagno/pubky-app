@@ -55,8 +55,7 @@ export function useProfileStats(userId: string, options?: UseProfileStatsOptions
     posts: actualPostsCount,
     replies: repliesCount,
     collections: collectionsCount,
-    awards: awards.state?.awards.filter((award) => isAwardVisible(awards.state?.choices[award.id]))
-      .length,
+    awards: awards.state?.awards.filter((award) => isAwardVisible(awards.state?.choices[award.id])).length,
     followers: userCounts?.followers ?? 0,
     following: userCounts?.following ?? 0,
     friends: userCounts?.friends ?? 0,

@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
+import { buildUri } from 'pubky-social-specs';
+import { fakeOwner } from 'pubky-social-specs/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AwardCommand } from '@/libs/awards/awards';
 import { AwardLedger } from './ledger';
@@ -13,8 +15,8 @@ vi.mock('@synonymdev/pubky', () => ({
 vi.mock('@/libs/error/error.factories', () => ({
   Err: { client: (_: string, message: string) => ({ message }), server: (_: string, message: string) => ({ message }) },
 }));
-const user = 'a'.repeat(52),
-  recipient = 'b'.repeat(52);
+const user = fakeOwner(1),
+  recipient = fakeOwner(2);
 const uri = (owner: string, id: string) => `pubky://${owner}/pub/pubky.app/posts/${id}`;
 let ledger: AwardLedger;
 beforeEach(() => {
@@ -104,6 +106,48 @@ describe('homeserver proof', () => {
   });
 });
 describe('eligibility verification', () => {
+  it.each(['reference', 'version', 'unrelated namespace', 'private post', 'invalid version'])(
+    'validates a Social v1 %s against the requested post',
+    async (form) => {
+      const postId = '0035QZPT4QG00';
+      const reference = buildUri(recipient, 'post', postId);
+      const sourceUri =
+        form === 'version'
+          ? `${reference}/0035QZPT4QG02.json`
+          : form === 'unrelated namespace'
+            ? `pubky://${recipient}/pub/other/posts/${postId}`
+            : form === 'private post'
+              ? reference.replace('/pub/', '/priv/')
+              : form === 'invalid version'
+                ? `${reference}/0035QZPT4QG01.json`
+                : reference;
+      const fetcher = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            details: { author: recipient, uri: sourceUri, content: 'A contribution', kind: 'note' },
+          }),
+        ),
+      );
+      vi.stubGlobal('fetch', fetcher);
+      const result = verifyRecognition(user, {
+        version: 1,
+        id: randomUUID(),
+        createdAt: Date.now(),
+        action: 'recognize',
+        postId: `${recipient}:${postId}`,
+        recognition: { badge: 'good-sport', reason: 'Constructive disagreement.', artifact: '' },
+      });
+      if (!['reference', 'version'].includes(form)) {
+        await expect(result).rejects.toMatchObject({ message: 'The contribution is no longer available.' });
+      } else {
+        await expect(result).resolves.toEqual([
+          expect.objectContaining({ recipient, postId: `${recipient}:${postId}` }),
+        ]);
+      }
+      expect(new URL(fetcher.mock.calls[0][0]).pathname).toBe(`/v1/post/${recipient}/${postId}`);
+    },
+  );
+
   it.each([{ deleted: true, content: '' }, { content: '[DELETED]' }])(
     'rejects recognition of a deleted contribution: %j',
     async (details) => {

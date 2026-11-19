@@ -18,8 +18,8 @@ export const badges = [
     source: 'arena',
     description: 'You gave people something to talk about.',
     unearnedDescription: 'Give people something to talk about.',
-    criteria: 'Receive replies from 5 different people on one original post.',
-    achievement: 'You received replies from 5 different people on one original post.',
+    criteria: 'Receive replies from 5 different people on one of your original posts.',
+    achievement: 'You received replies from 5 different people on one of your original posts.',
   },
   {
     id: 'explorer',

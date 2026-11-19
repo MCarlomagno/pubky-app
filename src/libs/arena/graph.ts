@@ -1,8 +1,10 @@
+import { buildUri, ValidationError } from 'pubky-social-specs';
 import type { UserStreamUser } from '@/hooks/useUserStream/useUserStream.types';
 import type { NexusGraph } from '@/libs/graph/graph.types';
 import type { SocialGraphVisualEdge } from '@/libs/graph/graph.utils';
 import { streamToGraph } from '@/libs/graph/streamToGraph';
 import { canonicalizeTagLabel } from '@/libs/utils/utils';
+import { parseCompositeId } from '@/models/models.utils';
 import type { GraphNodeAnnotation } from '@/organisms/SocialGraph/SocialGraph.types';
 import type { RankedArenaIdea } from './arena';
 import type { ArenaPeopleMetric, ArenaPerson } from './people';
@@ -40,8 +42,13 @@ export function arenaPostsToGraph(
 }
 
 function postUri(id: string) {
-  const separator = id.indexOf(':');
-  return `pubky://${id.slice(0, separator)}/pub/pubky.app/posts/${id.slice(separator + 1)}`;
+  const { pubky, id: postId } = parseCompositeId(id);
+  try {
+    return buildUri(pubky, 'post', postId);
+  } catch (error) {
+    if (error instanceof ValidationError) return null;
+    throw error;
+  }
 }
 
 function addFriendships(graph: ArenaGraphData, friendships: [string, string][]) {

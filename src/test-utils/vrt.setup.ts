@@ -27,6 +27,8 @@ import { cdp, server } from 'vitest/browser';
 import type { UsePassportAuthReturn } from '@/hooks/usePassportAuth/usePassportAuth.types';
 import type { PassportEligibility } from '@/hooks/usePassportEligibility/usePassportEligibility.types';
 import type { UseUnlockedListResult } from '@/hooks/useUnlockedList/useUnlockedList.types';
+import type { useAwards } from '@/hooks/useAwards/useAwards';
+import type { AwardSnapshot } from '@/libs/awards/awards';
 import { asOpaque } from '@/test-utils/type-assertions';
 
 // Stabilize cross-OS / cross-run rendering for visual snapshots.
@@ -104,7 +106,21 @@ vi.mock('next/image', () => ({
   // Forward only the props a plain <img> understands; next-specific props
   // (priority, quality, loader, placeholder, sizes, unoptimized, …) are
   // intentionally dropped so React doesn't warn about unknown DOM attributes.
-  default: ({ src, alt, width, height, fill, className, style, onLoad, onError }: Record<string, unknown>) => {
+  default: ({
+    src,
+    alt,
+    width,
+    height,
+    fill,
+    className,
+    style,
+    onLoad,
+    onError,
+    tabIndex,
+    onFocus,
+    onBlur,
+    'aria-describedby': describedBy,
+  }: Record<string, unknown>) => {
     // Static imports resolve to `{ src, width, height }`; string srcs pass through.
     const resolvedSrc = typeof src === 'object' && src !== null ? (src as { src: string }).src : src;
     // `fill` makes next/image absolutely cover its positioned parent. Like the
@@ -118,6 +134,10 @@ vi.mock('next/image', () => ({
       width: fill ? undefined : width,
       height: fill ? undefined : height,
       className,
+      tabIndex,
+      onFocus,
+      onBlur,
+      'aria-describedby': describedBy,
       // Media layouts rely on natural dimensions and error fallbacks.
       onLoad,
       onError,
@@ -138,6 +158,43 @@ vi.mock('next/image', () => ({
 vi.mock('@/hooks/useUnlockedList/useUnlockedList', () => {
   const settled: UseUnlockedListResult = { items: [], count: 0, isLoading: false, isError: false };
   return { useUnlockedList: (): UseUnlockedListResult => settled };
+});
+
+// Awards appear in shared chrome and post headers throughout Arena. Keep those
+// reads settled and offline, just like Unlocked above; the Awards suite supplies
+// its own populated fixture. A live coordinator would race screenshots against
+// a network request and leave the profile count spinning on the VRT server.
+vi.mock('@/hooks/useAwards/useAwards', () => {
+  const state: AwardSnapshot = {
+    awards: [],
+    issued: [],
+    choices: {},
+    worn: [],
+    revision: 0,
+    remaining: 1,
+    resetsAt: 1800000000000,
+    checkedAt: null,
+  };
+  function useMockAwards(): ReturnType<typeof useAwards> {
+    return {
+      state,
+      choiceLoading: undefined,
+      canCheck: true,
+      error: '',
+      busy: false,
+      pending: false,
+      isOwn: false,
+      refresh: async () => {},
+      dismissNotification: async () => false,
+      markSeen: async () => false,
+      choose: async () => false,
+      commit: async () => false,
+      check: async () => false,
+      retry: async () => false,
+      discard: async () => false,
+    };
+  }
+  return { useAwards: useMockAwards, useAwardNotificationCount: () => 0 };
 });
 
 // 2d. Pubky Passport ("Continue with Google") renders as in production but

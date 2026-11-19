@@ -20,7 +20,7 @@ describe('tag attribution on selected posts', () => {
       { id: 'b', count: 1 },
     ]);
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith('v0/post/author/post/tags?limit_tags=100&limit_taggers=100&skip_tags=0');
+    expect(request).toHaveBeenCalledWith('v1/post/author/post/tags?limit_tags=100&limit_taggers=100&skip_tags=0');
   });
   it('paginates tags and taggers instead of counting the capped sample as complete', async () => {
     const ids = Array.from({ length: 101 }, (_, i) => `person-${i}`);
@@ -35,10 +35,10 @@ describe('tag attribution on selected posts', () => {
     expect(result?.find(({ id }) => id === 'a')?.count).toBe(100);
     expect(result?.find(({ id }) => id === 'person-100')?.count).toBe(1);
     expect(request.mock.calls.map(([path]) => path)).toEqual([
-      'v0/post/author/post/tags?limit_tags=100&limit_taggers=100&skip_tags=0',
-      'v0/post/author/post/tags?limit_tags=100&limit_taggers=100&skip_tags=100',
-      'v0/post/author/post/taggers/a%2Fb%20%26%20c?limit=100&skip=0',
-      'v0/post/author/post/taggers/a%2Fb%20%26%20c?limit=100&skip=100',
+      'v1/post/author/post/tags?limit_tags=100&limit_taggers=100&skip_tags=0',
+      'v1/post/author/post/tags?limit_tags=100&limit_taggers=100&skip_tags=100',
+      'v1/post/author/post/taggers/a%2Fb%20%26%20c?limit=100&skip=0',
+      'v1/post/author/post/taggers/a%2Fb%20%26%20c?limit=100&skip=100',
     ]);
   });
   it.each([[], [tag('one', ['a'])], [tag('one', ['a', 'b']), tag('one', ['a'])], { malformed: true }])(

@@ -6,10 +6,12 @@ import type { useArenaSnapshot } from '@/hooks/useArenaSnapshot/useArenaSnapshot
 import type { useHotTags } from '@/hooks/useHotTags/useHotTags';
 import type { ArenaIdea } from '@/libs/arena/arena';
 import type { ArenaSnapshotIdea } from '@/libs/arena/dashboard';
+import { REACH } from '@/stores/home/home.types';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { ArenaDashboard } from './ArenaDashboard';
 
 const mocks = vi.hoisted(() => ({
+  search: '',
   weekly: vi.fn<typeof useArenaSnapshot>(),
   people: vi.fn<typeof useArenaPeople>(),
   topics: vi.fn<typeof useHotTags>(),
@@ -21,7 +23,10 @@ const mocks = vi.hoisted(() => ({
   blurred: false,
   localIdeas: [] as ArenaIdea[],
 }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: mocks.push }),
+  useSearchParams: () => new URLSearchParams(mocks.search),
+}));
 vi.mock('@/hooks/useFollowUser/useFollowUser', () => ({
   useFollowUser: () => ({ toggleFollow: mocks.toggleFollow, isUserLoading: () => false }),
 }));
@@ -74,6 +79,7 @@ vi.mock('./useArenaPostImages', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.search = '';
   mocks.hasPost = false;
   mocks.blurred = false;
   mocks.localIdeas = [];
@@ -88,6 +94,33 @@ beforeEach(() => {
 });
 
 describe('ArenaDashboard', () => {
+  it.each([
+    ['Try Everyone', 'reach', 'all'],
+    ['Expand timeframe', 'timeframe', 'this_week'],
+    ['Clear topic', 'tag', ''],
+  ])('recovers empty rankings with %s while preserving the other filters', (label, key, value) => {
+    mocks.search = 'tab=dashboard&view=graph&ranking=replies&content=images&reach=friends&timeframe=today&tag=design';
+    render(<ArenaDashboard reach={REACH.FRIENDS} timeframe={TIMEFRAME.TODAY} topic="design" />);
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'Most popular post' })).getByRole('button', { name: label }),
+    );
+    const [url, options] = mocks.push.mock.calls[0];
+    const expected = new URLSearchParams(mocks.search);
+    expected.set(key, value);
+    expect(Object.fromEntries(new URL(url, 'http://localhost').searchParams)).toEqual(Object.fromEntries(expected));
+    expect(options).toEqual({ scroll: false });
+  });
+
+  it('only offers actions that affect each card', () => {
+    render(<ArenaDashboard reach={REACH.FRIENDS} timeframe={TIMEFRAME.THIS_MONTH} topic="design" />);
+    const gems = within(screen.getByRole('region', { name: 'Undiscovered gems' }));
+    expect(gems.getByRole('button', { name: 'Clear topic' })).toBeInTheDocument();
+    expect(gems.queryByRole('button', { name: 'Try Everyone' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Expand timeframe' })).not.toBeInTheDocument();
+    const people = within(screen.getByRole('region', { name: 'Popular design friends' }));
+    expect(people.getByRole('button', { name: 'Try Everyone' })).toBeInTheDocument();
+  });
+
   it.each([
     ['Most popular post', 'Replies add 4 points, Reposts 3, Each unique tag 1.'],
     ['Hot topics', 'Tags ranked by the number of tagged posts in the selected period.'],

@@ -35,7 +35,7 @@ export function ArenaPeopleFloor({
   loading?: boolean;
   selectedId?: string;
   onSelect: (id: string) => void;
-  onExpand: (id: string) => void;
+  onExpand: (id: string, trigger: HTMLElement) => void;
 }) {
   const reduceMotion = useReducedMotion();
   const visible = loading
@@ -150,7 +150,7 @@ export function ArenaPeopleFloor({
                       className={cn(styles.awardIcon, styles.personPost, styles.personAction)}
                       aria-label={`Open most popular post by ${name}`}
                       title="See most popular post"
-                      onClick={() => onExpand(user.id)}
+                      onClick={(event) => onExpand(user.id, event.currentTarget)}
                     >
                       <StickyNote className="size-4" aria-hidden="true" />
                     </Button>

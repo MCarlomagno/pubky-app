@@ -77,7 +77,13 @@ beforeEach(() => {
 });
 
 it('defers data work until the row approaches the viewport and keeps the drilldown scoped', () => {
-  const { rerender } = render(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_MONTH} reach={REACH.FRIENDS} />);
+  const { rerender } = render(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_MONTH}
+      reach={REACH.FRIENDS}
+    />,
+  );
   expect(mocks.results).not.toHaveBeenCalled();
   expect(mocks.topics).not.toHaveBeenCalled();
   expect(screen.getByRole('status', { name: 'Loading conversation starters' })).toBeInTheDocument();
@@ -91,7 +97,13 @@ it('defers data work until the row approaches the viewport and keeps the drilldo
     expect.stringContaining('view=arena'),
   );
   mocks.visible = true;
-  rerender(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_MONTH} reach={REACH.FRIENDS} />);
+  rerender(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_MONTH}
+      reach={REACH.FRIENDS}
+    />,
+  );
   expect(mocks.results).toHaveBeenCalledWith(
     expect.objectContaining({
       topic: null,
@@ -112,7 +124,13 @@ it('defers data work until the row approaches the viewport and keeps the drilldo
 
 it('renders three posts ranked by replies using moderated local content and opens the selected post', () => {
   mocks.visible = true;
-  render(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_WEEK} reach={REACH.ALL} />);
+  render(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_WEEK}
+      reach={REACH.ALL}
+    />,
+  );
   expect(screen.getByTestId('stage')).toHaveAttribute('data-compact', 'true');
   const props = mocks.floor.mock.lastCall![0];
   expect(props.renderLimit).toBe(3);
@@ -125,7 +143,12 @@ it('renders three posts ranked by replies using moderated local content and open
 it('follows the Leaderboard tag, including All, in the heading, preview and More link', () => {
   mocks.visible = true;
   const { rerender } = render(
-    <ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_WEEK} reach={REACH.FRIENDS} topic="writing" />,
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_WEEK}
+      reach={REACH.FRIENDS}
+      topic="writing"
+    />,
   );
   expect(screen.getByRole('heading', { name: 'Conversation starters in #writing' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Choose tag' })).not.toBeInTheDocument();
@@ -135,7 +158,14 @@ it('follows the Leaderboard tag, including All, in the heading, preview and More
     'href',
     expect.stringContaining('tag=writing'),
   );
-  rerender(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_WEEK} reach={REACH.FRIENDS} topic={null} />);
+  rerender(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_WEEK}
+      reach={REACH.FRIENDS}
+      topic={null}
+    />,
+  );
   expect(screen.getByRole('heading', { name: 'Conversation starters' })).toBeInTheDocument();
   expect(mocks.results).toHaveBeenLastCalledWith(expect.objectContaining({ topic: null }));
   expect(mocks.floor.mock.lastCall![0].topic).toBeNull();
@@ -143,7 +173,14 @@ it('follows the Leaderboard tag, including All, in the heading, preview and More
     'href',
     expect.stringMatching(/tag=$/),
   );
-  rerender(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_MONTH} reach={REACH.ALL} topic={null} />);
+  rerender(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_MONTH}
+      reach={REACH.ALL}
+      topic={null}
+    />,
+  );
   expect(mocks.results).toHaveBeenLastCalledWith(
     expect.objectContaining({
       topic: null,
@@ -157,17 +194,37 @@ it('loads All posts without waiting for hot-topic suggestions and does not switc
   mocks.visible = true;
   const loadedTopics = mocks.topics();
   mocks.topics.mockReturnValue({ ...loadedTopics, rawTags: [], isLoading: true });
-  const { rerender } = render(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_WEEK} reach={REACH.ALL} topic={null} />);
+  const { rerender } = render(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_WEEK}
+      reach={REACH.ALL}
+      topic={null}
+    />,
+  );
   expect(mocks.results).toHaveBeenLastCalledWith(expect.objectContaining({ topic: null }));
   mocks.topics.mockReturnValue(loadedTopics);
-  rerender(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_WEEK} reach={REACH.ALL} topic={null} />);
+  rerender(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_WEEK}
+      reach={REACH.ALL}
+      topic={null}
+    />,
+  );
   expect(mocks.results).toHaveBeenLastCalledWith(expect.objectContaining({ topic: null }));
 });
 
 it('keeps the three-card preview skeleton until the post candidates arrive', () => {
   mocks.visible = true;
   mocks.results.mockReturnValue({ ...mocks.results(), preparingCandidates: true, ranked: [] });
-  render(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_WEEK} reach={REACH.ALL} />);
+  render(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_WEEK}
+      reach={REACH.ALL}
+    />,
+  );
   expect(screen.getByRole('status', { name: 'Loading conversation starters' })).toBeInTheDocument();
   expect(mocks.floor).not.toHaveBeenCalled();
 });
@@ -176,13 +233,25 @@ it('uses the Leaderboard tag instead of the top global tag, even while suggestio
   mocks.visible = true;
   mocks.topics.mockReturnValue({ rawTags: [], isLoading: true, error: null, refetch: vi.fn() });
   const { rerender } = render(
-    <ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_MONTH} reach={REACH.ALL} topic="bitcoin" />,
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_MONTH}
+      reach={REACH.ALL}
+      topic="bitcoin"
+    />,
   );
   expect(mocks.results).toHaveBeenLastCalledWith(expect.objectContaining({ topic: 'bitcoin' }));
   expect(screen.getByRole('link', { name: 'Explore Arena: Conversation starters' })).toHaveAttribute(
     'href',
     expect.stringContaining('tag=bitcoin'),
   );
-  rerender(<ArenaDashboardVisuals timeframe={TIMEFRAME.THIS_MONTH} reach={REACH.ALL} topic="pubky" />);
+  rerender(
+    <ArenaDashboardVisuals
+      emptyState={<p>No conversations found for these filters.</p>}
+      timeframe={TIMEFRAME.THIS_MONTH}
+      reach={REACH.ALL}
+      topic="pubky"
+    />,
+  );
   expect(mocks.results).toHaveBeenLastCalledWith(expect.objectContaining({ topic: 'pubky' }));
 });

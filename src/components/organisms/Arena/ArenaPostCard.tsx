@@ -55,7 +55,7 @@ export function ArenaPostCard({
   topic?: ArenaTopicFilter;
   contentLabel?: string;
   lead?: string;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, trigger?: HTMLElement) => void;
   onAwards?: (user: string, postId?: string) => void;
   presentation?: 'floor' | 'cards' | 'popup' | 'summary';
   /** Clamp the rendered text without shortening the underlying preview. */
@@ -114,7 +114,7 @@ export function ArenaPostCard({
         overrideDefaults
         type="button"
         className={styles.idea}
-        onClick={() => onOpen(idea.id)}
+        onClick={(event) => onOpen(idea.id, event.currentTarget)}
         aria-haspopup="dialog"
         title="See full post"
         aria-label={`${metric === 'newest' ? 'Position' : 'Rank'} ${idea.rank}, ${name}: ${getArenaPreviewLabel(idea.preview)}. ${idea.tags} tags, ${idea.replies} replies${showAllStats ? `, ${idea.reposts} reposts, ${popularityScore} popularity points` : ''}${leading && lead ? `. ${lead}` : ''}`}

@@ -45,7 +45,6 @@ export function AwardProgress({ badge, awards }: { badge: BadgeId; awards: Retur
           </div>
         );
       })}
-      <p className="text-xs text-muted-foreground">Based on your latest activity check.</p>
     </div>
   );
 }
