@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort } from 'pubky-app-specs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TIMELINE_FEED_VARIANT } from '@/config/feed';
 import { NEXUS_STREAM_MAX_LIMIT } from '@/config/nexus';
@@ -257,10 +258,10 @@ describe('TimelineFeed', () => {
       name: 'Test Feed',
       tags: ['all'],
       domain_tags: [],
-      reach: 'all',
-      sort: 'recent',
+      reach: PubkyAppFeedReach.All,
+      sort: PubkyAppFeedSort.Recent,
       content: null,
-      layout: 'columns',
+      layout: PubkyAppFeedLayout.Columns,
       created_at: 0,
       updated_at: 0,
     });

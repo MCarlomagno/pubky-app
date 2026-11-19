@@ -26,7 +26,7 @@ export enum ErrorService {
   Shop = 'shop',
   Exchangerate = 'exchangerate',
   Chatwoot = 'chatwoot',
-  SocialSpecs = 'pubky-social-specs',
+  PubkyAppSpecs = 'pubky-app-specs',
   Local = 'local', // Client-side operations
   NextJsServer = 'nextjs-server', // Server-side operations
 }

@@ -1,29 +1,29 @@
 /**
  * User/Profile-related configuration constants
- * These values are based on pubky-social-specs
+ * These values are based on pubky-app-specs
  */
 
-import { limits } from 'pubky-social-specs';
+import validationLimits from 'pubky-app-specs/validationLimits.json';
 
 export { getProfileLocalEditTtlMs } from '@/libs/runtime-config/runtime-config';
 
 /** Minimum character length for user name */
-export const USER_NAME_MIN_LENGTH = limits.userNameMinLength;
+export const USER_NAME_MIN_LENGTH = validationLimits.userNameMinLength;
 
 /** Maximum character length for user name */
-export const USER_NAME_MAX_LENGTH = limits.userNameMaxLength;
+export const USER_NAME_MAX_LENGTH = validationLimits.userNameMaxLength;
 
 /** Maximum character length for user bio */
-export const USER_BIO_MAX_LENGTH = limits.userBioMaxLength;
+export const USER_BIO_MAX_LENGTH = validationLimits.userBioMaxLength;
 
 /** Maximum character length for user status */
-export const USER_STATUS_MAX_LENGTH = limits.userStatusMaxLength;
+export const USER_STATUS_MAX_LENGTH = validationLimits.userStatusMaxLength;
 
 /** Maximum character length for link label */
-export const USER_LINK_LABEL_MAX_LENGTH = limits.userLinkTitleMaxLength;
+export const USER_LINK_LABEL_MAX_LENGTH = validationLimits.userLinkTitleMaxLength;
 
 /** Maximum character length for link URL */
-export const USER_LINK_URL_MAX_LENGTH = limits.userLinkUrlMaxLength;
+export const USER_LINK_URL_MAX_LENGTH = validationLimits.userLinkUrlMaxLength;
 
 /** Maximum number of links a user can have */
-export const USER_MAX_LINKS = limits.userLinksMaxCount;
+export const USER_MAX_LINKS = validationLimits.userLinksMaxCount;

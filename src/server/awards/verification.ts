@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Client, Pubky } from '@synonymdev/pubky';
-import { listPrefix, parseUri } from 'pubky-social-specs';
 import { z } from 'zod';
 import { getPkarrRelays, getTestnet } from '@/config/network';
-import { getNexusUrl, NEXUS_API_VERSION, NEXUS_STREAM_MAX_LIMIT } from '@/config/nexus';
+import { getNexusUrl, NEXUS_STREAM_MAX_LIMIT } from '@/config/nexus';
 import {
   type AchievementProgress,
   AWARD_CHECK_INTERVAL_MS,
@@ -21,7 +20,7 @@ import { ErrorService } from '@/libs/error/error.types';
 import { isPostDeleted } from '@/libs/utils/utils';
 import { parseCompositeId } from '@/models/models.utils';
 import { readResponseBody } from '@/services/nextjs/nextjs.utils';
-import { type NexusPostWire, type NexusUserCounts } from '@/services/nexus/nexus.types';
+import { type NexusPost, type NexusUserCounts } from '@/services/nexus/nexus.types';
 import { awardConflict, type AwardStore } from './store';
 
 let pubky: Pubky | undefined;
@@ -85,23 +84,8 @@ const keyPage = z.object({
   last_post_score: z.number().finite().nullable(),
 });
 function fromUri(uri: string): string | null {
-  try {
-    const parsed = parseUri(uri);
-    if (parsed.kind === 'post' && parsed.root === 'public') return `${parsed.owner}:${parsed.id}`;
-    if (
-      parsed.kind === 'foreign' &&
-      parsed.root === 'public' &&
-      parsed.rest.length === 2 &&
-      parsed.rest[0] === 'posts' &&
-      uri === `${listPrefix(parsed.owner, 'legacy')}posts/${parsed.rest[1]}`
-    ) {
-      const id = `${parsed.owner}:${parsed.rest[1]}`;
-      return postIdSchema.safeParse(id).success ? id : null;
-    }
-  } catch {
-    // A malformed or unrelated URI cannot be evidence of a contribution.
-  }
-  return null;
+  const match = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([A-Za-z0-9_-]+)$/.exec(uri);
+  return match ? `${match[1]}:${match[2]}` : null;
 }
 async function* keyPages(source: string, user: string, signal: AbortSignal, postId?: string) {
   const query = new URLSearchParams({
@@ -116,9 +100,7 @@ async function* keyPages(source: string, user: string, signal: AbortSignal, post
   while (true) {
     signal.throwIfAborted();
     if (cursor !== undefined) query.set('start', String(cursor));
-    const parsed = keyPage.safeParse(
-      await nexus<unknown>(`${NEXUS_API_VERSION}/stream/posts/keys?${query}`, { signal }),
-    );
+    const parsed = keyPage.safeParse(await nexus<unknown>(`v0/stream/posts/keys?${query}`, { signal }));
     if (!parsed.success) throw incompleteActivity();
     const { post_keys: ids, last_post_score: next } = parsed.data;
     const more = ids.length === NEXUS_STREAM_MAX_LIMIT;
@@ -134,9 +116,9 @@ async function* keyPages(source: string, user: string, signal: AbortSignal, post
     cursor = next!;
   }
 }
-async function views(ids: string[], signal?: AbortSignal): Promise<NexusPostWire[]> {
+async function views(ids: string[], signal?: AbortSignal): Promise<NexusPost[]> {
   if (!ids.length) return [];
-  const posts = await nexus<NexusPostWire[]>(`${NEXUS_API_VERSION}/stream/posts/by_ids`, {
+  const posts = await nexus<NexusPost[]>('v0/stream/posts/by_ids', {
     signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -153,8 +135,12 @@ export async function verifyRecognition(
 ): Promise<AwardReceipt[]> {
   const [recipient, postId] = command.postId.split(':');
   if (recipient === user) throw awardConflict('You cannot recognize your own contribution.');
-  const post = await nexus<NexusPostWire>(`${NEXUS_API_VERSION}/post/${recipient}/${postId}`);
-  if (isPostDeleted(post.details) || post.details.author !== recipient || fromUri(post.details.uri) !== command.postId)
+  const post = await nexus<NexusPost>(`v0/post/${recipient}/${postId}`);
+  if (
+    isPostDeleted(post.details) ||
+    post.details.author !== recipient ||
+    post.details.uri !== `pubky://${recipient}/pub/pubky.app/posts/${postId}`
+  )
     throw awardConflict('The contribution is no longer available.');
   return [
     {
@@ -190,7 +176,7 @@ export async function verifyAutomatic(
   if (earned.size === 3) return { receipts: [], progress };
   const receipts: AwardReceipt[] = [];
   if (!earned.has('contender')) {
-    const counts = await nexus<NexusUserCounts>(`${NEXUS_API_VERSION}/user/${user}/counts`, { signal });
+    const counts = await nexus<NexusUserCounts>(`v0/user/${user}/counts`, { signal });
     if (!Number.isFinite(counts.tagged) || counts.tagged < 0) throw incompleteActivity();
     progress.contender.tags = Math.min(3, counts.tagged);
   }
@@ -211,7 +197,7 @@ export async function verifyAutomatic(
       definitionVersion: 1,
     });
   }
-  async function checkCatalyst(originals: NexusPostWire[]) {
+  async function checkCatalyst(originals: NexusPost[]) {
     // Prioritize likely qualifiers within this page; continue older pages if needed.
     const candidates = originals
       .filter((p) => p.counts.replies > progress['conversation-starter'])
@@ -236,8 +222,8 @@ export async function verifyAutomatic(
     }
   }
   const conversations = new Map<string, string[]>();
-  const cache = new Map<string, NexusPostWire>();
-  async function checkExplorer(replies: NexusPostWire[]) {
+  const cache = new Map<string, NexusPost>();
+  async function checkExplorer(replies: NexusPost[]) {
     for (const reply of replies) {
       if (earned.has('explorer')) return;
       let parent = reply.relationships.replied;
@@ -250,7 +236,7 @@ export async function verifyAutomatic(
         let root = cache.get(id);
         if (!root) {
           const { pubky, id: postId } = parseCompositeId(id);
-          root = await nexus<NexusPostWire>(`${NEXUS_API_VERSION}/post/${pubky}/${postId}`, { signal });
+          root = await nexus<NexusPost>(`v0/post/${pubky}/${postId}`, { signal });
           cache.set(id, root);
         }
         if (isPostDeleted(root.details)) break;

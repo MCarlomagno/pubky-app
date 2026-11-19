@@ -32,7 +32,6 @@ export function PostContentBase({
   mediaVariant = 'default',
 }: PostContentBaseProps) {
   const localAttachments = useLocalFilesStore((s) => s.posts[postId]);
-  const localArticleCover = useLocalFilesStore((s) => s.articleCovers[postId]);
 
   // Fetch post details for content
   const { postDetails, isLoading } = usePostDetails(postId);
@@ -47,8 +46,7 @@ export function PostContentBase({
   const hasContent = postDetails.content.trim().length > 0;
   const isBlurred = postDetails.is_blurred;
   const isArticle = postDetails.kind === 'long' && isArticleContent(postDetails.content);
-  const hasAttachments =
-    (postDetails.attachments?.length ?? 0) > 0 || (localAttachments?.length ?? 0) > 0 || Boolean(localArticleCover);
+  const hasAttachments = (postDetails.attachments?.length ?? 0) > 0 || (localAttachments?.length ?? 0) > 0;
   const isCollection = postDetails.kind === 'collection';
   // Lock detection is by the top-level `lock` URL (points at the public lock.json), not by `kind`
   // (which now holds the teaser's real type). Nexus delivers `lock` (see NexusPostDetails.lock).
@@ -81,7 +79,6 @@ export function PostContentBase({
         {...(showFullContent ? { variant: 'full' as const, postId } : {})}
         attachments={postDetails.attachments}
         localAttachments={localAttachments}
-        localCover={localArticleCover}
         {...(mediaVariant === 'cards' ? { presentation: 'cards' as const } : {})}
         className={className}
         textClassName={textClassName}

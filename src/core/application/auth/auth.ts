@@ -1,5 +1,5 @@
 import type { Session } from '@synonymdev/pubky';
-import { buildUri } from 'pubky-social-specs';
+import { userUriBuilder } from 'pubky-app-specs';
 import type { TRestoreSessionParams, TRestoreSessionResult } from '@/application/auth/auth.types';
 import { getAuthClientId } from '@/config/auth';
 import type { ActiveSessionFailure, PersistedAuth, SessionReference } from '@/libs/auth/session.types';
@@ -166,15 +166,14 @@ export class AuthApplication {
    *
    * @param params - Parameters containing the user's public key
    * @param params.pubky - The user's public key identifier
-   * @returns Promise resolving to whether the v1 profile exists; an account still on the 0.x
-   * profile alone has not passed the migration gate and reads as not signed up
+   * @returns Promise resolving to the user profile or undefined if not found
    */
   static async userIsSignedUp({ pubky }: { pubky: Pubky }): Promise<boolean> {
     try {
       // A new account has no profile.json yet: the 404 is the answer, not an error to report.
       const profile = await HomeserverService.request({
         method: HttpMethod.GET,
-        url: buildUri(pubky, 'user'),
+        url: userUriBuilder(pubky),
         notFoundAsNull: true,
       });
       return profile !== null;

@@ -1,4 +1,3 @@
-import { canonicalizeTagLabel } from '@/libs/utils/utils';
 import type { NexusTag } from '@/services/nexus/nexus.types';
 import type { TagCollectionModelSchema, TagMutation } from './tag.schema';
 
@@ -18,14 +17,10 @@ export function getTagMembership(
   return tag.taggers.length >= tag.taggers_count ? false : undefined;
 }
 
-/**
- * Mutation entries keyed by the stored label fold (`canonicalizeTagLabel`): the fold `pubky-social-specs`
- * applies when it stores a tag, so two labels are one tag here exactly when they are one tag file.
- */
 export function getTagMutationEntries(record: TagCollectionModelSchema<unknown> | null | undefined) {
   return Object.entries(record?.mutations ?? {}).map(([key, mutation]) => ({
     key,
-    label: canonicalizeTagLabel(mutation.label),
+    label: mutation.label.toLowerCase(),
     mutation,
   }));
 }
@@ -47,7 +42,7 @@ export function getViewerTagUri(
   }
   const tag =
     record?.cache?.viewerId === viewerId
-      ? record.tags.find((item) => canonicalizeTagLabel(item.label) === canonicalizeTagLabel(label))
+      ? record.tags.find((item) => item.label.toLowerCase() === label.toLowerCase())
       : undefined;
   if (tag?.relationship && tag.tag_uri) return tag.tag_uri;
   return mutation?.relationship ? mutation.uri : undefined;
@@ -59,6 +54,6 @@ export function findTagMutation(
   viewerId: string,
 ): TagMutation | undefined {
   return getTagMutationEntries(record).find(
-    (entry) => entry.label === canonicalizeTagLabel(label) && entry.mutation.viewerId === viewerId,
+    (entry) => entry.label === label.toLowerCase() && entry.mutation.viewerId === viewerId,
   )?.mutation;
 }

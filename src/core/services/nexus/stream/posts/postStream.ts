@@ -2,10 +2,9 @@ import { AuthErrorCode, ValidationErrorCode } from '@/libs/error/error.codes';
 import { Err } from '@/libs/error/error.factories';
 import { ErrorService } from '@/libs/error/error.types';
 import { buildCompositeId } from '@/models/models.utils';
-import { PostNormalizer } from '@/pipes/post/post.normalizer';
 import { createInFlightByIdsQuery } from '@/services/nexus/nexus.by-ids';
-import type { NexusPost, NexusPostsKeyStream, NexusPostWire } from '@/services/nexus/nexus.types';
-import { mapNexusResponse, queryNexus } from '@/services/nexus/nexus.utils';
+import type { NexusPostsKeyStream, NexusPostWithAttachmentMetadata } from '@/services/nexus/nexus.types';
+import { queryNexus } from '@/services/nexus/nexus.utils';
 import { searchApi } from '@/services/nexus/search/search.api';
 import type { TContentSearchResult } from '@/services/nexus/search/search.types';
 import { toSearchReachParams } from '@/services/nexus/search/search.utils';
@@ -20,7 +19,7 @@ import {
   type TStreamPostsByIdsParams,
 } from '@/services/nexus/stream/posts/postStream.types';
 
-const queryPostsByIds = createInFlightByIdsQuery<NexusPostWire>((post) =>
+const queryPostsByIds = createInFlightByIdsQuery<NexusPostWithAttachmentMetadata>((post) =>
   buildCompositeId({ pubky: post.details.author, id: post.details.id }),
 );
 
@@ -36,14 +35,16 @@ export class NexusPostStreamService {
    * Fetches posts by their IDs from Nexus API
    *
    * @param params - Parameters containing post IDs and optional viewer ID
-   * @returns Array of posts, past the read boundary (local kinds, tags with `relationship`)
+   * @returns Array of posts
    */
-  static async fetchByIds({ force, ...params }: TStreamPostsByIdsParams & { force?: boolean }): Promise<NexusPost[]> {
+  static async fetchByIds({
+    force,
+    ...params
+  }: TStreamPostsByIdsParams & { force?: boolean }): Promise<NexusPostWithAttachmentMetadata[]> {
     // Canonicalize (sorted post_ids) so identical concurrent batches share one query key and
     // coalesce in the query cache instead of racing the rate-limited by_ids endpoint (PUBKY-APP-B3).
     const { url, body } = postStreamApi.postsByIds({ ...params, post_ids: [...params.post_ids].sort() });
-    const posts = await queryPostsByIds({ url, body, force });
-    return mapNexusResponse(posts, (post) => PostNormalizer.fromNexus(post));
+    return await queryPostsByIds({ url, body, force });
   }
 
   /**
@@ -62,6 +63,7 @@ export class NexusPostStreamService {
       case StreamSource.FRIENDS:
       case StreamSource.WOT:
       case StreamSource.WOT_DOMAIN:
+      case StreamSource.BOOKMARKS:
         if (!params.viewer_id) {
           throw Err.auth(AuthErrorCode.UNAUTHORIZED, 'Sign in to see this feed', {
             service: ErrorService.Nexus,

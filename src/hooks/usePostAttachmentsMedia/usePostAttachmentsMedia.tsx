@@ -2,7 +2,8 @@
 
 import { useAttachmentsMetadata } from '@/hooks/useAttachmentsMetadata/useAttachmentsMetadata';
 import { usePostDetails } from '@/hooks/usePostDetails/usePostDetails';
-import { isArticleCoverContentType, resolveArticleCover } from '@/libs/post/articleCover';
+import { parseArticleContent } from '@/libs/post/articleContent';
+import { articleHasInlineSlotZero } from '@/libs/post/articleInlineMedia';
 import {
   categorizeAttachments,
   splitAttachmentsByMediaType,
@@ -31,26 +32,24 @@ interface UsePostAttachmentsMediaResult {
 export function usePostAttachmentsMedia(postId: string): UsePostAttachmentsMediaResult {
   const { postDetails } = usePostDetails(postId);
   const localAttachments = useLocalFilesStore((state) => state.posts[postId]);
-  const localArticleCover = useLocalFilesStore((state) => state.articleCovers[postId]);
 
-  // Articles carry inline body media in `attachments`, but only the cover is
-  // post-level media — inline media renders inside the article body, never as
-  // thumbnails or gallery items. `resolveArticleCover` says where the cover is
-  // (the envelope, or slot 0 of a 0.x article under the slot-0 rule); a 0.x slot 0
-  // is the cover only when its row says image, so its row is read like the cover's.
+  // Articles carry inline body images in `attachments`, but only the cover
+  // (slot-0 rule) is post-level media — inline images render inside the
+  // article body, never as thumbnails or gallery items.
   const isArticle = postDetails?.kind === 'long';
-  const articleCover = isArticle
-    ? resolveArticleCover({ content: postDetails.content, attachments: postDetails.attachments })
-    : null;
-  const articleCoverUri = articleCover?.cover ?? articleCover?.coverCandidate ?? null;
-  const articleUris = articleCoverUri ? [articleCoverUri] : [];
+  const articleHasCover =
+    isArticle &&
+    Boolean(postDetails.attachments?.length) &&
+    !articleHasInlineSlotZero(parseArticleContent(postDetails.content)?.body ?? '');
+  const mediaSlotCount = articleHasCover ? 1 : 0;
 
-  const remoteAttachmentUris = isArticle ? articleUris : (postDetails?.attachments ?? []);
-  const hasLocalMedia = isArticle ? Boolean(localArticleCover) : Boolean(localAttachments);
+  const remoteAttachmentUris = isArticle
+    ? (postDetails?.attachments ?? []).slice(0, mediaSlotCount)
+    : (postDetails?.attachments ?? []);
 
   const { files } = useAttachmentsMetadata({
     fileUris: remoteAttachmentUris,
-    enabled: Boolean(postDetails) && !hasLocalMedia,
+    enabled: Boolean(postDetails) && !localAttachments,
   });
 
   // Wait for the details row before resolving anything: right after a publish
@@ -59,16 +58,8 @@ export function usePostAttachmentsMedia(postId: string): UsePostAttachmentsMedia
   // media for that interim render.
   if (!postDetails) return { mediaItems: [] };
 
-  if (isArticle) {
-    // The cover is image-only (ADR-0023): a slot 0 whose row says video or PDF is no media here.
-    const mediaItems = (
-      localArticleCover ? categorizeAttachments([localArticleCover]) : splitAttachmentsByMediaType(files)
-    ).imagesAndVideos.filter((item) => isArticleCoverContentType(item.type));
-    return { mediaItems };
-  }
-
   const mediaItems = localAttachments
-    ? categorizeAttachments(localAttachments).imagesAndVideos
+    ? categorizeAttachments(isArticle ? localAttachments.slice(0, mediaSlotCount) : localAttachments).imagesAndVideos
     : splitAttachmentsByMediaType(files).imagesAndVideos;
 
   return { mediaItems };

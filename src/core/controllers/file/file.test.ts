@@ -1,8 +1,6 @@
-import { buildFile } from 'pubky-social-specs';
 import { TextEncoder } from 'util';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Pubky } from '@/models/models.types';
-import type { TFileAttachmentResult } from '@/pipes/file/file.types';
 import { FileVariant } from '@/services/nexus/file/file.types';
 
 const mockFileApplication = {
@@ -41,12 +39,14 @@ let FileController: typeof import('./file').FileController;
 // Helper functions
 const createMockFile = () => new MockFile(['file content'], 'image.png', { type: 'image/png' });
 
-/** The attachment the application prepares: the built media plus the bytes it names. */
-const createMockFileAttachment = (): TFileAttachmentResult => ({
-  media: buildFile(testPubky, { bytes: new Uint8Array([1, 2, 3]), type: 'image/png' }),
-  bytes: new Uint8Array([1, 2, 3]),
-  name: 'image.png',
-  contentType: 'image/png',
+const createMockBlobResult = () => ({
+  blob: { data: new Uint8Array([1, 2, 3]) },
+  meta: { url: 'blob-url' },
+});
+
+const createMockFileResult = () => ({
+  file: { toJson: vi.fn() },
+  meta: { url: 'file-url' },
 });
 
 const createMockMetadata = () => ({
@@ -81,7 +81,9 @@ describe('FileController', () => {
   describe('commitCreate', () => {
     it('normalizes file and uploads it', async () => {
       const file = createMockFile();
-      const fileAttachment = createMockFileAttachment();
+      const blobResult = createMockBlobResult();
+      const fileResult = createMockFileResult();
+      const fileAttachment = { blobResult, fileResult };
 
       mockFileApplication.toFileAttachment.mockResolvedValue(fileAttachment);
       mockFileApplication.commitCreate.mockResolvedValue(undefined);
@@ -90,7 +92,7 @@ describe('FileController', () => {
 
       expect(mockFileApplication.toFileAttachment).toHaveBeenCalledWith({ file, pubky: testPubky });
       expect(mockFileApplication.commitCreate).toHaveBeenCalledWith({ fileAttachments: [fileAttachment] });
-      expect(result).toBe(fileAttachment.media.url);
+      expect(result).toBe(fileResult.meta.url);
     });
 
     it('propagates errors when file attachment preparation fails', async () => {
@@ -111,7 +113,9 @@ describe('FileController', () => {
 
     it('propagates errors when homeserver upload fails', async () => {
       const file = createMockFile();
-      mockFileApplication.toFileAttachment.mockResolvedValue(createMockFileAttachment());
+      const blobResult = createMockBlobResult();
+      const fileResult = createMockFileResult();
+      mockFileApplication.toFileAttachment.mockResolvedValue({ blobResult, fileResult });
       mockFileApplication.commitCreate.mockRejectedValue(new Error('upload failed'));
 
       await expect(FileController.commitCreate({ file, pubky: testPubky })).rejects.toThrow('upload failed');
@@ -178,30 +182,6 @@ describe('FileController', () => {
     });
   });
 
-  describe('toFileAttachment and commitCreateAttachment', () => {
-    it('names the upload without uploading, then uploads what it named', async () => {
-      const file = new MockFile(['avatar'], 'avatar.png', { type: 'image/png' });
-      const media = buildFile(testPubky, { bytes: new Uint8Array([1]), type: 'image/png' });
-      const fileAttachment: TFileAttachmentResult = {
-        media,
-        bytes: new Uint8Array([1]),
-        name: 'avatar.png',
-        contentType: 'image/png',
-      };
-      mockFileApplication.toFileAttachment.mockResolvedValue(fileAttachment);
-      mockFileApplication.commitCreate.mockResolvedValue(undefined);
-
-      await expect(FileController.toFileAttachment({ file, pubky: testPubky })).resolves.toBe(fileAttachment);
-
-      expect(mockFileApplication.toFileAttachment).toHaveBeenCalledWith({ file, pubky: testPubky });
-      expect(mockFileApplication.commitCreate).not.toHaveBeenCalled();
-
-      await FileController.commitCreateAttachment({ fileAttachment });
-
-      expect(mockFileApplication.commitCreate).toHaveBeenCalledWith({ fileAttachments: [fileAttachment] });
-    });
-  });
-
   describe('getFileUrl', () => {
     it('delegates to FileApplication.getFileUrl with correct parameters', () => {
       const fileId = 'user123:file456';
@@ -210,16 +190,13 @@ describe('FileController', () => {
 
       mockFileApplication.getFileUrl.mockReturnValue(expectedUrl);
 
-      const uri = 'pubky://user123/pub/pubky.app/files/file456';
       const result = FileController.getFileUrl({
         fileId,
-        uri,
         variant,
       });
 
       expect(mockFileApplication.getFileUrl).toHaveBeenCalledWith({
         fileId,
-        uri,
         variant,
       });
       expect(result).toBe(expectedUrl);
@@ -234,7 +211,7 @@ describe('FileController', () => {
         throw error;
       });
 
-      expect(() => FileController.getFileUrl({ fileId: invalidFileId, uri: 'unused', variant })).toThrow(
+      expect(() => FileController.getFileUrl({ fileId: invalidFileId, variant })).toThrow(
         'Invalid composite id: invalid-file-id',
       );
     });

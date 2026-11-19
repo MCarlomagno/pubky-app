@@ -54,8 +54,6 @@ Award writes use a per-account Web Lock across tabs, with a same-tab queue fallb
 
 User-owned homeserver namespace: `/pub/pubky.app/awards/arena/v1/`.
 
-Social v1 compatibility: Arena's custom award command and receipt namespace remains stable. It is not a legacy social object and is not moved by the social migrator; changing it would strand published commands and receipt mirrors. The existing legacy capability continues to authorize these custom files. The compliance gate allows this one existing namespace explicitly. Activity verification uses the current Nexus API and accepts both legacy and Social v1 post references, including versioned references.
-
 - `commands/<uuid>.json`: versioned exact intent (recognize, choose, check, seen), with timestamp and ID.
 - `issued/<receipt-id>.json`: issuer's copy of the Arena-verified user receipt.
 - `received/<receipt-id>.json`: recipient's copy after responding, or after an automatic award check.

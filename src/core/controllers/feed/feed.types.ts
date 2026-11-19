@@ -1,14 +1,14 @@
-import type { KnownFeedLayout, KnownFeedReach, KnownFeedSort, KnownPostKind } from 'pubky-social-specs';
+import { PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort, PubkyAppPostKind } from 'pubky-app-specs';
 
 export type TFeedCreateParams = {
   name: string;
   icon: string;
   tags: string[];
   domain_tags: string[];
-  reach: KnownFeedReach;
-  sort: KnownFeedSort;
-  content: KnownPostKind | null;
-  layout: KnownFeedLayout;
+  reach: PubkyAppFeedReach;
+  sort: PubkyAppFeedSort;
+  content: PubkyAppPostKind | null;
+  layout: PubkyAppFeedLayout;
 };
 
 export type TFeedUpdateParams = {

@@ -9,7 +9,6 @@ import { useAttachmentsMetadata } from '@/hooks/useAttachmentsMetadata/useAttach
 import { POST_CONTENT_PENDING_PROPS } from '@/hooks/useCardsLayout/useCardsLayout.utils';
 import { useLinkConfirmation } from '@/hooks/useLinkConfirmation/useLinkConfirmation';
 import { usePostArticle } from '@/hooks/usePostArticle/usePostArticle';
-import { resolveArticleCover } from '@/libs/post/articleCover';
 import { collectAttachmentRefIndexes, isAuthorFileUri } from '@/libs/post/articleInlineMedia';
 import { cn } from '@/libs/utils/utils';
 import { parseCompositeId } from '@/models/models.utils';
@@ -24,13 +23,7 @@ interface PostArticleProps {
   /** Enables the shared inline-image renderer for an explicitly expanded published article. */
   postId?: string;
   attachments: PostDetailsModel['attachments'];
-  /**
-   * The media the reader holds locally: unlocked (Locks) content, whose slot 0 is its cover under the
-   * slot-0 convention, or the inline entries this session published.
-   */
   localAttachments: AttachmentConstructed[] | undefined;
-  /** The cover this session published or edited (its own entry: the cover is no slot). */
-  localCover?: AttachmentConstructed;
   className?: string;
   textClassName?: string;
   /** 'full' reads the whole article, as the post page does; 'preview' clamps it to a card. */
@@ -61,7 +54,6 @@ export const PostArticle = ({
   postId,
   attachments,
   localAttachments,
-  localCover,
   className,
   textClassName,
   variant = 'preview',
@@ -74,16 +66,16 @@ export const PostArticle = ({
     attachments,
     localAttachments,
     pendingAttachments,
-    localCover,
     coverImageVariant: FileVariant.FEED,
   });
 
   const articleAuthorId = postId ? parseCompositeId(postId).pubky : '';
-  const { slots } = resolveArticleCover({ content, attachments });
   const inlineSlotIndexes = collectAttachmentRefIndexes(body);
   const inlineSlotUris =
     isFull && postId
-      ? slots.filter((uri, index) => inlineSlotIndexes.has(index) && isAuthorFileUri(uri, articleAuthorId))
+      ? (attachments ?? []).filter(
+          (uri, index) => inlineSlotIndexes.has(index) && isAuthorFileUri(uri, articleAuthorId),
+        )
       : [];
   const { files: inlineFiles, isLoading: inlineFilesLoading } = useAttachmentsMetadata({ fileUris: inlineSlotUris });
 
@@ -118,7 +110,7 @@ export const PostArticle = ({
                 ? undefined
                 : postId
                   ? {
-                      attachments: [...slots],
+                      attachments: attachments ?? [],
                       authorId: articleAuthorId,
                       postId,
                       files: inlineFiles,

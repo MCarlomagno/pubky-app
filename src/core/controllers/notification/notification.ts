@@ -64,8 +64,7 @@ export class NotificationController {
    * Marks all notifications as read by persisting the lastRead timestamp on the homeserver
    * and resetting the local unread count.
    *
-   * Requires a restored session, since the write targets the session's own private
-   * `/priv/app.pubky/v1/last_read.json` (`LastReadNormalizer.buildUrl`).
+   * Requires a restored session, since the write must target the session's own `/pub/*` path.
    * Only updates the local store after the write succeeds, so a failed write never clears the
    * badge while the server still reports unread notifications.
    */
@@ -113,9 +112,10 @@ export class NotificationController {
     while (true) {
       const isCurrent = captureViewerSession();
       if (!NotificationController.isSameAccountSession(pubky)) return;
-      const remoteLastRead = await NotificationApplication.fetchLastReadFromHomeserver(
-        LastReadNormalizer.buildUrl(pubky),
-      );
+      const {
+        meta: { url },
+      } = LastReadNormalizer.to(pubky);
+      const remoteLastRead = await NotificationApplication.fetchLastReadFromHomeserver(url);
       if (remoteLastRead === null) return;
       if (!isCurrent()) {
         if (NotificationController.isSameAccountSession(pubky)) continue;

@@ -72,24 +72,6 @@ describe('Arena local data projection', () => {
     expect((await state.read()).ideas[0].lock).toBeNull();
   });
 
-  it('uses an article envelope cover without treating inline media as the cover', async () => {
-    const cover = `pubky://${author}/pub/social/v1/files/cover.png`;
-    const inline = `pubky://${author}/pub/social/v1/files/inline.png`;
-    snapshot.details = {
-      ...model,
-      kind: 'long',
-      attachments: [inline],
-      content: JSON.stringify({ title: 'Article', body: '![Inline](attachment:0)', cover_image: cover }),
-    };
-    renderHook(() => useArenaIdeas([fixture.compositeId]));
-    expect((await state.read()).ideas[0].attachments).toEqual([cover]);
-    snapshot.details = {
-      ...snapshot.details,
-      content: JSON.stringify({ title: 'Article', body: '![Inline](attachment:0)', cover_image: null }),
-    };
-    expect((await state.read()).ideas[0].attachments).toEqual([]);
-  });
-
   it('distinguishes originals, reposts and unknown relationships for discovery eligibility', async () => {
     renderHook(() => useArenaIdeas([fixture.compositeId]));
     snapshot.relationships = { ...fixture.relationships, id: fixture.compositeId, reposted: null };

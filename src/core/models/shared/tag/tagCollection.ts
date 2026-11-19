@@ -1,6 +1,5 @@
 import { Table } from 'dexie';
 import { TAG_MUTATION_TTL_MS } from '@/config/tags';
-import { canonicalizeTagLabel } from '@/libs/utils/utils';
 import type { Pubky } from '@/models/models.types';
 import { ModelBase } from '@/models/shared/base/baseModel';
 import { TagModel } from '@/models/shared/tag/tag';
@@ -33,11 +32,11 @@ export abstract class TagCollection<Id, Schema extends TagCollectionModelSchema<
           .filter(
             (entry) =>
               (entry.mutation.expiresAt > now || !entry.mutation.synced) &&
-              !(entry.label === canonicalizeTagLabel(label) && entry.mutation.viewerId === viewerId),
+              !(entry.label === label.toLowerCase() && entry.mutation.viewerId === viewerId),
           )
           .map(({ key, mutation }) => [key, mutation]),
       ),
-      [`${viewerId}:${canonicalizeTagLabel(label)}`]: {
+      [`${viewerId}:${label.toLowerCase()}`]: {
         id,
         label,
         viewerId,
@@ -73,7 +72,7 @@ export abstract class TagCollection<Id, Schema extends TagCollectionModelSchema<
   // -------- Instance helpers (shared) --------
 
   findByLabel(label: string): TagModel | null {
-    const found = this.tags.find((t) => canonicalizeTagLabel(t.label) === canonicalizeTagLabel(label));
+    const found = this.tags.find((t) => t.label.toLowerCase() === label.toLowerCase());
     return found ?? null;
   }
 

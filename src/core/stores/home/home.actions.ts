@@ -1,4 +1,4 @@
-import { canonicalizeTagLabel, sanitizeTagInput } from '@/libs/utils/utils';
+import { sanitizeTagInput } from '@/libs/utils/utils';
 import { ZustandSet } from '../stores.types';
 import {
   HOME_PROFILE_TAGS_MAX_SELECTED,
@@ -9,12 +9,8 @@ import {
   REACH,
 } from './home.types';
 
-/**
- * A profile tag as the Nexus query and the stored feed filter spell it: banned characters dropped,
- * then the data model's label fold.
- */
 function normalizeProfileTag(profileTag: string): string {
-  return canonicalizeTagLabel(sanitizeTagInput(profileTag));
+  return sanitizeTagInput(profileTag.trim()).toLowerCase();
 }
 
 function normalizeProfileTags(profileTags: string[]): string[] {

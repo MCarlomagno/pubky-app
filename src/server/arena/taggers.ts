@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { NEXUS_API_VERSION } from '@/config/nexus';
 import type { ArenaContributor } from '@/libs/arena/dashboard';
 
 const PAGE_SIZE = 100;
@@ -58,7 +57,7 @@ export async function resolveArenaPostTaggers({
   const attributed = seed.success ? attributeTags(seed.data, total) : null;
   if (attributed) return attributed;
 
-  const path = `${NEXUS_API_VERSION}/post/${encodeURIComponent(author)}/${encodeURIComponent(postId)}`;
+  const path = `v0/post/${encodeURIComponent(author)}/${encodeURIComponent(postId)}`;
   const tags: Tags = [];
   // The caller also bounds requests and elapsed time across the entire snapshot.
   for (let skip = 0; skip < 10_000; skip += PAGE_SIZE) {

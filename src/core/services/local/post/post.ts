@@ -1,4 +1,4 @@
-import { buildUri } from 'pubky-social-specs';
+import { postUriBuilder } from 'pubky-app-specs';
 import type { TDeletePostParams } from '@/controllers/post/post.types';
 import { db } from '@/database/franky/franky';
 import { DatabaseErrorCode } from '@/libs/error/error.codes';
@@ -31,7 +31,7 @@ import {
 import { PostStreamModel } from '@/models/stream/post/tables/postStream';
 import { UnreadPostStreamModel } from '@/models/stream/post/tables/postStream.unread';
 import { UserCountsModel } from '@/models/user/counts/userCounts';
-import { toLocalPostKind } from '@/pipes/post/post.kind';
+import { PostNormalizer } from '@/pipes/post/post.normalizer';
 import type { TLocalSavePostParams, TLocalUpdatePostStreamParams } from '@/services/local/post/post.types';
 import {
   type CollectionCountWrite,
@@ -136,13 +136,12 @@ export class LocalPostService {
   }
 
   /**
-   * Reads all posts that are replies to a specific post, whichever way their `replied` spells it
-   * (the v1 reference, or the 0.x one Nexus serves for an author who has not migrated).
-   * @param parentUris - Every spelling of the parent post's reference
+   * Reads all posts that are replies to a specific post
+   * @param postId - Composite post ID to read replies for
    * @returns Array of post relationships that replied to this post
    */
-  static async readReplies(parentUris: readonly string[]): Promise<PostRelationshipsModelSchema[]> {
-    return PostRelationshipsModel.getReplies(parentUris);
+  static async readReplies(postId: string): Promise<PostRelationshipsModelSchema[]> {
+    return PostRelationshipsModel.getReplies(postId);
   }
 
   static async updatePostCounts({ postCompositeId, countChanges }: TPostCountsParams) {
@@ -202,10 +201,7 @@ export class LocalPostService {
       // `deleted: false` clears the tombstone flag on any write that restores
       // live content: `commitEdit` (and its rollback after a failed PUT) reuse
       // this method, and a row left flagged deleted would keep rendering as a
-      // tombstone even though its content is back. By design, so it never runs
-      // over a delete from this origin: `PostApplication` holds the post's write
-      // lock around every caller and refuses an edit of a tombstoned row under it
-      // (ADR-0027: other devices are not ordered).
+      // tombstone even though its content is back.
       const changes: Partial<PostDetailsModelSchema> = { content, deleted: false };
       if (attachments !== undefined) {
         changes.attachments = attachments;
@@ -304,17 +300,17 @@ export class LocalPostService {
    *
    * If the post is a reply, also updates the parent post's reply count.
    *
-   * @param params.compositePostId - Composite post ID (author:postId)
-   * @param params.post - The built first version (`buildPost`): its object is what the row holds
+   * @param params.authorId - Unique identifier of the post author
+   * @param params.postId - Unique identifier for the post
+   * @param params.post - PubkyAppPost object
    *
    * @throws {DatabaseError} When database operations fail
    */
   static async create({ compositePostId, post }: TLocalSavePostParams) {
-    const { content, kind, parent, attachments, embed, lock } = post.object;
+    const { content, kind, parent: parentUri, attachments, embed, lock } = post;
 
-    const parentUri = parent ?? undefined;
-    const repostedUri = embed ?? null;
-    const normalizedKind = toLocalPostKind(kind);
+    const repostedUri = embed?.uri ?? null;
+    const normalizedKind = PostNormalizer.postKindToLowerCase(kind);
 
     const { pubky: authorId, id: postId } = parseCompositeId(compositePostId);
     // Set once the transaction announces its curated-count writes; runs if it does not commit.
@@ -326,9 +322,8 @@ export class LocalPostService {
         content,
         indexed_at: Date.now(),
         kind: normalizedKind,
-        // The versionless v1 reference: what every reference to this post spells.
-        uri: buildUri(authorId, 'post', postId),
-        attachments: attachments.length > 0 ? attachments.map((attachment) => attachment.uri) : null,
+        uri: postUriBuilder(authorId, postId),
+        attachments: attachments ?? null,
         lock: lock ?? null,
       };
       if (normalizedKind === 'collection') {

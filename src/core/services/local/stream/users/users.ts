@@ -9,8 +9,6 @@ import { type ModerationModelSchema, ModerationType } from '@/models/moderation/
 import type { NexusModelTuple } from '@/models/shared/base/tuple/baseTuple.type';
 import { UserStreamModel } from '@/models/stream/user/userStream';
 import type { UserStreamId } from '@/models/stream/user/userStream.types';
-import { UserCountsModel } from '@/models/user/counts/userCounts';
-import type { UserCountsModelSchema } from '@/models/user/counts/userCounts.schema';
 import { UserDetailsModel } from '@/models/user/details/userDetails';
 import type { UserDetailsModelSchema } from '@/models/user/details/userDetails.schema';
 import { getUserDetailsRejectionReason } from '@/models/user/details/userDetails.utils';
@@ -22,6 +20,7 @@ import {
   NexusSocialGraphStatus,
   type NexusTag,
   type NexusUser,
+  type NexusUserCounts,
   type NexusUserRelationship,
 } from '@/services/nexus/nexus.types';
 import { getNexusResponseStartedAt } from '@/services/nexus/nexus.utils';
@@ -143,7 +142,7 @@ export class LocalStreamUsersService {
           : Math.min(tagGuard.fetchStartedAt ?? responseStartedAt, responseStartedAt),
     };
     if (tagGuard.isCurrent && !tagGuard.isCurrent()) return [];
-    const userCounts: NexusModelTuple<Omit<UserCountsModelSchema, 'id'>>[] = [];
+    const userCounts: NexusModelTuple<NexusUserCounts>[] = [];
     const userRelationships: NexusModelTuple<NexusUserRelationship>[] = [];
     const userTags: NexusModelTuple<NexusTag[]>[] = [];
     const userDetails: UserDetailsModelSchema[] = [];
@@ -156,8 +155,7 @@ export class LocalStreamUsersService {
     for (const user of users) {
       const userId = user.details.id;
       userIds.push(userId);
-      // `/v1` serves no `bookmarks`; the row keeps the field (`UserCountsModel.toRowCounts`).
-      userCounts.push([userId, UserCountsModel.toRowCounts(user.counts)]);
+      userCounts.push([userId, user.counts]);
       userRelationships.push([userId, user.relationship]);
       userTags.push([userId, user.tags]);
       // The badge tier lives on the Nexus user view, not on `details`; it rides on the

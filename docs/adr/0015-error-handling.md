@@ -2,8 +2,7 @@
 
 ## Status
 
-Accepted — 2026-01-14  
-Updated — 2026-10-30 (social v1: `ErrorService.PubkyAppSpecs` became `SocialSpecs = 'pubky-social-specs'`, the service tag of every refusal by the data model package; ADR-0027, `docs/sentry.md`)
+Accepted — 2026-01-14
 
 ## Context
 
@@ -176,7 +175,7 @@ enum ErrorService {
   Exchangerate = 'exchangerate',
   Chatwoot = 'chatwoot',
   Local = 'local',
-  SocialSpecs = 'pubky-social-specs', // was PubkyAppSpecs = 'pubky-app-specs' until the social v1 port
+  PubkyAppSpecs = 'pubky-app-specs',
 }
 ```
 

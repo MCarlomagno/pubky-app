@@ -101,16 +101,14 @@ export function useBookmark(postId: string, options?: UseBookmarkOptions): UseBo
     setIsToggling(true);
     try {
       if (!(await waitForAuth())) return false;
-      // false: the account changed while the write waited for the sync lock or ran, so it did not complete
-      // for the viewer that is current now, and there is nothing to show.
       if (isBookmarked) {
-        if (!(await BookmarkController.commitDelete({ postId, userId: currentUserPubky }))) return false;
+        await BookmarkController.commitDelete({ postId, userId: currentUserPubky });
         setIsBookmarked(false);
         toast({
           title: removedTitle,
         });
       } else {
-        if (!(await BookmarkController.commitCreate({ postId, userId: currentUserPubky }))) return false;
+        await BookmarkController.commitCreate({ postId, userId: currentUserPubky });
         setIsBookmarked(true);
         toast({
           title: addedTitle,

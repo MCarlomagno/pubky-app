@@ -2,20 +2,20 @@
  * Pubky App Spec Feed Mappers
  *
  * This utility provides bidirectional mapping between:
- * - Source 1: pubky-social-specs string unions
- *   - KnownFeedLayout, KnownFeedReach, KnownFeedSort, KnownPostKind
+ * - Source 1: pubky-app-specs enums (node_modules/pubky-app-specs/pubky_app_specs.d.ts)
+ *   - PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort, PubkyAppPostKind
  * - Source 2: Home store types (src/core/stores/home/home.types.ts)
  *   - LAYOUT, REACH, SORT, CONTENT
  *
- * Purpose: Enable conversion between the external pubky-social-specs format and
+ * Purpose: Enable conversion between the external pubky-app-specs format and
  * the internal home store representation used throughout the application.
  *
  * Note: Some values don't have direct mappings and will return undefined:
- * - 'followers' has no home type equivalent
- * - CONTENT.ALL has no KnownPostKind equivalent
+ * - PubkyAppFeedReach.Followers has no home type equivalent
+ * - CONTENT.ALL has no PubkyAppPostKind equivalent
  */
 
-import type { KnownFeedLayout, KnownFeedReach, KnownFeedSort, KnownPostKind } from 'pubky-social-specs';
+import { PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort, PubkyAppPostKind } from 'pubky-app-specs';
 import {
   CONTENT,
   type ContentType,
@@ -32,19 +32,19 @@ import {
 // ============================================================================
 
 /**
- * Maps KnownFeedLayout to home LayoutType
+ * Maps PubkyAppFeedLayout enum to home LayoutType
  */
-export function pubkyLayoutToHomeLayout(layout: KnownFeedLayout): LayoutType | undefined {
+export function pubkyLayoutToHomeLayout(layout: PubkyAppFeedLayout): LayoutType | undefined {
   switch (layout) {
-    case 'columns':
+    case PubkyAppFeedLayout.Columns:
       return LAYOUT.COLUMNS;
-    case 'wide':
+    case PubkyAppFeedLayout.Wide:
       return LAYOUT.WIDE;
-    case 'list':
+    case PubkyAppFeedLayout.List:
       return LAYOUT.LIST;
-    case 'visual':
+    case PubkyAppFeedLayout.Visual:
       return LAYOUT.VISUAL;
-    case 'cards':
+    case PubkyAppFeedLayout.Cards:
       return LAYOUT.CARDS;
     default:
       return undefined;
@@ -52,20 +52,20 @@ export function pubkyLayoutToHomeLayout(layout: KnownFeedLayout): LayoutType | u
 }
 
 /**
- * Maps home LayoutType to KnownFeedLayout
+ * Maps home LayoutType to PubkyAppFeedLayout enum
  */
-export function homeLayoutToPubkyLayout(layout: LayoutType): KnownFeedLayout | undefined {
+export function homeLayoutToPubkyLayout(layout: LayoutType): PubkyAppFeedLayout | undefined {
   switch (layout) {
     case LAYOUT.COLUMNS:
-      return 'columns';
+      return PubkyAppFeedLayout.Columns;
     case LAYOUT.WIDE:
-      return 'wide';
+      return PubkyAppFeedLayout.Wide;
     case LAYOUT.LIST:
-      return 'list';
+      return PubkyAppFeedLayout.List;
     case LAYOUT.VISUAL:
-      return 'visual';
+      return PubkyAppFeedLayout.Visual;
     case LAYOUT.CARDS:
-      return 'cards';
+      return PubkyAppFeedLayout.Cards;
     default:
       return undefined;
   }
@@ -76,22 +76,22 @@ export function homeLayoutToPubkyLayout(layout: LayoutType): KnownFeedLayout | u
 // ============================================================================
 
 /**
- * Maps KnownFeedReach to home ReachType
- * Note: 'followers' has no home equivalent and returns undefined
+ * Maps PubkyAppFeedReach enum to home ReachType
+ * Note: PubkyAppFeedReach.Followers has no home equivalent and returns undefined
  */
-export function pubkyReachToHomeReach(reach: KnownFeedReach): ReachType | undefined {
+export function pubkyReachToHomeReach(reach: PubkyAppFeedReach): ReachType | undefined {
   switch (reach) {
-    case 'following':
+    case PubkyAppFeedReach.Following:
       return REACH.FOLLOWING;
-    case 'friends':
+    case PubkyAppFeedReach.Friends:
       return REACH.FRIENDS;
-    case 'all':
+    case PubkyAppFeedReach.All:
       return REACH.ALL;
-    case 'wot':
+    case PubkyAppFeedReach.Wot:
       return REACH.NETWORK;
-    case 'me':
+    case PubkyAppFeedReach.Me:
       return REACH.ME;
-    case 'followers':
+    case PubkyAppFeedReach.Followers:
       // No home type equivalent for Followers
       return undefined;
     default:
@@ -100,20 +100,20 @@ export function pubkyReachToHomeReach(reach: KnownFeedReach): ReachType | undefi
 }
 
 /**
- * Maps home ReachType to KnownFeedReach
+ * Maps home ReachType to PubkyAppFeedReach enum
  */
-export function homeReachToPubkyReach(reach: ReachType): KnownFeedReach | undefined {
+export function homeReachToPubkyReach(reach: ReachType): PubkyAppFeedReach | undefined {
   switch (reach) {
     case REACH.FOLLOWING:
-      return 'following';
+      return PubkyAppFeedReach.Following;
     case REACH.FRIENDS:
-      return 'friends';
+      return PubkyAppFeedReach.Friends;
     case REACH.ALL:
-      return 'all';
+      return PubkyAppFeedReach.All;
     case REACH.NETWORK:
-      return 'wot';
+      return PubkyAppFeedReach.Wot;
     case REACH.ME:
-      return 'me';
+      return PubkyAppFeedReach.Me;
     default:
       return undefined;
   }
@@ -124,13 +124,13 @@ export function homeReachToPubkyReach(reach: ReachType): KnownFeedReach | undefi
 // ============================================================================
 
 /**
- * Maps KnownFeedSort to home SortType
+ * Maps PubkyAppFeedSort enum to home SortType
  */
-export function pubkySortToHomeSort(sort: KnownFeedSort): SortType | undefined {
+export function pubkySortToHomeSort(sort: PubkyAppFeedSort): SortType | undefined {
   switch (sort) {
-    case 'recent':
+    case PubkyAppFeedSort.Recent:
       return SORT.TIMELINE;
-    case 'popularity':
+    case PubkyAppFeedSort.Popularity:
       return SORT.ENGAGEMENT;
     default:
       return undefined;
@@ -138,14 +138,14 @@ export function pubkySortToHomeSort(sort: KnownFeedSort): SortType | undefined {
 }
 
 /**
- * Maps home SortType to KnownFeedSort
+ * Maps home SortType to PubkyAppFeedSort enum
  */
-export function homeSortToPubkySort(sort: SortType): KnownFeedSort | undefined {
+export function homeSortToPubkySort(sort: SortType): PubkyAppFeedSort | undefined {
   switch (sort) {
     case SORT.TIMELINE:
-      return 'recent';
+      return PubkyAppFeedSort.Recent;
     case SORT.ENGAGEMENT:
-      return 'popularity';
+      return PubkyAppFeedSort.Popularity;
     default:
       return undefined;
   }
@@ -156,23 +156,23 @@ export function homeSortToPubkySort(sort: SortType): KnownFeedSort | undefined {
 // ============================================================================
 
 /**
- * Maps KnownPostKind to home ContentType
+ * Maps PubkyAppPostKind enum to home ContentType
  */
-export function pubkyPostKindToHomeContent(postKind: KnownPostKind): ContentType | undefined {
+export function pubkyPostKindToHomeContent(postKind: PubkyAppPostKind): ContentType | undefined {
   switch (postKind) {
-    case 'note':
+    case PubkyAppPostKind.Short:
       return CONTENT.SHORT;
-    case 'article':
+    case PubkyAppPostKind.Long:
       return CONTENT.LONG;
-    case 'image':
+    case PubkyAppPostKind.Image:
       return CONTENT.IMAGES;
-    case 'video':
+    case PubkyAppPostKind.Video:
       return CONTENT.VIDEOS;
-    case 'link':
+    case PubkyAppPostKind.Link:
       return CONTENT.LINKS;
-    case 'file':
+    case PubkyAppPostKind.File:
       return CONTENT.FILES;
-    case 'collection':
+    case PubkyAppPostKind.Collection:
       return CONTENT.COLLECTIONS;
     default:
       return undefined;
@@ -180,27 +180,27 @@ export function pubkyPostKindToHomeContent(postKind: KnownPostKind): ContentType
 }
 
 /**
- * Maps home ContentType to KnownPostKind
- * Note: CONTENT.ALL has no KnownPostKind equivalent and returns undefined
+ * Maps home ContentType to PubkyAppPostKind enum
+ * Note: CONTENT.ALL has no PubkyAppPostKind equivalent and returns undefined
  */
-export function homeContentToPubkyPostKind(content: ContentType): KnownPostKind | undefined {
+export function homeContentToPubkyPostKind(content: ContentType): PubkyAppPostKind | undefined {
   switch (content) {
     case CONTENT.SHORT:
-      return 'note';
+      return PubkyAppPostKind.Short;
     case CONTENT.LONG:
-      return 'article';
+      return PubkyAppPostKind.Long;
     case CONTENT.IMAGES:
-      return 'image';
+      return PubkyAppPostKind.Image;
     case CONTENT.VIDEOS:
-      return 'video';
+      return PubkyAppPostKind.Video;
     case CONTENT.LINKS:
-      return 'link';
+      return PubkyAppPostKind.Link;
     case CONTENT.FILES:
-      return 'file';
+      return PubkyAppPostKind.File;
     case CONTENT.COLLECTIONS:
-      return 'collection';
+      return PubkyAppPostKind.Collection;
     case CONTENT.ALL:
-      // No KnownPostKind equivalent for ALL
+      // No PubkyAppPostKind equivalent for ALL
       return undefined;
     default:
       return undefined;

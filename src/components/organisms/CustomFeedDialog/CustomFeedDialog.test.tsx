@@ -2,6 +2,7 @@ import { type ReactElement } from 'react';
 import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
 import { within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort, PubkyAppPostKind } from 'pubky-app-specs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/atoms/Tooltip/Tooltip';
 import { TAGGED_AS_FILTER_KEY } from '@/config/feed';
@@ -367,10 +368,10 @@ const createMockFeed = (overrides: Partial<FeedModelSchema> = {}): FeedModelSche
   icon: 'activity',
   tags: ['bitcoin', 'lightning'],
   domain_tags: [],
-  reach: 'following',
-  sort: 'popularity',
-  content: 'note',
-  layout: 'wide',
+  reach: PubkyAppFeedReach.Following,
+  sort: PubkyAppFeedSort.Popularity,
+  content: PubkyAppPostKind.Short,
+  layout: PubkyAppFeedLayout.Wide,
   created_at: Date.now(),
   updated_at: Date.now(),
   ...overrides,
@@ -426,7 +427,7 @@ describe('CustomFeedDialog', () => {
   it('shows a stored reach this dialog cannot offer as a disabled option', () => {
     // Followers has no home-store equivalent, so it is not an option — without
     // this the Select would fall back to its placeholder and read as unset.
-    const feed = createMockFeed({ reach: 'followers' });
+    const feed = createMockFeed({ reach: PubkyAppFeedReach.Followers });
 
     render(<CustomFeedDialog mode="edit" feed={feed} open />);
 
@@ -758,7 +759,7 @@ describe('CustomFeedDialog', () => {
 
   it('hydrates existing profile tags from a Tagged-as feed in edit mode', () => {
     const mockFeed = createMockFeed({
-      reach: 'wot',
+      reach: PubkyAppFeedReach.Wot,
       tags: [],
       domain_tags: ['bitcoiner', '🔥'],
     });
@@ -777,7 +778,7 @@ describe('CustomFeedDialog', () => {
 
   it('shows legacy Me profile tags read-only while keeping the editor hidden', () => {
     const mockFeed = createMockFeed({
-      reach: 'me',
+      reach: PubkyAppFeedReach.Me,
       tags: [],
       domain_tags: ['bitcoiner'],
     });
@@ -804,28 +805,10 @@ describe('CustomFeedDialog', () => {
     fireEvent.change(screen.getByTestId('profile-tag-input-field'), { target: { value: 'bitcoiner' } });
     expect(screen.getByTestId('post-tag-bitcoiner')).toBeInTheDocument();
 
-    changeSelectValue('reach-select', 'following');
+    changeSelectValue('reach-select', PubkyAppFeedReach.Following);
 
     expect(screen.queryByTestId('profile-tags-section')).not.toBeInTheDocument();
     expect(screen.queryByTestId('feed-profile-tag-input')).not.toBeInTheDocument();
-  });
-
-  // The input is mocked here, so this is the dialog's own fold of the label the input hands over (a clicked
-  // suggestion arrives as stored); the typed draft is folded by `useTagInput` and is not under test.
-  it('folds a handed-over profile tag as the data model stores it: a non-ASCII capital kept, ASCII case deduped', () => {
-    render(
-      <CustomFeedDialog mode="create" open>
-        <button>Create Feed</button>
-      </CustomFeedDialog>,
-    );
-
-    changeSelectValue('reach-select', TAGGED_AS_FILTER_KEY);
-    fireEvent.change(screen.getByTestId('profile-tag-input-field'), { target: { value: 'Äpfel' } });
-    fireEvent.change(screen.getByTestId('profile-tag-input-field'), { target: { value: 'ÄPFEL' } });
-
-    expect(screen.getByTestId('post-tag-Äpfel')).toBeInTheDocument();
-    expect(screen.queryByTestId('post-tag-äpfel')).not.toBeInTheDocument();
-    expect(screen.getByTestId('feed-profile-tag-input')).toHaveAttribute('data-current-tags-count', '1');
   });
 
   it('caps profile tags at five and hides the emoji selector at the limit', () => {
@@ -848,7 +831,7 @@ describe('CustomFeedDialog', () => {
 
   it('creates a profile-only Tagged-as feed as Wot plus domain tags', async () => {
     mockCommitCreate.mockResolvedValue(
-      createMockFeed({ id: 'profile-feed', reach: 'wot', tags: [], domain_tags: ['🔥'] }),
+      createMockFeed({ id: 'profile-feed', reach: PubkyAppFeedReach.Wot, tags: [], domain_tags: ['🔥'] }),
     );
 
     render(
@@ -867,7 +850,7 @@ describe('CustomFeedDialog', () => {
       expect(mockCommitCreate).toHaveBeenCalledWith(
         expect.objectContaining({
           name: 'Emoji Network',
-          reach: 'wot',
+          reach: PubkyAppFeedReach.Wot,
           tags: [],
           domain_tags: ['🔥'],
         }),
@@ -877,7 +860,7 @@ describe('CustomFeedDialog', () => {
 
   it('preserves a legacy Me domain feed during a rename-only edit', async () => {
     const mockFeed = createMockFeed({
-      reach: 'me',
+      reach: PubkyAppFeedReach.Me,
       tags: ['bitcoin'],
       domain_tags: ['developer'],
     });
@@ -898,7 +881,7 @@ describe('CustomFeedDialog', () => {
         feedId: mockFeed.id,
         changes: expect.objectContaining({
           name: 'Renamed legacy feed',
-          reach: 'me',
+          reach: PubkyAppFeedReach.Me,
           domain_tags: ['developer'],
         }),
       });
@@ -907,11 +890,11 @@ describe('CustomFeedDialog', () => {
 
   it('clears a legacy domain tag list on an explicit Following to Friends change', async () => {
     const mockFeed = createMockFeed({
-      reach: 'following',
+      reach: PubkyAppFeedReach.Following,
       tags: ['bitcoin'],
       domain_tags: ['developer'],
     });
-    mockCommitUpdate.mockResolvedValue({ ...mockFeed, reach: 'friends', domain_tags: [] });
+    mockCommitUpdate.mockResolvedValue({ ...mockFeed, reach: PubkyAppFeedReach.Friends, domain_tags: [] });
 
     render(
       <CustomFeedDialog mode="edit" feed={mockFeed} open>
@@ -919,7 +902,7 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    changeSelectValue('reach-select', 'friends');
+    changeSelectValue('reach-select', PubkyAppFeedReach.Friends);
     await waitFor(() => expect(screen.getByTestId('save-feed-button')).toBeEnabled());
     fireEvent.click(screen.getByTestId('save-feed-button'));
 
@@ -927,7 +910,7 @@ describe('CustomFeedDialog', () => {
       expect(mockCommitUpdate).toHaveBeenCalledWith({
         feedId: mockFeed.id,
         changes: expect.objectContaining({
-          reach: 'friends',
+          reach: PubkyAppFeedReach.Friends,
           domain_tags: [],
         }),
       });
@@ -957,14 +940,14 @@ describe('CustomFeedDialog', () => {
 
     const reachSection = within(screen.getByTestId('reach-filter-section'));
     expect(reachSection.getAllByTestId(/^select-item-/).map((item) => item.getAttribute('data-value'))).toEqual([
-      String('wot'),
+      String(PubkyAppFeedReach.Wot),
       TAGGED_AS_FILTER_KEY,
-      String('following'),
-      String('friends'),
-      String('me'),
-      String('all'),
+      String(PubkyAppFeedReach.Following),
+      String(PubkyAppFeedReach.Friends),
+      String(PubkyAppFeedReach.Me),
+      String(PubkyAppFeedReach.All),
     ]);
-    expect(reachSection.getByTestId(`select-item-${'wot'}`)).toHaveTextContent('My network');
+    expect(reachSection.getByTestId(`select-item-${PubkyAppFeedReach.Wot}`)).toHaveTextContent('My network');
     expect(reachSection.getByTestId(`select-item-${TAGGED_AS_FILTER_KEY}`)).toHaveTextContent('Tagged as');
   });
 
@@ -1077,7 +1060,7 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    changeSelectValue('layout-select', 'visual');
+    changeSelectValue('layout-select', PubkyAppFeedLayout.Visual);
 
     await waitFor(() => {
       const section = screen.getByTestId('content-filter-section');
@@ -1099,18 +1082,18 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
     expect(within(screen.getByTestId('layout-select')).getByText('Cards')).toBeInTheDocument();
-    changeSelectValue('content-select', 'article');
-    changeSelectValue('layout-select', 'cards');
+    changeSelectValue('content-select', PubkyAppPostKind.Long);
+    changeSelectValue('layout-select', PubkyAppFeedLayout.Cards);
 
-    expect(screen.getByTestId('content-select')).toHaveAttribute('data-value', 'article');
+    expect(screen.getByTestId('content-select')).toHaveAttribute('data-value', String(PubkyAppPostKind.Long));
     for (const label of ['All', 'Posts', 'Articles', 'Collections', 'Images', 'Videos', 'Links', 'Files']) {
       expect(within(screen.getByTestId('content-filter-section')).getByText(label)).toBeInTheDocument();
     }
   });
 
   it('loads a saved Cards feed for editing', () => {
-    render(<CustomFeedDialog mode="edit" feed={createMockFeed({ layout: 'cards' })} open />);
-    expect(screen.getByTestId('layout-select')).toHaveAttribute('data-value', 'cards');
+    render(<CustomFeedDialog mode="edit" feed={createMockFeed({ layout: PubkyAppFeedLayout.Cards })} open />);
+    expect(screen.getByTestId('layout-select')).toHaveAttribute('data-value', String(PubkyAppFeedLayout.Cards));
   });
 
   // -- Default select values in create mode --
@@ -1122,7 +1105,7 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    expect(screen.getByTestId('reach-select')).toHaveAttribute('data-value', String('all'));
+    expect(screen.getByTestId('reach-select')).toHaveAttribute('data-value', String(PubkyAppFeedReach.All));
   });
 
   it('sets default sort to Recent in create mode', () => {
@@ -1132,7 +1115,7 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    expect(screen.getByTestId('sort-select')).toHaveAttribute('data-value', String('recent'));
+    expect(screen.getByTestId('sort-select')).toHaveAttribute('data-value', String(PubkyAppFeedSort.Recent));
   });
 
   it('sets default layout to Columns in create mode', () => {
@@ -1142,7 +1125,7 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    expect(screen.getByTestId('layout-select')).toHaveAttribute('data-value', String('columns'));
+    expect(screen.getByTestId('layout-select')).toHaveAttribute('data-value', String(PubkyAppFeedLayout.Columns));
   });
 
   it('sets default content to ALL in create mode', () => {
@@ -1162,10 +1145,10 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    changeSelectValue('content-select', 'note');
-    expect(screen.getByTestId('content-select')).toHaveAttribute('data-value', String('note'));
+    changeSelectValue('content-select', PubkyAppPostKind.Short);
+    expect(screen.getByTestId('content-select')).toHaveAttribute('data-value', String(PubkyAppPostKind.Short));
 
-    changeSelectValue('layout-select', 'visual');
+    changeSelectValue('layout-select', PubkyAppFeedLayout.Visual);
 
     await waitFor(() => {
       expect(screen.getByTestId('content-select')).toHaveAttribute('data-value', 'ALL');
@@ -1179,14 +1162,14 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    changeSelectValue('content-select', 'link');
-    changeSelectValue('layout-select', 'visual');
+    changeSelectValue('content-select', PubkyAppPostKind.Link);
+    changeSelectValue('layout-select', PubkyAppFeedLayout.Visual);
 
     await waitFor(() => {
       expect(screen.getByTestId('content-select')).toHaveAttribute('data-value', 'ALL');
     });
 
-    changeSelectValue('layout-select', 'columns');
+    changeSelectValue('layout-select', PubkyAppFeedLayout.Columns);
 
     expect(screen.getByTestId('content-select')).toHaveAttribute('data-value', 'ALL');
   });
@@ -1236,7 +1219,7 @@ describe('CustomFeedDialog', () => {
   });
 
   it('populates reach select from customFeed in edit mode', () => {
-    const mockFeed = createMockFeed({ reach: 'friends' });
+    const mockFeed = createMockFeed({ reach: PubkyAppFeedReach.Friends });
 
     render(
       <CustomFeedDialog mode="edit" feed={mockFeed} open>
@@ -1244,7 +1227,7 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    expect(screen.getByTestId('reach-select')).toHaveAttribute('data-value', String('friends'));
+    expect(screen.getByTestId('reach-select')).toHaveAttribute('data-value', String(PubkyAppFeedReach.Friends));
   });
 
   it('maps null content from customFeed to ALL in edit mode', () => {
@@ -1260,7 +1243,7 @@ describe('CustomFeedDialog', () => {
   });
 
   it('populates visual layout from customFeed in edit mode', () => {
-    const mockFeed = createMockFeed({ layout: 'visual', content: 'video' });
+    const mockFeed = createMockFeed({ layout: PubkyAppFeedLayout.Visual, content: PubkyAppPostKind.Video });
 
     render(
       <CustomFeedDialog mode="edit" feed={mockFeed} open>
@@ -1268,11 +1251,11 @@ describe('CustomFeedDialog', () => {
       </CustomFeedDialog>,
     );
 
-    expect(screen.getByTestId('layout-select')).toHaveAttribute('data-value', String('visual'));
+    expect(screen.getByTestId('layout-select')).toHaveAttribute('data-value', String(PubkyAppFeedLayout.Visual));
   });
 
   it('normalizes unsupported visual content from customFeed to ALL in edit mode', async () => {
-    const mockFeed = createMockFeed({ layout: 'visual', content: 'note' });
+    const mockFeed = createMockFeed({ layout: PubkyAppFeedLayout.Visual, content: PubkyAppPostKind.Short });
 
     render(
       <CustomFeedDialog mode="edit" feed={mockFeed} open>
@@ -1312,9 +1295,9 @@ describe('CustomFeedDialog', () => {
       expect(mockCommitCreate).toHaveBeenCalledWith({
         name: 'My Feed',
         icon: 'activity',
-        reach: 'all',
-        sort: 'recent',
-        layout: 'columns',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
+        layout: PubkyAppFeedLayout.Columns,
         content: null, // ALL maps to null
         tags: ['bitcoin'],
         domain_tags: [],
@@ -1394,81 +1377,87 @@ describe('CustomFeedDialog', () => {
     });
   });
 
-  it.each(['visual', 'cards'] as const)('passes layout %s on create when selected', async (layout) => {
-    const mockCreatedFeed = createMockFeed({
-      id: 'new-feed-123',
-      name: 'My Feed',
-      layout,
-      content: null,
-    });
-    mockCommitCreate.mockResolvedValue(mockCreatedFeed);
+  it.each([PubkyAppFeedLayout.Visual, PubkyAppFeedLayout.Cards])(
+    'passes layout %s on create when selected',
+    async (layout) => {
+      const mockCreatedFeed = createMockFeed({
+        id: 'new-feed-123',
+        name: 'My Feed',
+        layout,
+        content: null,
+      });
+      mockCommitCreate.mockResolvedValue(mockCreatedFeed);
 
-    render(
-      <CustomFeedDialog mode="create" open>
-        <button>Create Feed</button>
-      </CustomFeedDialog>,
-    );
-
-    fireEvent.change(screen.getByTestId('feed-name-input'), { target: { value: 'My Feed' } });
-    fireEvent.change(screen.getByTestId('tag-input-field'), { target: { value: 'images' } });
-    changeSelectValue('layout-select', layout);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('layout-select')).toHaveAttribute('data-value', String(layout));
-    });
-
-    await waitFor(() => expect(screen.getByTestId('save-feed-button')).toBeEnabled());
-
-    fireEvent.click(screen.getByTestId('save-feed-button'));
-
-    await waitFor(() => {
-      expect(mockCommitCreate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          layout,
-          content: null,
-        }),
+      render(
+        <CustomFeedDialog mode="create" open>
+          <button>Create Feed</button>
+        </CustomFeedDialog>,
       );
-    });
-  });
+
+      fireEvent.change(screen.getByTestId('feed-name-input'), { target: { value: 'My Feed' } });
+      fireEvent.change(screen.getByTestId('tag-input-field'), { target: { value: 'images' } });
+      changeSelectValue('layout-select', layout);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('layout-select')).toHaveAttribute('data-value', String(layout));
+      });
+
+      await waitFor(() => expect(screen.getByTestId('save-feed-button')).toBeEnabled());
+
+      fireEvent.click(screen.getByTestId('save-feed-button'));
+
+      await waitFor(() => {
+        expect(mockCommitCreate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            layout,
+            content: null,
+          }),
+        );
+      });
+    },
+  );
 
   // -- Edit feed flow --
 
-  it.each(['wide', 'cards'] as const)('saves layout %s when editing an existing feed', async (layout) => {
-    const mockFeed = createMockFeed();
+  it.each([PubkyAppFeedLayout.Wide, PubkyAppFeedLayout.Cards])(
+    'saves layout %s when editing an existing feed',
+    async (layout) => {
+      const mockFeed = createMockFeed();
 
-    const mockUpdatedFeed = createMockFeed({ id: 'feed-abc123', name: 'Bitcoin News' });
-    mockCommitUpdate.mockResolvedValue(mockUpdatedFeed);
+      const mockUpdatedFeed = createMockFeed({ id: 'feed-abc123', name: 'Bitcoin News' });
+      mockCommitUpdate.mockResolvedValue(mockUpdatedFeed);
 
-    render(
-      <CustomFeedDialog mode="edit" feed={mockFeed} open>
-        <button>Edit Feed</button>
-      </CustomFeedDialog>,
-    );
+      render(
+        <CustomFeedDialog mode="edit" feed={mockFeed} open>
+          <button>Edit Feed</button>
+        </CustomFeedDialog>,
+      );
 
-    changeSelectValue('layout-select', layout);
+      changeSelectValue('layout-select', layout);
 
-    // Add a new tag (existing tags are populated from customFeed)
-    fireEvent.change(screen.getByTestId('tag-input-field'), { target: { value: 'crypto' } });
-    await waitFor(() => expect(screen.getByTestId('save-feed-button')).toBeEnabled());
+      // Add a new tag (existing tags are populated from customFeed)
+      fireEvent.change(screen.getByTestId('tag-input-field'), { target: { value: 'crypto' } });
+      await waitFor(() => expect(screen.getByTestId('save-feed-button')).toBeEnabled());
 
-    fireEvent.click(screen.getByTestId('save-feed-button'));
+      fireEvent.click(screen.getByTestId('save-feed-button'));
 
-    await waitFor(() => {
-      expect(mockCommitUpdate).toHaveBeenCalledWith({
-        feedId: 'feed-abc123',
-        changes: {
-          name: 'Bitcoin News',
-          icon: 'activity',
-          reach: 'following',
-          sort: 'popularity',
-          layout,
-          content: 'note',
-          tags: ['bitcoin', 'lightning', 'crypto'],
-          domain_tags: [],
-        },
+      await waitFor(() => {
+        expect(mockCommitUpdate).toHaveBeenCalledWith({
+          feedId: 'feed-abc123',
+          changes: {
+            name: 'Bitcoin News',
+            icon: 'activity',
+            reach: PubkyAppFeedReach.Following,
+            sort: PubkyAppFeedSort.Popularity,
+            layout,
+            content: PubkyAppPostKind.Short,
+            tags: ['bitcoin', 'lightning', 'crypto'],
+            domain_tags: [],
+          },
+        });
       });
-    });
-  });
+    },
+  );
 
   it('persists a newly selected icon when editing a feed', async () => {
     const mockFeed = createMockFeed({ icon: 'activity' });
@@ -1587,7 +1576,7 @@ describe('CustomFeedDialog', () => {
   });
 
   it('sends content kind value when content is not ALL on edit', async () => {
-    const mockFeed = createMockFeed({ content: 'image' });
+    const mockFeed = createMockFeed({ content: PubkyAppPostKind.Image });
     mockCommitUpdate.mockResolvedValue(createMockFeed());
 
     render(
@@ -1605,7 +1594,7 @@ describe('CustomFeedDialog', () => {
       expect(mockCommitUpdate).toHaveBeenCalledWith(
         expect.objectContaining({
           changes: expect.objectContaining({
-            content: 'image',
+            content: PubkyAppPostKind.Image,
           }),
         }),
       );
@@ -1616,7 +1605,7 @@ describe('CustomFeedDialog', () => {
 
   it('calls FeedController.commitDelete when delete button is clicked', async () => {
     const mockFeed = createMockFeed();
-    mockCommitDelete.mockResolvedValue(true);
+    mockCommitDelete.mockResolvedValue(undefined);
 
     render(
       <CustomFeedDialog mode="edit" feed={mockFeed} open>
@@ -1633,7 +1622,7 @@ describe('CustomFeedDialog', () => {
 
   it('shows success toast and replaces the active route with home after successful delete', async () => {
     const mockFeed = createMockFeed();
-    mockCommitDelete.mockResolvedValue(true);
+    mockCommitDelete.mockResolvedValue(undefined);
 
     render(
       <CustomFeedDialog mode="edit" feed={mockFeed} open>
@@ -1654,7 +1643,7 @@ describe('CustomFeedDialog', () => {
   it('stays on the current route after deleting an inactive explicitly supplied feed', async () => {
     const mockFeed = createMockFeed({ id: 'feed-inactive' });
     mockUsePathname.mockReturnValue('/home');
-    mockCommitDelete.mockResolvedValue(true);
+    mockCommitDelete.mockResolvedValue(undefined);
 
     render(
       <CustomFeedDialog mode="edit" feed={mockFeed} open>

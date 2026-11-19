@@ -1,10 +1,9 @@
-import type { BuiltPost } from 'pubky-social-specs';
+import { PubkyAppPost } from 'pubky-app-specs';
 import { HttpMethod } from '@/libs/http/http.types';
 
 export interface TLocalSavePostParams {
   compositePostId: string;
-  /** The built first version: where it goes and what it holds. */
-  post: BuiltPost;
+  post: PubkyAppPost;
 }
 
 export interface TLocalUpdatePostStreamParams {

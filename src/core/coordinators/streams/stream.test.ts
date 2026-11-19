@@ -1,3 +1,4 @@
+import { PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort } from 'pubky-app-specs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { APP_ROUTES, POST_ROUTES } from '@/app/routes';
 import { FeedController } from '@/controllers/feed/feed';
@@ -1273,10 +1274,10 @@ describe('StreamCoordinator', () => {
       name: 'Test Feed',
       tags: ['bitcoin'],
       domain_tags: [],
-      reach: 'all',
-      sort: 'recent',
+      reach: PubkyAppFeedReach.All,
+      sort: PubkyAppFeedSort.Recent,
       content: null,
-      layout: 'wide',
+      layout: PubkyAppFeedLayout.Wide,
       created_at: 1000,
       updated_at: 1000,
     };

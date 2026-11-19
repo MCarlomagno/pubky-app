@@ -13,7 +13,7 @@ import { LocalStreamPostsService } from '@/services/local/stream/posts/posts';
 import { LocalStreamUsersService } from '@/services/local/stream/users/users';
 import { LocalTagCacheService } from '@/services/local/tag/tag-cache';
 import { LocalUserService } from '@/services/local/user/user';
-import type { NexusPost, NexusUser } from '@/services/nexus/nexus.types';
+import type { NexusFileDetails, NexusPost, NexusUser } from '@/services/nexus/nexus.types';
 import { queryNexus } from '@/services/nexus/nexus.utils';
 import { NexusPostStreamService } from '@/services/nexus/stream/posts/postStream';
 import { postStreamApi } from '@/services/nexus/stream/posts/postStream.api';
@@ -33,9 +33,6 @@ vi.mock('@/services/nexus/nexus.utils', async (importOriginal) => {
 });
 
 const mockQueryNexus = vi.mocked(queryNexus);
-
-/** A Nexus `/v1` post as the read boundary hands it on: `note` folded into the local `short`. */
-const withLocalKind = (post: NexusPost): NexusPost => ({ ...post, details: { ...post.details, kind: 'short' } });
 
 describe('TtlApplication', () => {
   beforeEach(() => {
@@ -96,32 +93,34 @@ describe('TtlApplication', () => {
 
   describe('forceRefreshPostsByIds', () => {
     it('does not mark a batch fresh before its attachment metadata can be saved', async () => {
+      const metadata = asOpaque<NexusFileDetails>({ uri: 'pubky://author/pub/pubky.app/files/image' });
       const batch = [
         asOpaque<NexusPost>({
-          details: { author: 'author', id: 'post', attachments: ['pubky://author/pub/pubky.app/files/image'] },
+          details: { author: 'author', id: 'post' },
           tags: [],
           relationships: { reposted: null },
+          attachments_metadata: [metadata],
         }),
       ];
       vi.spyOn(NexusPostStreamService, 'fetchByIds').mockResolvedValue(batch);
       const persisted = vi.spyOn(LocalStreamPostsService, 'persistPosts').mockResolvedValue(undefined);
       const failure = new Error('file table unavailable');
       const files = vi
-        .spyOn(FileApplication, 'fetchFilesForPosts')
+        .spyOn(FileApplication, 'persistFiles')
         .mockRejectedValueOnce(failure)
         .mockResolvedValue(undefined);
       vi.spyOn(PostStreamApplication, 'fetchOriginalPostsByUris').mockResolvedValue(undefined);
       await expect(TtlApplication.forceRefreshPostsByIds({ postIds: ['author:post'] })).rejects.toBe(failure);
       expect(persisted).not.toHaveBeenCalled();
       await TtlApplication.forceRefreshPostsByIds({ postIds: ['author:post'] });
-      expect(files).toHaveBeenLastCalledWith(batch);
+      expect(files).toHaveBeenLastCalledWith([metadata]);
       expect(persisted).toHaveBeenCalledOnce();
     });
 
     it('discards the post write when its session changes while attachments are being saved', async () => {
       vi.spyOn(NexusPostStreamService, 'fetchByIds').mockResolvedValue([]);
       let current = true;
-      vi.spyOn(FileApplication, 'fetchFilesForPosts').mockImplementation(async () => {
+      vi.spyOn(FileApplication, 'persistFiles').mockImplementation(async () => {
         current = false;
       });
       const persisted = vi.spyOn(LocalStreamPostsService, 'persistPosts');
@@ -173,7 +172,7 @@ describe('TtlApplication', () => {
 
       const queryNexusSpy = mockQueryNexus.mockResolvedValue(nexusPosts);
       const persistPostsSpy = vi.spyOn(LocalStreamPostsService, 'persistPosts').mockResolvedValue(undefined);
-      const fetchFilesSpy = vi.spyOn(FileApplication, 'fetchFilesForPosts').mockResolvedValue(undefined);
+      const persistFilesSpy = vi.spyOn(FileApplication, 'persistFiles').mockResolvedValue(undefined);
       vi.spyOn(LocalStreamUsersService, 'getNotPersistedUsersInCache').mockResolvedValue([]);
 
       await TtlApplication.forceRefreshPostsByIds({ postIds, viewerId });
@@ -184,14 +183,13 @@ describe('TtlApplication', () => {
         method: 'POST',
         body: JSON.stringify({ post_ids: postIds, viewer_id: viewerId }),
       });
-      // persistPosts handles TTL updates internally, and receives the posts past the read boundary
-      // (the /v1 kind `note` folded into the local `short`)
+      // persistPosts handles TTL updates internally
       expect(persistPostsSpy).toHaveBeenCalledWith({
-        posts: nexusPosts.map(withLocalKind),
+        posts: nexusPosts,
         tagGuard: expect.objectContaining({ revisions: expect.any(Map) }),
         refreshGuard: { fetchStartedAt: expect.any(Number) },
       });
-      expect(fetchFilesSpy).toHaveBeenCalledWith(nexusPosts.map(withLocalKind));
+      expect(persistFilesSpy).toHaveBeenCalledWith([]);
     });
 
     it('hands persistPosts the fetch start so locally newer rows are kept atomically', async () => {
@@ -224,7 +222,7 @@ describe('TtlApplication', () => {
       // local-first edit can slip between the check and the bulk save.
       expect(persistPostsSpy).toHaveBeenCalledTimes(1);
       expect(persistPostsSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ posts: nexusPosts.map(withLocalKind), refreshGuard: { fetchStartedAt } }),
+        expect.objectContaining({ posts: nexusPosts, refreshGuard: { fetchStartedAt } }),
       );
     });
 
@@ -257,7 +255,7 @@ describe('TtlApplication', () => {
           author: 'reposter' as Pubky,
           content: '',
           indexed_at: 0,
-          kind: 'note',
+          kind: 'short',
           uri: 'pubky://reposter/pub/pubky.app/posts/repost-1',
           attachments: null,
         },
@@ -274,7 +272,7 @@ describe('TtlApplication', () => {
 
       mockQueryNexus.mockResolvedValue([repostNexusPost]);
       vi.spyOn(LocalStreamPostsService, 'persistPosts').mockResolvedValue(undefined);
-      vi.spyOn(FileApplication, 'fetchFilesForPosts').mockResolvedValue(undefined);
+      vi.spyOn(FileApplication, 'persistFiles').mockResolvedValue(undefined);
       vi.spyOn(LocalStreamUsersService, 'getNotPersistedUsersInCache').mockResolvedValue([]);
 
       // Mock the shared helper to verify it's called with correct URIs
@@ -300,7 +298,7 @@ describe('TtlApplication', () => {
           author: 'alice' as Pubky,
           content: 'Regular post',
           indexed_at: 0,
-          kind: 'note',
+          kind: 'short',
           uri: 'pubky://alice/pub/pubky.app/posts/post-1',
           attachments: null,
         },
@@ -317,7 +315,7 @@ describe('TtlApplication', () => {
 
       mockQueryNexus.mockResolvedValue([regularPost]);
       vi.spyOn(LocalStreamPostsService, 'persistPosts').mockResolvedValue(undefined);
-      vi.spyOn(FileApplication, 'fetchFilesForPosts').mockResolvedValue(undefined);
+      vi.spyOn(FileApplication, 'persistFiles').mockResolvedValue(undefined);
       vi.spyOn(LocalStreamUsersService, 'getNotPersistedUsersInCache').mockResolvedValue([]);
 
       const fetchOriginalsSpy = vi
@@ -453,7 +451,7 @@ describe('TtlApplication', () => {
         body: { post_ids: postIds },
       } as ReturnType<typeof postStreamApi.postsByIds>);
       mockQueryNexus.mockResolvedValue([nexusPost('alice', '1')]);
-      vi.spyOn(FileApplication, 'fetchFilesForPosts').mockResolvedValue(undefined);
+      vi.spyOn(FileApplication, 'persistFiles').mockResolvedValue(undefined);
       vi.spyOn(LocalStreamPostsService, 'persistPosts').mockResolvedValue(undefined);
       vi.spyOn(PostStreamApplication, 'fetchOriginalPostsByUris').mockResolvedValue(undefined);
       const deferSpy = vi.spyOn(LocalPostService, 'upsertTtlWithDelay').mockResolvedValue(undefined);
@@ -486,7 +484,7 @@ describe('TtlApplication', () => {
         body: { post_ids: postIds },
       } as ReturnType<typeof postStreamApi.postsByIds>);
       mockQueryNexus.mockResolvedValue([nexusPost('alice', '1')]);
-      vi.spyOn(FileApplication, 'fetchFilesForPosts').mockResolvedValue(undefined);
+      vi.spyOn(FileApplication, 'persistFiles').mockResolvedValue(undefined);
       vi.spyOn(LocalStreamPostsService, 'persistPosts').mockResolvedValue(undefined);
       vi.spyOn(PostStreamApplication, 'fetchOriginalPostsByUris').mockResolvedValue(undefined);
       const deferSpy = vi.spyOn(LocalPostService, 'upsertTtlWithDelay').mockResolvedValue(undefined);

@@ -1,5 +1,6 @@
 import { forwardRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort } from 'pubky-app-specs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeedModelSchema } from '@/models/feed/feed.schema';
 import { REACH } from '@/stores/home/home.types';
@@ -215,10 +216,10 @@ const createMockFeed = (overrides: Partial<FeedModelSchema> = {}): FeedModelSche
   name: 'Bitcoin News',
   tags: ['bitcoin', 'lightning'],
   domain_tags: [],
-  reach: 'all',
-  sort: 'recent',
+  reach: PubkyAppFeedReach.All,
+  sort: PubkyAppFeedSort.Recent,
   content: null,
-  layout: 'columns',
+  layout: PubkyAppFeedLayout.Columns,
   created_at: Date.now(),
   updated_at: Date.now(),
   ...overrides,

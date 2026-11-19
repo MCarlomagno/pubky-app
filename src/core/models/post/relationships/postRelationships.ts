@@ -32,15 +32,14 @@ export class PostRelationshipsModel
   }
 
   // Query methods
-  /** The replies whose `replied` is any of `parentUris`: one post, spelled the v1 way or the 0.x way. */
-  static async getReplies(parentUris: readonly string[]): Promise<PostRelationshipsModelSchema[]> {
+  static async getReplies(postId: string): Promise<PostRelationshipsModelSchema[]> {
     try {
-      return await this.table.where('replied').anyOf(parentUris).toArray();
+      return await this.table.where('replied').equals(postId).toArray();
     } catch (error) {
       throw Err.database(DatabaseErrorCode.QUERY_FAILED, 'Failed to get replies', {
         service: ErrorService.Local,
         operation: 'getReplies',
-        context: { table: this.table.name, parentUris },
+        context: { table: this.table.name, postId },
         cause: error,
       });
     }

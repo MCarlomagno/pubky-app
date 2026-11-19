@@ -1,4 +1,5 @@
 import { renderHook } from '@testing-library/react';
+import { PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort } from 'pubky-app-specs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isCollectionLayout } from '@/config/collections';
 import { TIMELINE_FEED_VARIANT } from '@/config/feed';
@@ -219,10 +220,10 @@ describe('saved custom feed layout', () => {
       name: 'Cards feed',
       tags: [],
       domain_tags: [],
-      reach: 'all',
-      sort: 'recent',
+      reach: PubkyAppFeedReach.All,
+      sort: PubkyAppFeedSort.Recent,
       content: null,
-      layout: 'cards',
+      layout: PubkyAppFeedLayout.Cards,
       created_at: 0,
       updated_at: 0,
     });

@@ -62,11 +62,12 @@ export enum PostStreamTypes {
   // ============================================
   // TIMELINE (Recent) - BOOKMARKS Source
   // ============================================
-  // One local stream holds every bookmark, collections included, newest bookmark
-  // first: it backs the bookmarks feed (which drops collections on read) and the
-  // FollowedCollections hydration. Bookmarks are private, so Nexus has no copy of
-  // it (ADR-0028).
+  // The bookmarks route uses a single fixed stream (it has no content/sort filter
+  // UI). ALL is the main bookmarks feed; COLLECTION backs the FollowedCollections
+  // section (see buildFollowedCollectionsStreamId). Kind-specific and popularity
+  // bookmark variants were removed with the legacy filter coupling.
   TIMELINE_BOOKMARKS_ALL = 'timeline:bookmarks:all',
+  TIMELINE_BOOKMARKS_COLLECTION = 'timeline:bookmarks:collection',
 
   // ============================================
   // POPULARITY (Total Engagement) - ALL Sources
@@ -129,8 +130,11 @@ export type SortedAuthorStreamCompositeId =
 // Stream id shapes:
 // - Author's own collections (kind=collection filter on author endpoint):
 //     `<authorPubky>:author:collection`
-// - Followed collections (the viewer's bookmarked collections): no stream of their own; the
-//   section walks the local bookmarks stream `timeline:bookmarks:all` (ADR-0028).
+// - Bookmarked collections (current viewer's bookmarks filtered by kind):
+//     `timeline:bookmarks:collection`
+//   The bookmarks endpoint pulls observer_id from `viewer_id` at fetch time,
+//   so the stream id does not embed the observer pubky (matches existing
+//   `TIMELINE_BOOKMARKS_*` shapes).
 // - Discover collections (popularity, all sources, kind=collection):
 //     `total_engagement:all:collection`
 // - Single-collection items (posts inside one collection):
@@ -139,6 +143,8 @@ export type SortedAuthorStreamCompositeId =
 //     `post_collections:<authorPubky>:<postId>` (source-first composite, skip-paginated,
 //     served from Nexus's COLLECTED edges — pubky-nexus#1067).
 export type AuthorCollectionsStreamId = `${string}:${StreamSource.AUTHOR}:${StreamKind.COLLECTION}`;
+export type FollowedCollectionsStreamId =
+  `${StreamSorting.TIMELINE}:${StreamSource.BOOKMARKS}:${StreamKind.COLLECTION}`;
 export type DiscoverCollectionsStreamId = `${StreamSorting.ENGAGEMENT}:${StreamSource.ALL}:${StreamKind.COLLECTION}`;
 export type CollectionItemsStreamCompositeId = `${StreamSource.COLLECTION}:${string}:${string}`;
 export type PostCollectionsStreamCompositeId = `${StreamSource.POST_COLLECTIONS}:${string}:${string}`;
@@ -201,6 +207,10 @@ export function isAuthorStreamSkippingMuteFilter(streamId: string): boolean {
     secondSegment === StreamSource.AUTHOR ||
     isAuthorScopedContentSearchStream(streamId)
   );
+}
+
+export function buildFollowedCollectionsStreamId(): FollowedCollectionsStreamId {
+  return `${StreamSorting.TIMELINE}:${StreamSource.BOOKMARKS}:${StreamKind.COLLECTION}`;
 }
 
 export function buildDiscoverCollectionsStreamId(): DiscoverCollectionsStreamId {
@@ -420,15 +430,20 @@ export function getStreamDependencyScopes(streamId: string): ReadonlySet<StreamD
 
 /**
  * Single-collection item feeds (`collection:<author>:<postId>`) and the
- * bookmarks stream (`timeline:bookmarks:all`) intentionally keep deleted
+ * bookmarks post feeds (`<sorting>:bookmarks:<kind>`) intentionally keep deleted
  * posts in the stream so the feed still renders the saved/collected slot with the
  * post component's deleted-state placeholder, rather than silently dropping it.
- * Every other stream filters deleted posts out entirely. The `FollowedCollections`
- * section, which walks the bookmarks stream too, hides deleted collections in its
- * own live query.
+ * Every other stream filters deleted posts out entirely.
+ *
+ * The collection-kind bookmark stream (`<sorting>:bookmarks:collection`) is
+ * excluded: it is not a bookmarks post feed but the seed for the
+ * `FollowedCollections` section, which deliberately hides deleted collections
+ * (its live query filters them out). Keeping stream-level filtering here stays
+ * consistent with that, rather than surfacing deleted collections in that section.
  */
 export function isDeletedRetainingStream(streamId: string): boolean {
-  return isCollectionItemsStream(streamId) || isBookmarkStream(streamId);
+  if (isCollectionItemsStream(streamId)) return true;
+  return streamId.includes(`:${StreamSource.BOOKMARKS}:`) && !streamId.endsWith(`:${StreamKind.COLLECTION}`);
 }
 
 export type PostStreamId =
@@ -440,6 +455,7 @@ export type PostStreamId =
   | AuthorStreamCompositeId
   | AuthorRepliesStreamCompositeId
   | AuthorCollectionsStreamId
+  | FollowedCollectionsStreamId
   | DiscoverCollectionsStreamId
   | CollectionItemsStreamCompositeId
   | PostCollectionsStreamCompositeId
@@ -485,11 +501,13 @@ export function advanceCursor(
 }
 
 /**
- * The bookmarks stream, matched by its exact id `timeline:bookmarks:all`: local only, written
- * from the homeserver listing and this tab's bookmark writes in bookmark order, never fetched
- * from Nexus (ADR-0028). Never a substring match: a Tagged-as feed whose only domain tag is
- * `bookmarks` (`timeline:wot_domain:2:all:bookmarks:rust`) is a Nexus stream.
+ * Bookmark post streams (`…:bookmarks:…`) — e.g. `timeline:bookmarks:all` and
+ * `timeline:bookmarks:collection`.
+ *
+ * Nexus orders these by *bookmark* time (the bookmark's `indexed_at`, stored
+ * locally as `bookmarks.created_at`), not the post's own `indexed_at`. Pagination
+ * cursors for them must therefore be derived from the local bookmarks table.
  */
 export function isBookmarkStream(streamId: string): boolean {
-  return streamId === PostStreamTypes.TIMELINE_BOOKMARKS_ALL;
+  return streamId.includes(`:${StreamSource.BOOKMARKS}:`);
 }

@@ -2,8 +2,7 @@ import type { TTagEventParams } from '@/controllers/tag/tag.types';
 
 export interface TCreateTagInput extends TTagEventParams {
   tagUrl: string;
-  /** The exact bytes to PUT at `tagUrl`, as `buildTag` spelled them. */
-  tagBody: Uint8Array;
+  tagJson: Record<string, unknown>;
 }
 
 export interface TCreateTagListInput {
@@ -14,7 +13,7 @@ export interface TCreateTagListInput {
 /** The tag file is resolved from the viewer's local tag row or Nexus `tag_uri`, never rebuilt from ids. */
 export type TDeleteTagInput = TTagEventParams & {
   isCurrent?: () => boolean;
-  /** Whether the session's capabilities cover the resolved tag file; a scoped grant may not cover every tree. */
+  /** Whether the session's capabilities cover the resolved tag file; a Ring session covers only `/pub/pubky.app/`. */
   canWrite: (tagUri: string) => boolean;
 };
 

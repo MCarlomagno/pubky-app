@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { postUriBuilder } from 'pubky-app-specs';
 import { TIMELINE_FEED_VARIANT } from '@/config/feed';
 import { BookmarkController } from '@/controllers/bookmark/bookmark';
 import { PostController } from '@/controllers/post/post';
@@ -13,7 +14,6 @@ import { toast } from '@/molecules/Toaster/toast';
 import type { TimelineFeedContextValue } from '@/organisms/Timeline/Feed/TimelineFeed/TimelineFeed.types';
 import { useTimelineFeedContext } from '@/organisms/Timeline/Feed/TimelineFeed/TimelineFeedContext';
 import { CollectionPostContent } from '@/pipes/post/post.collection';
-import { postReferenceSpellings } from '@/pipes/post/post.reference';
 import { useAuthStore } from '@/stores/auth/auth.store';
 
 interface UseRemoveDeletedPostResult {
@@ -58,8 +58,7 @@ async function isPostStillInCollection(collectionId: string, postId: string): Pr
   if (!content) return null;
 
   const { pubky, id } = parseCompositeId(postId);
-  const spellings = postReferenceSpellings(pubky, id);
-  return (content.items ?? []).some((item) => spellings.includes(item));
+  return (content.items ?? []).includes(postUriBuilder(pubky, id));
 }
 
 export function useRemoveDeletedPost(postId: string): UseRemoveDeletedPostResult {
@@ -83,13 +82,7 @@ export function useRemoveDeletedPost(postId: string): UseRemoveDeletedPostResult
 
     try {
       if (target.type === 'bookmarks') {
-        const removed = await BookmarkController.commitDelete({ postId, userId: currentUserPubky });
-        if (!removed) {
-          // The account changed while the delete waited for the sync lock or ran: it did not complete for the
-          // viewer that is current now, so the card goes back.
-          optimisticRemoval.rollback();
-          return false;
-        }
+        await BookmarkController.commitDelete({ postId, userId: currentUserPubky });
         toast({ title: 'Post removed from bookmarks' });
       } else {
         await PostController.commitUpdateCollectionItem({

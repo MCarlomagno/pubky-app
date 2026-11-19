@@ -56,14 +56,6 @@ describe('isStagingHomeserverDeploy', () => {
   });
 });
 
-describe('HOMESERVER_CAPABILITIES', () => {
-  it('pins the sign-in grant: the 0.x tree, the social v1 trees and the Locks entries, in Ring order', () => {
-    expect(HOMESERVER_CAPABILITIES).toBe(
-      '/pub/pubky.app/:rw,/pub/social/v1/:rw,/priv/social/v1/:rw,/priv/app.pubky/v1/:rw,/priv/social/:rw,/priv/app.locks/content/:r',
-    );
-  });
-});
-
 describe('isPassportAppleEnabled', () => {
   it('is off by default', () => {
     withRuntimeEnv({ PUBKY_RUNTIME_PASSPORT_APPLE: undefined }, () => {
@@ -101,18 +93,12 @@ describe('embedded Shop initial permissions', () => {
     withRuntimeEnv({ PUBKY_RUNTIME_ENV: deployEnv }, () => {
       const scopes = getHomeserverCapabilities().split(',');
       expect(scopes).toEqual([
-        '/pub/pubky.app/:rw',
-        '/pub/social/v1/:rw',
-        '/priv/social/v1/:rw',
-        '/priv/app.pubky/v1/:rw',
-        '/priv/social/:rw',
-        '/priv/app.locks/content/:r',
+        ...HOMESERVER_CAPABILITIES.split(','),
         '/pub/paykit/:rw',
         '/priv/pubky.app/:rw',
         '/pub/chat/v0/:rw',
         '/priv/chat/v0/:rw',
       ]);
-      expect(new Set(scopes).size).toBe(scopes.length);
       expect(scopes.some((scope) => scope.split(':')[1].includes('e'))).toBe(false);
     });
   });

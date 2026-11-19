@@ -1,4 +1,4 @@
-import type { User } from 'pubky-social-specs';
+import type { PubkyAppUser } from 'pubky-app-specs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserDetailsModel } from '@/models/user/details/userDetails';
 import { UserTtlModel } from '@/models/user/ttl/userTtl';
@@ -7,6 +7,7 @@ import { LocalStreamUsersService } from '@/services/local/stream/users/users';
 import { LocalUserService } from '@/services/local/user/user';
 import { nexusQueryClient } from '@/services/nexus/nexus.query-client';
 import type { NexusUser, NexusUserDetails } from '@/services/nexus/nexus.types';
+import { asOpaque } from '@/test-utils/type-assertions';
 import { UserApplication } from './user';
 
 const userId = 'pperrr8wsbpr3ue9d4qj41ge1kcc6r7fdiy6o3ugjrrhi4y77rdo';
@@ -47,13 +48,12 @@ const fullUser = (details: NexusUserDetails): NexusUser => ({
   relationship: { following: false, followed_by: false },
 });
 
-const localEdit: User = {
+const localEdit = asOpaque<PubkyAppUser>({
   name: 'Local edit',
-  bio: null,
+  bio: '',
   image: null,
-  links: null,
-  status: null,
-};
+  links: [],
+});
 
 // Keep the application, Nexus client, and Dexie persistence real; control network responses and time.
 describe('UserApplication concurrent details fetches', () => {

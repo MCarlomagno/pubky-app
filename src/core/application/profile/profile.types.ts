@@ -1,10 +1,15 @@
-import type { Built, User } from 'pubky-social-specs';
+import { BlobResult, FileResult, PubkyAppUser } from 'pubky-app-specs';
 import type { Pubky } from '@/models/models.types';
 import type { ProfileChanges } from '@/pipes/pipes.types';
 
+export type TUploadAvatarInput = {
+  blobResult: BlobResult;
+  fileResult: FileResult;
+};
+
 export type TCreateProfileInput = {
-  /** The profile as the data model built it: `body` is what goes to the homeserver, `object` what stays local. */
-  profile: Built<User>;
+  profile: PubkyAppUser;
+  url: string;
   pubky: Pubky;
 };
 

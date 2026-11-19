@@ -1,9 +1,8 @@
 import { renderHook } from '@testing-library/react';
-import type { KnownFeedSort, KnownPostKind } from 'pubky-social-specs';
+import { PubkyAppFeedLayout, PubkyAppFeedReach, PubkyAppFeedSort, PubkyAppPostKind } from 'pubky-app-specs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeedModelSchema } from '@/models/feed/feed.schema';
 import { useAuthStore } from '@/stores/auth/auth.store';
-import { asInvalid } from '@/test-utils/type-assertions';
 import { useCustomStreamId } from './useCustomStreamId';
 
 const mockUseCustomFeed = vi.hoisted(() => vi.fn());
@@ -19,10 +18,10 @@ const createMockFeed = (overrides: Partial<FeedModelSchema> = {}): FeedModelSche
   name: 'Bitcoin News',
   tags: ['bitcoin', 'lightning'],
   domain_tags: [],
-  reach: 'all',
-  sort: 'recent',
+  reach: PubkyAppFeedReach.All,
+  sort: PubkyAppFeedSort.Recent,
   content: null,
-  layout: 'columns',
+  layout: PubkyAppFeedLayout.Columns,
   created_at: Date.now(),
   updated_at: Date.now(),
   ...overrides,
@@ -54,7 +53,7 @@ describe('useCustomStreamId', () => {
   // ============================================================================
 
   it('returns undefined when sort cannot be mapped (unknown sort value)', () => {
-    mockUseCustomFeed.mockReturnValue(createMockFeed({ sort: asInvalid<KnownFeedSort>('a-newer-name') }));
+    mockUseCustomFeed.mockReturnValue(createMockFeed({ sort: 999 as PubkyAppFeedSort }));
 
     const { result } = renderHook(() => useCustomStreamId());
 
@@ -62,7 +61,7 @@ describe('useCustomStreamId', () => {
   });
 
   it('returns undefined when content cannot be mapped (unknown post kind)', () => {
-    mockUseCustomFeed.mockReturnValue(createMockFeed({ content: asInvalid<KnownPostKind>('a-newer-name') }));
+    mockUseCustomFeed.mockReturnValue(createMockFeed({ content: 999 as PubkyAppPostKind }));
 
     const { result } = renderHook(() => useCustomStreamId());
 
@@ -78,7 +77,9 @@ describe('useCustomStreamId', () => {
   });
 
   it('returns undefined when a malformed feed cannot produce a stream ID', () => {
-    mockUseCustomFeed.mockReturnValue(createMockFeed({ reach: 'all', tags: [], domain_tags: ['bitcoiner'] }));
+    mockUseCustomFeed.mockReturnValue(
+      createMockFeed({ reach: PubkyAppFeedReach.All, tags: [], domain_tags: ['bitcoiner'] }),
+    );
 
     const { result } = renderHook(() => useCustomStreamId());
 
@@ -92,8 +93,8 @@ describe('useCustomStreamId', () => {
   it('builds streamId with CONTENT.ALL when content is null', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
         content: null,
         tags: ['bitcoin'],
       }),
@@ -109,9 +110,9 @@ describe('useCustomStreamId', () => {
   it('builds streamId with mapped content when content is not null', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
-        content: 'note',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
+        content: PubkyAppPostKind.Short,
         tags: ['crypto'],
       }),
     );
@@ -125,8 +126,8 @@ describe('useCustomStreamId', () => {
   it('joins multiple tags with comma delimiter', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'following',
-        sort: 'recent',
+        reach: PubkyAppFeedReach.Following,
+        sort: PubkyAppFeedSort.Recent,
         content: null,
         tags: ['bitcoin', 'lightning', 'nostr'],
       }),
@@ -140,8 +141,8 @@ describe('useCustomStreamId', () => {
   it('handles engagement sort correctly', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'popularity',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Popularity,
         content: null,
         tags: ['trending'],
       }),
@@ -156,8 +157,8 @@ describe('useCustomStreamId', () => {
   it('handles friends reach correctly', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'friends',
-        sort: 'recent',
+        reach: PubkyAppFeedReach.Friends,
+        sort: PubkyAppFeedSort.Recent,
         content: null,
         tags: ['bitcoin'],
       }),
@@ -171,7 +172,7 @@ describe('useCustomStreamId', () => {
   it('builds a profile-only Network stream', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'wot',
+        reach: PubkyAppFeedReach.Wot,
         tags: [],
         domain_tags: ['developer', 'bitcoiner'],
       }),
@@ -183,7 +184,9 @@ describe('useCustomStreamId', () => {
   });
 
   it('builds a sorting-aware Me stream for the current viewer', () => {
-    mockUseCustomFeed.mockReturnValue(createMockFeed({ reach: 'me', sort: 'popularity', tags: ['bitcoin'] }));
+    mockUseCustomFeed.mockReturnValue(
+      createMockFeed({ reach: PubkyAppFeedReach.Me, sort: PubkyAppFeedSort.Popularity, tags: ['bitcoin'] }),
+    );
 
     const { result } = renderHook(() => useCustomStreamId());
 
@@ -193,7 +196,7 @@ describe('useCustomStreamId', () => {
   it('builds a depth-0 Me domain stream when profile tags are set (#2150)', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'me',
+        reach: PubkyAppFeedReach.Me,
         tags: [],
         domain_tags: ['developer', 'bitcoiner'],
       }),
@@ -216,9 +219,9 @@ describe('useCustomStreamId', () => {
   it('handles Image content mapping correctly', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
-        content: 'image',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
+        content: PubkyAppPostKind.Image,
         tags: ['photography'],
       }),
     );
@@ -231,9 +234,9 @@ describe('useCustomStreamId', () => {
   it('handles Video content mapping correctly', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
-        content: 'video',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
+        content: PubkyAppPostKind.Video,
         tags: ['clips'],
       }),
     );
@@ -246,9 +249,9 @@ describe('useCustomStreamId', () => {
   it('handles Long content mapping correctly', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
-        content: 'article',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
+        content: PubkyAppPostKind.Long,
         tags: ['articles'],
       }),
     );
@@ -261,9 +264,9 @@ describe('useCustomStreamId', () => {
   it('handles Link content mapping correctly', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
-        content: 'link',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
+        content: PubkyAppPostKind.Link,
         tags: ['bookmarks'],
       }),
     );
@@ -276,9 +279,9 @@ describe('useCustomStreamId', () => {
   it('handles File content mapping correctly', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
-        content: 'file',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
+        content: PubkyAppPostKind.File,
         tags: ['docs'],
       }),
     );
@@ -291,9 +294,9 @@ describe('useCustomStreamId', () => {
   it('handles Collection content mapping correctly', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
-        content: 'collection',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
+        content: PubkyAppPostKind.Collection,
         tags: ['curated'],
       }),
     );
@@ -311,7 +314,7 @@ describe('useCustomStreamId', () => {
   // offers no Followers option in CustomFeedDialog, but feeds are homeserver-stored and
   // portable, so a Followers feed authored by a foreign client must still render.
   it('builds a stream for a foreign-authored Followers feed this client cannot create', () => {
-    mockUseCustomFeed.mockReturnValue(createMockFeed({ reach: 'followers' }));
+    mockUseCustomFeed.mockReturnValue(createMockFeed({ reach: PubkyAppFeedReach.Followers }));
 
     const { result } = renderHook(() => useCustomStreamId());
 
@@ -325,9 +328,9 @@ describe('useCustomStreamId', () => {
   it('builds correct streamId for engagement + following + images + multiple tags', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'following',
-        sort: 'popularity',
-        content: 'image',
+        reach: PubkyAppFeedReach.Following,
+        sort: PubkyAppFeedSort.Popularity,
+        content: PubkyAppPostKind.Image,
         tags: ['art', 'design'],
       }),
     );
@@ -340,9 +343,9 @@ describe('useCustomStreamId', () => {
   it('builds correct streamId for timeline + friends + videos + single tag', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'friends',
-        sort: 'recent',
-        content: 'video',
+        reach: PubkyAppFeedReach.Friends,
+        sort: PubkyAppFeedSort.Recent,
+        content: PubkyAppPostKind.Video,
         tags: ['music'],
       }),
     );
@@ -359,8 +362,8 @@ describe('useCustomStreamId', () => {
   it('recomputes streamId when customFeed changes', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
         content: null,
         tags: ['bitcoin'],
       }),
@@ -373,9 +376,9 @@ describe('useCustomStreamId', () => {
     // Update the feed
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'following',
-        sort: 'popularity',
-        content: 'note',
+        reach: PubkyAppFeedReach.Following,
+        sort: PubkyAppFeedSort.Popularity,
+        content: PubkyAppPostKind.Short,
         tags: ['nostr', 'pubky'],
       }),
     );
@@ -394,8 +397,8 @@ describe('useCustomStreamId', () => {
 
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
         content: null,
         tags: ['bitcoin'],
       }),
@@ -409,8 +412,8 @@ describe('useCustomStreamId', () => {
   it('transitions from a valid streamId to undefined when feed becomes unavailable', () => {
     mockUseCustomFeed.mockReturnValue(
       createMockFeed({
-        reach: 'all',
-        sort: 'recent',
+        reach: PubkyAppFeedReach.All,
+        sort: PubkyAppFeedSort.Recent,
         content: null,
         tags: ['bitcoin'],
       }),

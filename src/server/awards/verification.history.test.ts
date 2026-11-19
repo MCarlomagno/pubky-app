@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
-import { fakeOwner } from 'pubky-social-specs/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AWARD_CHECK_INTERVAL_MS, type AwardReceipt } from '@/libs/awards/awards';
 import { AwardLedger } from './ledger';
@@ -11,8 +10,8 @@ vi.mock('@/libs/error/error.factories', () => ({
   Err: { client: (_: string, message: string) => ({ message }), server: (_: string, message: string) => ({ message }) },
 }));
 
-const user = fakeOwner(1);
-const other = fakeOwner(2);
+const user = 'a'.repeat(52);
+const other = 'b'.repeat(52);
 const uri = (owner: string, id: string) => `pubky://${owner}/pub/pubky.app/posts/${id}`;
 function post(id: string, owner = user, parent: string | null = null) {
   return {
@@ -136,7 +135,7 @@ describe('complete achievement history', () => {
     expect((await verifyAutomatic(user, ledger)).receipts).toHaveLength(3);
     expect(api.requests.filter((r) => r.searchParams.has('start'))).toEqual([]);
     expect(api.batches.map((ids) => ids.length)).toEqual([50, 50]);
-    expect(api.requests.filter((r) => r.pathname.startsWith('/v1/post/'))).toHaveLength(5);
+    expect(api.requests.filter((r) => r.pathname.startsWith('/v0/post/'))).toHaveLength(5);
   });
 
   it('scans more than ten Catalyst candidates and paginates repeated responders', async () => {

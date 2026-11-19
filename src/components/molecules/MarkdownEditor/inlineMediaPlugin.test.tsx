@@ -148,7 +148,7 @@ describe('inlineMediaPlugin', () => {
 
     const serialized = serializeArticleBody({
       body: getMarkdown(ref),
-      slotOffset: 1,
+      coverPresent: true,
       authorPubky: AUTHOR,
       maxInlineMedia: 9,
     });

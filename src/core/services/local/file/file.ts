@@ -1,8 +1,6 @@
 import { FileDetailsModel } from '@/models/file/fileDetails';
 import { CompositeIdDomain } from '@/models/models.types';
-import { buildCompositeIdFromPubkyUri, parsePubkyUri } from '@/models/models.utils';
-import { PostDetailsModel } from '@/models/post/details/postDetails';
-import { UserDetailsModel } from '@/models/user/details/userDetails';
+import { buildCompositeIdFromPubkyUri } from '@/models/models.utils';
 import type { TFileAttachmentResult } from '@/pipes/file/file.types';
 import type { TPersistFilesParams } from '@/services/local/file/file.types';
 import { buildUrls } from '@/services/local/file/file.utils';
@@ -28,56 +26,55 @@ export class LocalFileService {
   }
 
   /**
-   * Whether a cached object other than the post `excludePostId` still references the media `uri`:
-   * another post, as an attachment or inside its content (an article's or a collection's
-   * `cover_image` envelope), or the owner's profile, as its image. Media is content addressed, so
-   * byte-identical uploads share one file and a delete must leave a file anything else still uses.
-   * Local knowledge only: objects never cached on this device are not seen, so a delete checks the
-   * homeserver and Nexus as well (`FileApplication.commitDelete`).
+   * Whether any cached file record outside `excludeFileIds` points at `blobSrc`.
+   *
+   * Blob ids are content hashes, so byte-identical uploads share one blob —
+   * deletion must skip blobs still referenced by surviving records. This is
+   * local-only knowledge: sibling records never cached on this device are not
+   * seen (the complete fix is homeserver-side ref-counting, tracked as a
+   * follow-up).
    */
-  static async isReferencedElsewhere({
-    uri,
-    excludePostId,
+  static async hasOtherBlobReference({
+    blobSrc,
+    excludeFileIds,
   }: {
-    uri: string;
-    excludePostId?: string;
+    blobSrc: string;
+    excludeFileIds: Set<string>;
   }): Promise<boolean> {
-    const owner = parsePubkyUri(uri)?.authority;
-    const profile = owner ? await UserDetailsModel.findById(owner) : null;
-    if (profile?.image === uri) return true;
-
-    const other = await PostDetailsModel.table
-      .filter((post) => post.id !== excludePostId && (post.attachments?.includes(uri) || post.content.includes(uri)))
+    const other = await FileDetailsModel.table
+      .filter((file) => file.src === blobSrc && !excludeFileIds.has(file.id))
       .first();
     return other !== undefined;
   }
 
   /**
-   * Stores the media record in the local database right away instead of waiting for Nexus,
-   * hardcoding the urls. v1 media has no metadata object: the name and type come from the upload.
-   * Media is content addressed (the id is `owner:hash`), so uploading bytes already cached
-   * replaces their row instead of failing on the key.
+   * Creates a new file record in the local database.
+   * Instead of wait nexus to index the file, we create the file record immediately hardcoding the urls.
+   * NOTE: In the future, if we store the files in another server, the urls might be different,
+   * and we might need to query nexus before persisting the file record.
+   *
+   * @param blobResult - Blob result
+   * @param fileResult - File result
    */
-  static async create({ media, bytes, name, contentType }: TFileAttachmentResult) {
-    const uri = media.url;
+  static async create({ blobResult, fileResult }: TFileAttachmentResult) {
+    const uri = fileResult.meta.url;
     const fileCompositeId = buildCompositeIdFromPubkyUri({ uri, domain: CompositeIdDomain.FILES });
 
     if (fileCompositeId) {
-      const now = Date.now();
       const file: NexusFileDetails = {
         id: fileCompositeId,
-        name,
-        src: uri,
-        uri,
-        content_type: contentType,
-        size: bytes.length,
-        created_at: now,
-        indexed_at: now,
+        name: fileResult.file.name,
+        src: blobResult.meta.url,
+        uri: fileResult.meta.url,
+        content_type: fileResult.file.content_type,
+        size: fileResult.file.size,
+        created_at: Number(fileResult.file.created_at),
+        indexed_at: Number(fileResult.file.created_at),
         metadata: {},
         owner_id: fileCompositeId.split(':')[0],
         urls: buildUrls(fileCompositeId),
       };
-      await FileDetailsModel.upsert(file);
+      await FileDetailsModel.create(file);
     }
   }
 }

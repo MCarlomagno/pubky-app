@@ -7,13 +7,6 @@ import { ErrorCategory, ErrorService } from '@/libs/error/error.types';
 import { toast } from '@/molecules/Toaster/toast';
 import { usePostSaveTargets } from './usePostSaveTargets';
 
-// A real key: the collection items carry the data model's v1 post reference
-const { AUTHOR, POST_ID, POST_URI } = vi.hoisted(() => {
-  const AUTHOR = 'pxnu33x7jtpx9ar1ytsi4yxbp6a5o36gwhffs8zoxmbuptici1jy';
-  const POST_ID = `${AUTHOR}:0035QZPT4QG00`;
-  return { AUTHOR, POST_ID, POST_URI: `pubky://${AUTHOR}/pub/social/v1/posts/0035QZPT4QG00` };
-});
-
 const mocks = vi.hoisted(() => ({
   commitUpdateCollectionItem: vi.fn(),
   commitCreateCollection: vi.fn(),
@@ -54,15 +47,15 @@ vi.mock('@/hooks/useAuthoredCollections/useAuthoredCollections', () => ({
   useAuthoredCollections: (_enabled: boolean, version: number) => ({
     collections: [
       {
-        details: { id: `${AUTHOR}:0035QZPT4QG10` },
+        details: { id: 'author:collection1' },
         content: {
           name: 'Proof of Work',
           description: 'Bitcoin writing',
-          items: mocks.collection1Saved ? [POST_URI] : [],
+          items: mocks.collection1Saved ? ['pubky://author/pub/pubky.app/posts/post1'] : [],
         },
       },
       {
-        details: { id: `${AUTHOR}:0035QZPT4QG20` },
+        details: { id: 'author:collection2' },
         content: {
           name: 'AI Papers',
           description: '',
@@ -109,18 +102,18 @@ describe('usePostSaveTargets', () => {
       'another-user:collection3',
     ];
 
-    const open = renderHook(() => usePostSaveTargets(POST_ID, { isPickerOpen: true }));
+    const open = renderHook(() => usePostSaveTargets('author:post1', { isPickerOpen: true }));
 
     expect(mocks.postCollectionsEnabled).toBe(true);
     expect(open.result.current.otherCollectionIds).toEqual(['other-user:collection9', 'another-user:collection3']);
     expect(open.result.current.isOtherCollectionsLoading).toBe(false);
 
-    renderHook(() => usePostSaveTargets(POST_ID, { isPickerOpen: false }));
+    renderHook(() => usePostSaveTargets('author:post1', { isPickerOpen: false }));
     expect(mocks.postCollectionsEnabled).toBe(false);
   });
 
   it('paginates authored collections only while the picker is open', async () => {
-    const open = renderHook(() => usePostSaveTargets(POST_ID, { isPickerOpen: true }));
+    const open = renderHook(() => usePostSaveTargets('author:post1', { isPickerOpen: true }));
 
     expect(mocks.paginationEnabled).toBe(true);
     expect(open.result.current.hasMoreCollections).toBe(true);
@@ -131,30 +124,30 @@ describe('usePostSaveTargets', () => {
     });
     expect(mocks.loadMoreCollections).toHaveBeenCalledTimes(1);
 
-    renderHook(() => usePostSaveTargets(POST_ID, { isPickerOpen: false }));
+    renderHook(() => usePostSaveTargets('author:post1', { isPickerOpen: false }));
     expect(mocks.paginationEnabled).toBe(false);
   });
 
   it('combines bookmark state and collection membership', () => {
-    const { result } = renderHook(() => usePostSaveTargets(POST_ID));
+    const { result } = renderHook(() => usePostSaveTargets('author:post1'));
 
     expect(result.current.isBookmarked).toBe(true);
     expect(result.current.collections).toEqual([
-      expect.objectContaining({ id: `${AUTHOR}:0035QZPT4QG10`, name: 'Proof of Work', isSaved: true }),
-      expect.objectContaining({ id: `${AUTHOR}:0035QZPT4QG20`, name: 'AI Papers', isSaved: false }),
+      expect.objectContaining({ id: 'author:collection1', name: 'Proof of Work', isSaved: true }),
+      expect.objectContaining({ id: 'author:collection2', name: 'AI Papers', isSaved: false }),
     ]);
   });
 
   it('toggles collection membership separately from bookmarks', async () => {
-    const { result } = renderHook(() => usePostSaveTargets(POST_ID));
+    const { result } = renderHook(() => usePostSaveTargets('author:post1'));
 
     await act(async () => {
-      await result.current.toggleCollection(`${AUTHOR}:0035QZPT4QG10`);
+      await result.current.toggleCollection('author:collection1');
     });
 
     expect(mocks.commitUpdateCollectionItem).toHaveBeenCalledWith({
-      collectionId: `${AUTHOR}:0035QZPT4QG10`,
-      postId: POST_ID,
+      collectionId: 'author:collection1',
+      postId: 'author:post1',
       shouldAdd: false,
     });
     expect(mocks.toggleBookmark).not.toHaveBeenCalled();
@@ -164,15 +157,15 @@ describe('usePostSaveTargets', () => {
   });
 
   it('shows a generic toast when adding a post to a collection', async () => {
-    const { result } = renderHook(() => usePostSaveTargets(POST_ID));
+    const { result } = renderHook(() => usePostSaveTargets('author:post1'));
 
     await act(async () => {
-      await result.current.toggleCollection(`${AUTHOR}:0035QZPT4QG20`);
+      await result.current.toggleCollection('author:collection2');
     });
 
     expect(mocks.commitUpdateCollectionItem).toHaveBeenCalledWith({
-      collectionId: `${AUTHOR}:0035QZPT4QG20`,
-      postId: POST_ID,
+      collectionId: 'author:collection2',
+      postId: 'author:post1',
       shouldAdd: true,
     });
     expect(vi.mocked(toast)).toHaveBeenCalledWith({
@@ -190,10 +183,10 @@ describe('usePostSaveTargets', () => {
         operation: 'validateCollectionContent',
       }),
     );
-    const { result } = renderHook(() => usePostSaveTargets(POST_ID));
+    const { result } = renderHook(() => usePostSaveTargets('author:post1'));
 
     await act(async () => {
-      await result.current.toggleCollection(`${AUTHOR}:0035QZPT4QG20`);
+      await result.current.toggleCollection('author:collection2');
     });
 
     expect(vi.mocked(toast)).toHaveBeenCalledWith({
@@ -205,10 +198,10 @@ describe('usePostSaveTargets', () => {
   it('stays busy until the live query acknowledges a rollback, then accepts subsequent membership changes', async () => {
     const pending = Promise.withResolvers<void>();
     mocks.commitUpdateCollectionItem.mockReturnValueOnce(pending.promise);
-    const { result, rerender } = renderHook(() => usePostSaveTargets(POST_ID));
+    const { result, rerender } = renderHook(() => usePostSaveTargets('author:post1'));
     let update: Promise<boolean>;
     act(() => {
-      update = result.current.toggleCollection(`${AUTHOR}:0035QZPT4QG10`);
+      update = result.current.toggleCollection('author:collection1');
     });
     mocks.collection1Saved = false;
     rerender();
@@ -238,24 +231,24 @@ describe('usePostSaveTargets', () => {
   });
 
   it('keeps the other collections interactive while a completed toggle waits for its fresh read', async () => {
-    const { result, rerender } = renderHook(() => usePostSaveTargets(POST_ID));
+    const { result, rerender } = renderHook(() => usePostSaveTargets('author:post1'));
     mocks.completionReadPending = true;
     await act(async () => {
-      await result.current.toggleCollection(`${AUTHOR}:0035QZPT4QG10`);
+      await result.current.toggleCollection('author:collection1');
     });
     expect(result.current.collections.map((collection) => collection.isUpdating)).toEqual([true, false]);
 
     await act(async () => {
-      expect(await result.current.toggleCollection(`${AUTHOR}:0035QZPT4QG10`)).toBe(false);
+      expect(await result.current.toggleCollection('author:collection1')).toBe(false);
     });
     expect(mocks.commitUpdateCollectionItem).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      await result.current.toggleCollection(`${AUTHOR}:0035QZPT4QG20`);
+      await result.current.toggleCollection('author:collection2');
     });
     expect(mocks.commitUpdateCollectionItem).toHaveBeenLastCalledWith({
-      collectionId: `${AUTHOR}:0035QZPT4QG20`,
-      postId: POST_ID,
+      collectionId: 'author:collection2',
+      postId: 'author:post1',
       shouldAdd: true,
     });
     // The mocked list now reflects the first toggle's read; only the second waits.
@@ -266,7 +259,7 @@ describe('usePostSaveTargets', () => {
   });
 
   it('creates a collection with the current post URI as first item', async () => {
-    const { result } = renderHook(() => usePostSaveTargets(POST_ID));
+    const { result } = renderHook(() => usePostSaveTargets('author:post1'));
 
     await act(async () => {
       await result.current.createCollectionWithPost('New collection');
@@ -275,7 +268,7 @@ describe('usePostSaveTargets', () => {
     expect(mocks.commitCreateCollection).toHaveBeenCalledWith({
       authorId: 'current-user',
       name: 'New collection',
-      items: [POST_URI],
+      items: ['pubky://author/pub/pubky.app/posts/post1'],
       layout: COLLECTION_LAYOUT.CARDS,
     });
   });
