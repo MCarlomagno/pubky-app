@@ -2,7 +2,7 @@
 /* eslint-disable simple-import-sort/imports */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentType, ReactNode } from 'react';
-import { page } from 'vitest/browser';
+import { page, server } from 'vitest/browser';
 import { renderForVRT, matchVrtFrameScreenshot, matchVrtElementScreenshot } from '@/test-utils/vrt';
 import { Hot } from '@/templates/Feed/Hot/Hot';
 import { ArenaDashboard } from '@/organisms/Arena/ArenaDashboard';
@@ -79,10 +79,11 @@ vi.mock('@/hooks/useArenaPostResults/useArenaPostResults', async () => {
   };
 });
 
+const navigation = vi.hoisted(() => ({ search: '', push: vi.fn() }));
 vi.mock('next/navigation', () => ({
   usePathname: () => '/arena',
-  useRouter: () => ({ push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: navigation.push }),
+  useSearchParams: () => new URLSearchParams(navigation.search),
 }));
 vi.mock('@/organisms/Arena/Arena', () => ({ Arena: () => null }));
 vi.mock('@/organisms/Awards/AwardsPage', () => ({ AwardsPage: () => null }));
@@ -130,13 +131,26 @@ const fixture = vi.hoisted(() => {
     status: null,
     counts: { followers: 120 - i * 20, posts: 20, tags: 10, following: 15 },
   }));
-  return { ideas, users, generatedAt, loading: false, empty: false };
+  return { ideas, users, generatedAt, loading: false, empty: false, error: false, fullHistory: false };
 });
 vi.mock('@/hooks/useArenaSnapshot/useArenaSnapshot', () => ({
   useArenaSnapshot: () => ({
-    data: fixture.loading ? undefined : { generatedAt: fixture.generatedAt, ideas: fixture.empty ? [] : fixture.ideas },
+    data:
+      fixture.loading || fixture.error
+        ? undefined
+        : {
+            generatedAt: fixture.generatedAt,
+            ideas: fixture.empty
+              ? []
+              : fixture.fullHistory
+                ? fixture.ideas.map((idea, index) => ({
+                    ...idea,
+                    indexedAt: fixture.generatedAt - (index + 1) * 365 * 86400000,
+                  }))
+                : fixture.ideas,
+          },
     loading: fixture.loading,
-    error: false,
+    error: fixture.error,
     retry: vi.fn(),
   }),
 }));
@@ -196,6 +210,53 @@ vi.mock('@/organisms/Arena/ArenaPostDialog', () => ({ ArenaPostDialog: () => nul
 beforeEach(() => {
   fixture.loading = false;
   fixture.empty = false;
+  fixture.error = false;
+  fixture.fullHistory = false;
+  navigation.search = '';
+  navigation.push.mockReset();
+});
+
+describe('Tagged all-time Leaderboard', () => {
+  it.each([1440, 390])('renders bounded all-time charts at %s px', async (width) => {
+    fixture.fullHistory = true;
+    await renderForVRT(
+      <ArenaSummaryCards isMuted={() => false} timeframe={TIMEFRAME.ALL_TIME} reach="all" topic="bitcoin" />,
+      {
+        viewport: { width, height: 900 },
+      },
+    );
+    const bars = page.getByRole('group', { name: 'Posts by period' }).element().querySelectorAll('[role="img"]');
+    expect(bars.length).toBeLessThanOrEqual(32);
+    expect(bars[0].getAttribute('aria-label')).toMatch(/2023.*–.*2023/);
+    await expect
+      .element(page.getByRole('region', { name: 'Posts', exact: true }).getByText('3', { exact: true }).last())
+      .toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: `../../../../.vitest-attachments/arena-all-time-${width}-${server.browser}.png` });
+  });
+
+  it.each([1440, 390])('recovers failed all-time scans at %s px without clearing tag or reach', async (width) => {
+    fixture.error = true;
+    navigation.search = 'tab=dashboard&timeframe=all_time&tag=bitcoin&reach=friends';
+    await renderForVRT(<ArenaDashboard timeframe={TIMEFRAME.ALL_TIME} topic="bitcoin" reach="friends" />, {
+      viewport: { width, height: 900 },
+    });
+    const region = page.getByRole('region', { name: 'Most popular post', exact: true });
+    await expect.element(region.getByText('Try a shorter timeframe.')).toBeVisible();
+    await region.getByRole('button', { name: 'Try This month', exact: true }).click();
+    const [url, options] = navigation.push.mock.calls.at(-1)!;
+    expect(Object.fromEntries(new URL(url, 'https://arena.example').searchParams)).toEqual({
+      tab: 'dashboard',
+      timeframe: 'this_month',
+      tag: 'bitcoin',
+      reach: 'friends',
+    });
+    expect(options).toEqual({ scroll: false });
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    await page.screenshot({
+      path: `../../../../.vitest-attachments/arena-all-time-error-${width}-${server.browser}.png`,
+    });
+  });
 });
 
 describe('Arena dashboard empty rankings', () => {

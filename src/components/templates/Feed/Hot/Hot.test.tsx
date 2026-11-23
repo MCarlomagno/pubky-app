@@ -233,7 +233,7 @@ describe('Hot', () => {
     const user = userEvent.setup();
     const { rerender } = render(<Hot />);
     await user.click(screen.getByRole('button', { name: 'Timeframe: This week' }));
-    expect(screen.getByRole('menuitem', { name: 'All time' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: 'All time' })).not.toHaveAttribute('aria-disabled', 'true');
     await user.click(screen.getByRole('menuitem', { name: 'This month' }));
     expect(navigation.push).toHaveBeenCalledWith('/arena?timeframe=this_month&tag=pubky&tab=dashboard');
     navigation.search = 'timeframe=this_month&tag=pubky&tab=dashboard';
@@ -242,11 +242,32 @@ describe('Hot', () => {
     expect(screen.getByRole('button', { name: 'Timeframe: This month' })).toBeVisible();
   });
 
-  it.each(['all_time', 'invalid'])('falls back to this month for the unsupported period %s', (timeframe) => {
+  it.each(['all_time', 'invalid'])('falls back to this month for the unavailable untagged period %s', (timeframe) => {
     navigation.search = `tab=dashboard&timeframe=${timeframe}`;
     render(<Hot />);
     expect(screen.getByRole('button', { name: 'Timeframe: This month' })).toBeVisible();
     expect(screen.getByText('Six Arena cards')).toHaveAttribute('data-timeframe', 'this_month');
+  });
+
+  it('enables All time only for a selected tag and restores This month when that tag is cleared', async () => {
+    navigation.search = 'tab=dashboard&timeframe=this_month';
+    const user = userEvent.setup();
+    const { rerender } = render(<Hot />);
+    await user.click(screen.getByRole('button', { name: 'Timeframe: This month' }));
+    expect(screen.getByRole('menuitem', { name: 'All time' })).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Escape}');
+    navigation.search = 'tab=dashboard&tag=bitcoin';
+    rerender(<Hot />);
+    expect(screen.getByRole('button', { name: 'Timeframe: This month' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Timeframe: This month' }));
+    await user.click(screen.getByRole('menuitem', { name: 'All time' }));
+    expect(navigation.push).toHaveBeenLastCalledWith('/arena?timeframe=all_time&tag=bitcoin&tab=dashboard');
+    navigation.search = 'tab=dashboard&timeframe=all_time&tag=bitcoin';
+    rerender(<Hot />);
+    expect(screen.getByText('Six Arena cards')).toHaveAttribute('data-timeframe', 'all_time');
+    await user.click(screen.getByRole('button', { name: 'Choose tag' }));
+    await user.click(screen.getByRole('button', { name: 'Reset tag filter to all' }));
+    expect(navigation.push).toHaveBeenLastCalledWith('/arena?timeframe=this_month&tag=&tab=dashboard');
   });
 
   it.each([false, true])('resets Leaderboard to the account defaults (signed in: %s)', (signedIn) => {

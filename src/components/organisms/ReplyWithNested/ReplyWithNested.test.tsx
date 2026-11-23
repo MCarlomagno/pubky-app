@@ -5,6 +5,7 @@ import { ReplyWithNested } from './ReplyWithNested';
 
 const mocks = vi.hoisted(() => ({
   mockUseNestedReplies: vi.fn(),
+  handlePostKeyDown: vi.fn(),
 }));
 
 vi.mock('@/hooks/useNestedReplies/useNestedReplies', () => ({
@@ -55,7 +56,7 @@ vi.mock('@/hooks/usePostNavigation/usePostNavigation', () => ({
     navigateToPost: vi.fn(),
     handlePostClick: vi.fn(),
     handlePostAuxClick: vi.fn(),
-    handlePostKeyDown: vi.fn(),
+    handlePostKeyDown: mocks.handlePostKeyDown,
   }),
 }));
 
@@ -67,7 +68,15 @@ vi.mock('@/atoms/PostThreadSpacer/PostThreadSpacer', () => {
 
 vi.mock('@/organisms/PostMain/PostMain', () => {
   return {
-    PostMain: ({ postId, isLastReply }: { postId: string; isLastReply: boolean }) => {
+    PostMain: ({
+      postId,
+      isLastReply,
+      isNavigable,
+    }: {
+      postId: string;
+      isLastReply: boolean;
+      isNavigable: boolean;
+    }) => {
       const tagsLayout = usePostMainLayout();
 
       return (
@@ -76,6 +85,7 @@ vi.mock('@/organisms/PostMain/PostMain', () => {
           data-post-id={postId}
           data-is-last-reply={String(isLastReply)}
           data-tags-layout={tagsLayout}
+          data-navigable={String(isNavigable)}
         >
           {postId}
         </div>
@@ -116,6 +126,22 @@ describe('ReplyWithNested', () => {
       isExpandingAll: false,
       expandAll: vi.fn(async () => {}),
     });
+  });
+
+  it('keeps nested cards inside an embedded reader while retaining normal navigation elsewhere', () => {
+    const { rerender } = render(<ReplyWithNested replyId="author:reply" isNavigable={false} />);
+    expect(screen.getAllByTestId('post-main')).toHaveLength(3);
+    for (const post of screen.getAllByTestId('post-main')) {
+      expect(post).toHaveAttribute('data-navigable', 'false');
+    }
+    fireEvent.keyDown(screen.getAllByRole('article')[0], { key: 'Enter' });
+    expect(mocks.handlePostKeyDown).not.toHaveBeenCalled();
+    rerender(<ReplyWithNested replyId="author:reply" />);
+    for (const post of screen.getAllByTestId('post-main')) {
+      expect(post).toHaveAttribute('data-navigable', 'true');
+    }
+    fireEvent.keyDown(screen.getAllByRole('article')[0], { key: 'Enter' });
+    expect(mocks.handlePostKeyDown).toHaveBeenCalledTimes(1);
   });
 
   it('auto-expands when replyCount <= 3', () => {

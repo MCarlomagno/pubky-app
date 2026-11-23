@@ -17,6 +17,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'A valid public key is required for this reach.' }, { status: 400 });
   const topic = canonicalizeTagLabel(params.get('tag') ?? '') || null;
   if (topic !== null && !isValidTagLabel(topic)) return NextResponse.json({ error: 'Invalid tag.' }, { status: 400 });
+  if (timeframe.data === TIMEFRAME.ALL_TIME && !topic)
+    return NextResponse.json({ error: 'Select a tag to view all-time rankings.' }, { status: 400 });
   const scope = reach.data !== 'all' && observer.success ? { reach: reach.data, observerId: observer.data } : undefined;
   try {
     return NextResponse.json(await getArenaSnapshot(timeframe.data, scope, topic), {

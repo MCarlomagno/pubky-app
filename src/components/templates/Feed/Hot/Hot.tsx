@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/atoms/Tabs/Tabs';
 import { useAwardNotificationCount } from '@/hooks/useAwards/useAwards';
 import { useIsMobile } from '@/hooks/useIsMobile/useIsMobile';
 import { useRequireAuth } from '@/hooks/useRequireAuth/useRequireAuth';
-import { ARENA_SNAPSHOT_TIMEFRAMES } from '@/libs/arena/dashboard';
+import { getArenaSnapshotTimeframes } from '@/libs/arena/dashboard';
 import { ARENA_REACH_OPTIONS } from '@/libs/arena/reach';
 import { type ArenaTab, getArenaTab, getArenaTabUrl } from '@/libs/arena/url';
 import { canonicalizeTagLabel, isValidTagLabel } from '@/libs/utils/utils';
@@ -44,8 +44,9 @@ function HotContent() {
   const hasMobileFilters = tab === 'dashboard' || showControls;
   const requestedTopic = canonicalizeTagLabel(searchParams.get('tag') ?? '');
   const leaderboardTopic = isValidTagLabel(requestedTopic) ? requestedTopic : null;
+  const leaderboardTimeframes = getArenaSnapshotTimeframes(leaderboardTopic);
   const leaderboardTimeframe =
-    ARENA_SNAPSHOT_TIMEFRAMES.find((value) => value === searchParams.get('timeframe')) ?? TIMEFRAME.THIS_MONTH;
+    leaderboardTimeframes.find((value) => value === searchParams.get('timeframe')) ?? TIMEFRAME.THIS_MONTH;
   const currentUserPubky = useAuthStore((state) => state.currentUserPubky);
   const { requireAuth } = useRequireAuth();
   const leaderboardReach = currentUserPubky
@@ -91,6 +92,7 @@ function HotContent() {
           onTopic={(topic) => {
             const params = new URLSearchParams(searchParams.toString());
             params.set('tag', topic ?? '');
+            if (!topic && leaderboardTimeframe === TIMEFRAME.ALL_TIME) params.set('timeframe', TIMEFRAME.THIS_MONTH);
             router.push(getArenaTabUrl('dashboard', params));
           }}
         />
@@ -98,7 +100,7 @@ function HotContent() {
       <div className={styles.filterClause}>
         <ArenaTimeframePicker
           value={leaderboardTimeframe}
-          available={ARENA_SNAPSHOT_TIMEFRAMES}
+          available={leaderboardTimeframes}
           onChange={(timeframe) => {
             const params = new URLSearchParams(searchParams.toString());
             params.set('timeframe', timeframe);

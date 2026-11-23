@@ -1,6 +1,8 @@
 import Image from 'next/image';
 import { badgeById, type BadgeId } from '@/libs/awards/awards';
 
+export const AWARD_ART_SIZES = { gallery: 168, detail: 330 } as const;
+
 export function AwardArt({
   badge,
   size = 96,

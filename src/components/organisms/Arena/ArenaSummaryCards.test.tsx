@@ -31,6 +31,23 @@ beforeEach(() => {
   snapshot.mockReturnValue({ data: { generatedAt: now, ideas: [] }, loading: false, error: false, retry: vi.fn() });
 });
 
+it('labels all-time chart intervals with years and keeps the number of bars bounded', () => {
+  snapshot.mockReturnValue({
+    data: {
+      generatedAt: now,
+      ideas: [post('old', 'Writer', { indexedAt: now - 1000 * 86400000 }), post('new', 'Writer')],
+    },
+    loading: false,
+    error: false,
+    retry: vi.fn(),
+  });
+  render(<ArenaSummaryCards isMuted={() => false} timeframe={TIMEFRAME.ALL_TIME} reach="all" topic="bitcoin" />);
+  const bars = within(screen.getByRole('group', { name: 'Posts by period' })).getAllByRole('img');
+  expect(bars.length).toBeLessThanOrEqual(32);
+  expect(bars[0]).toHaveAttribute('aria-label', expect.stringMatching(/20\d{2}.*–.*20\d{2}/));
+  expect(screen.getByText('All time')).toBeInTheDocument();
+});
+
 it.each(['all', 'following', 'friends', 'network'] as const)('shows contributor avatars and counts for %s', (reach) => {
   snapshot.mockReturnValue({
     data: {

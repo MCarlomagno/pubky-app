@@ -20,6 +20,17 @@ it('passes the selected period to the shared cache', async () => {
   expect(response.headers.get('Cache-Control')).toContain('s-maxage=60');
 });
 
+it('allows all-time history only with a valid selected tag', async () => {
+  vi.mocked(getArenaSnapshot).mockResolvedValue({ generatedAt: 1, ideas: [] });
+  const response = await GET(new Request('http://localhost/api/arena/snapshot?timeframe=all_time&tag=Bitcoin'));
+  expect(response.status).toBe(200);
+  expect(getArenaSnapshot).toHaveBeenCalledWith(TIMEFRAME.ALL_TIME, undefined, 'bitcoin');
+  vi.mocked(getArenaSnapshot).mockClear();
+  const invalid = await GET(new Request('http://localhost/api/arena/snapshot?timeframe=all_time&tag=%20'));
+  expect(invalid.status).toBe(400);
+  expect(getArenaSnapshot).not.toHaveBeenCalled();
+});
+
 it('requires an observer for personal reach and disables shared response caching', async () => {
   const invalid = await GET(new Request('http://localhost/api/arena/snapshot?reach=friends'));
   expect(invalid.status).toBe(400);

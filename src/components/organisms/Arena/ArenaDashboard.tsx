@@ -22,9 +22,9 @@ import {
   ARENA_DASHBOARD_POST_LIMITS,
   ARENA_DASHBOARD_PRESETS,
   ARENA_DASHBOARD_TOPICS_LIMIT,
-  ARENA_SNAPSHOT_TIMEFRAMES,
   type ArenaDashboardPostRanking,
   type ArenaSnapshotTimeframe,
+  getArenaSnapshotTimeframes,
   selectArenaDashboardPosts,
   selectArenaRelatedTopics,
 } from '@/libs/arena/dashboard';
@@ -209,6 +209,7 @@ function PostRankingCard({
         }
       >
         <CardState
+          timeframe={timeframe}
           loading={snapshot.loading || gemAuthors.loading}
           error={snapshot.error || gemAuthors.error}
           empty={!posts.length}
@@ -296,6 +297,7 @@ export function ArenaDashboard({
     if (changes.reach !== undefined) params.set('reach', changes.reach);
     if (changes.timeframe !== undefined) params.set('timeframe', changes.timeframe);
     if (changes.topic !== undefined) params.set('tag', changes.topic ?? '');
+    if (changes.topic === null && timeframe === TIMEFRAME.ALL_TIME) params.set('timeframe', TIMEFRAME.THIS_MONTH);
     router.push(getArenaTabUrl('dashboard', params), { scroll: false });
   }
   function renderEmptyState(message: string, overrides: Partial<ArenaEmptyFilters> = {}) {
@@ -303,7 +305,7 @@ export function ArenaDashboard({
       <ArenaEmptyState
         message={message}
         filters={{ reach, timeframe, topic, ...overrides }}
-        availableTimeframes={ARENA_SNAPSHOT_TIMEFRAMES}
+        availableTimeframes={getArenaSnapshotTimeframes(topic)}
         onChange={changeFilters}
         className="px-6 py-4 text-center"
       />
@@ -372,6 +374,7 @@ export function ArenaDashboard({
             }}
           >
             <CardState
+              timeframe={timeframe}
               loading={topic ? snapshot.loading : topics.isLoading}
               error={topic ? snapshot.error || Boolean(snapshot.data && related === null) : Boolean(topics.error)}
               empty={!displayedTopics.length}
@@ -414,6 +417,7 @@ export function ArenaDashboard({
             linkLabel="See more"
           >
             <CardState
+              timeframe={timeframe}
               loading={influential.loading}
               error={Boolean(influential.error)}
               empty={!influential.users.length}

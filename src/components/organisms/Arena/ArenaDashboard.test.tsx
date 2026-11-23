@@ -94,6 +94,22 @@ beforeEach(() => {
 });
 
 describe('ArenaDashboard', () => {
+  it('offers a shorter timeframe after all-time scan failure while preserving tag and reach', () => {
+    mocks.search = 'tab=dashboard&timeframe=all_time&tag=bitcoin&reach=friends';
+    mocks.weekly.mockReturnValue({ data: undefined, loading: false, error: true, retry: mocks.retry });
+    render(<ArenaDashboard timeframe={TIMEFRAME.ALL_TIME} topic="bitcoin" reach={REACH.FRIENDS} />);
+    const popular = within(screen.getByRole('region', { name: 'Most popular post' }));
+    expect(popular.getByText('Couldn’t load rankings.')).toBeVisible();
+    expect(popular.getByText('Try a shorter timeframe.')).toBeVisible();
+    fireEvent.click(popular.getByRole('button', { name: 'Try This month' }));
+    const [url, options] = mocks.push.mock.calls.at(-1)!;
+    const params = new URL(url, 'https://arena.example').searchParams;
+    expect(params.get('timeframe')).toBe('this_month');
+    expect(params.get('tag')).toBe('bitcoin');
+    expect(params.get('reach')).toBe('friends');
+    expect(params.get('tab')).toBe('dashboard');
+    expect(options).toEqual({ scroll: false });
+  });
   it.each([
     ['Try Everyone', 'reach', 'all'],
     ['Expand timeframe', 'timeframe', 'this_week'],
@@ -116,9 +132,10 @@ describe('ArenaDashboard', () => {
     const gems = within(screen.getByRole('region', { name: 'Undiscovered gems' }));
     expect(gems.getByRole('button', { name: 'Clear topic' })).toBeInTheDocument();
     expect(gems.queryByRole('button', { name: 'Try Everyone' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Expand timeframe' })).not.toBeInTheDocument();
+    expect(gems.getByRole('button', { name: 'Expand timeframe' })).toBeInTheDocument();
     const people = within(screen.getByRole('region', { name: 'Popular design friends' }));
     expect(people.getByRole('button', { name: 'Try Everyone' })).toBeInTheDocument();
+    expect(people.queryByRole('button', { name: 'Expand timeframe' })).not.toBeInTheDocument();
   });
 
   it.each([

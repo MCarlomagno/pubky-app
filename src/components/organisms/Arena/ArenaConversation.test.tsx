@@ -2,7 +2,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useArenaIdeas } from '@/hooks/useArenaIdeas/useArenaIdeas';
 import { useMutedUsers } from '@/hooks/useMutedUsers/useMutedUsers';
+import { useNestedReplies } from '@/hooks/useNestedReplies/useNestedReplies';
 import { useStreamPagination } from '@/hooks/useStreamPagination/useStreamPagination';
+import { useThreadReplies } from '@/hooks/useThreadReplies/useThreadReplies';
 import type { ArenaIdea } from '@/libs/arena/arena';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { ArenaConversation } from './ArenaConversation';
@@ -10,6 +12,8 @@ import { ArenaConversation } from './ArenaConversation';
 vi.mock('@/hooks/useArenaIdeas/useArenaIdeas', () => ({ useArenaIdeas: vi.fn() }));
 vi.mock('@/organisms/Awards/PostAwards', () => ({ PostAwards: () => null }));
 vi.mock('@/hooks/useStreamPagination/useStreamPagination', () => ({ useStreamPagination: vi.fn() }));
+vi.mock('@/hooks/useThreadReplies/useThreadReplies', () => ({ useThreadReplies: vi.fn() }));
+vi.mock('@/hooks/useNestedReplies/useNestedReplies', () => ({ useNestedReplies: vi.fn() }));
 vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
   usePostDetails: () => ({ postDetails: { content: 'Original post' }, isLoading: false }),
 }));
@@ -29,7 +33,7 @@ vi.mock('@/organisms/PostMain/PostMain', () => ({
 }));
 vi.mock('@/organisms/QuickReply/QuickReply', () => ({
   QuickReply: ({ parentPostId, placeholder }: { parentPostId: string; placeholder?: string }) => (
-    <textarea aria-label={`Reply to ${parentPostId}`} placeholder={placeholder} readOnly />
+    <textarea aria-label={`Reply to ${parentPostId}`} placeholder={placeholder} />
   ),
 }));
 
@@ -106,6 +110,23 @@ beforeEach(() => {
   ];
   vi.mocked(useArenaIdeas).mockImplementation(() => ({ ideas, error: null, loading: false }));
   vi.mocked(useStreamPagination).mockReturnValue(stream());
+  vi.mocked(useThreadReplies).mockReturnValue({
+    replyIds: ['e:old', selectedId, 'c:popular'],
+    totalCount: 3,
+    hasMore: false,
+    showAll: false,
+    isExpandingAll: false,
+    expandAll: vi.fn(async () => {}),
+  });
+  vi.mocked(useNestedReplies).mockImplementation((id) => ({
+    nestedReplyIds: id === selectedId ? ['d:nested'] : [],
+    hasNestedReplies: id === selectedId,
+    replyCount: id === selectedId ? 1 : 0,
+    hasMoreReplies: false,
+    showAll: false,
+    isExpandingAll: false,
+    expandAll: vi.fn(async () => {}),
+  }));
 });
 
 describe('Arena leading reply', () => {
@@ -154,18 +175,40 @@ describe('Arena leading reply', () => {
     expect(screen.queryByText(/#\d/)).not.toBeInTheDocument();
   });
 
-  it('links to all original-post replies before the separate original-post composer', () => {
+  it('expands the native thread in its own order, including older and nested replies, while preserving the draft', () => {
+    ideas.push(idea('e:old', { tags: 9999, indexedAt: now - 31 * day }));
     render(<ArenaConversation {...props} />);
-    expect(screen.queryByRole('link', { name: 'Show all 27 replies' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show all 27 replies' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show leading reply' }));
-    const reply = screen.getByRole('article', { name: 'c:popular' });
-    const link = screen.getByRole('link', { name: 'Show all 27 replies' });
     expect(screen.getByRole('heading', { name: 'Leading Reply' })).toBeVisible();
     const composer = screen.getByRole('textbox', { name: `Reply to ${rootId}` });
-    expect(link).toHaveAttribute('href', `/post/${rootId}`);
+    fireEvent.change(composer, { target: { value: 'My reply draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 27 replies' }));
+    expect(screen.getByRole('textbox', { name: `Reply to ${rootId}` })).toBe(composer);
+    expect(composer).toHaveValue('My reply draft');
     expect(composer).toHaveAttribute('placeholder', 'Join the battle');
-    expect(reply.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(link.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Leading Reply' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Show all/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('article', { name: /:/ }).map((post) => post.getAttribute('aria-label'))).toEqual([
+      rootId,
+      'e:old',
+      selectedId,
+      'd:nested',
+      'c:popular',
+    ]);
+    expect(composer.compareDocumentPosition(screen.getByRole('feed')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(useThreadReplies).toHaveBeenCalledWith(rootId);
+    expect(vi.mocked(useThreadReplies).mock.results[0].value.expandAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns to the leading-reply preview when the selected original changes', () => {
+    const { rerender } = render(<ArenaConversation {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show leading reply' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 27 replies' }));
+    expect(screen.getByRole('feed')).toBeInTheDocument();
+    rerender(<ArenaConversation {...props} rootId="another:root" />);
+    expect(screen.queryByRole('feed')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Reply to another:root' })).toHaveValue('');
   });
 
   it('keeps the shared timeframe and reacts when popularity counts change', () => {

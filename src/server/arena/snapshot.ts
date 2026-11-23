@@ -2,14 +2,14 @@ import { unstable_cache } from 'next/cache';
 import { z } from 'zod';
 import { getNexusUrl, NEXUS_STREAM_MAX_LIMIT } from '@/config/nexus';
 import {
-  ARENA_SNAPSHOT_DAYS,
   ARENA_SNAPSHOT_VERSION,
   type ArenaSnapshot,
   type ArenaSnapshotIdea,
   type ArenaSnapshotTimeframe,
+  getArenaSnapshotStart,
 } from '@/libs/arena/dashboard';
 import type { ArenaSnapshotScope } from '@/libs/arena/reach';
-import { ServerErrorCode } from '@/libs/error/error.codes';
+import { ServerErrorCode, ValidationErrorCode } from '@/libs/error/error.codes';
 import { Err } from '@/libs/error/error.factories';
 import { httpResponseToError, safeFetch } from '@/libs/error/error.http';
 import { ErrorService } from '@/libs/error/error.types';
@@ -18,7 +18,6 @@ import { readResponseBody } from '@/services/nextjs/nextjs.utils';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { resolveArenaPostTaggers } from './taggers';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 // Work budgets, never a truncated leaderboard: exceeding either fails the refresh.
 const MAX_PAGES = 100;
 const REFRESH_BUDGET_MS = 25_000;
@@ -65,6 +64,13 @@ export async function scanArenaSnapshot(
   scope?: ArenaSnapshotScope,
   topic: string | null = null,
 ): Promise<ArenaSnapshot> {
+  if (timeframe === TIMEFRAME.ALL_TIME && !topic?.trim()) {
+    throw Err.validation(ValidationErrorCode.MISSING_FIELD, 'Select a tag to view all-time rankings.', {
+      service: ErrorService.Nexus,
+      operation,
+    });
+  }
+  const start = getArenaSnapshotStart(timeframe, now);
   const signal = AbortSignal.timeout(REFRESH_BUDGET_MS);
   const deadline = Date.now() + REFRESH_BUDGET_MS;
   const ideas = new Map<string, ArenaSnapshotIdea>();
@@ -135,7 +141,7 @@ export async function scanArenaSnapshot(
                 sorting: 'timeline',
                 limit: String(NEXUS_STREAM_MAX_LIMIT),
                 start: String(cursor),
-                end: String(now - ARENA_SNAPSHOT_DAYS[timeframe] * DAY_MS),
+                end: String(start),
               });
               const page = keyPage.safeParse(await request(`v0/stream/posts/keys?${params}`));
               if (!page.success) {
@@ -172,7 +178,7 @@ export async function scanArenaSnapshot(
       sorting: 'timeline',
       limit: String(NEXUS_STREAM_MAX_LIMIT),
       start: String(cursor),
-      end: String(now - ARENA_SNAPSHOT_DAYS[timeframe] * DAY_MS),
+      end: String(start),
     });
     if (scope) params.set('observer_id', scope.observerId);
     if (topic) params.set('tags', topic);
@@ -193,7 +199,7 @@ export async function scanArenaSnapshot(
     );
     if (keys.post_keys.some((id) => !returned.has(id))) throw incomplete();
     for (const { details, counts, tags, relationships } of parsedPosts.data) {
-      if (details.indexed_at < now - ARENA_SNAPSHOT_DAYS[timeframe] * DAY_MS || details.indexed_at > now) continue;
+      if (details.indexed_at < start || details.indexed_at > now) continue;
       if (details.deleted || details.content === '[DELETED]' || details.kind === 'collection') continue;
       const id = buildCompositeId({ pubky: details.author, id: details.id });
       if (!keys.post_keys.includes(id)) continue;

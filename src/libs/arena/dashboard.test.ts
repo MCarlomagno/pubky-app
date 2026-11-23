@@ -68,9 +68,53 @@ describe('Arena weekly summary', () => {
       () => false,
     );
     expect(result.daily).toHaveLength(8);
-    expect(result.daily[0]).toEqual({ date: Date.UTC(2026, 9, 27), posts: 1, tags: 0, authors: 1, partial: true });
-    expect(result.daily[5]).toEqual({ date: Date.UTC(2026, 10, 1), posts: 1, tags: 0, authors: 1, partial: false });
-    expect(result.daily[7]).toEqual({ date: Date.UTC(2026, 10, 3), posts: 0, tags: 0, authors: 0, partial: true });
+    expect(result.daily[0]).toEqual({
+      date: Date.UTC(2026, 9, 27),
+      end: Date.UTC(2026, 9, 28),
+      posts: 1,
+      tags: 0,
+      authors: 1,
+      partial: true,
+    });
+    expect(result.daily[5]).toEqual({
+      date: Date.UTC(2026, 10, 1),
+      end: Date.UTC(2026, 10, 2),
+      posts: 1,
+      tags: 0,
+      authors: 1,
+      partial: false,
+    });
+    expect(result.daily[7]).toEqual({ date: Date.UTC(2026, 10, 3), end, posts: 0, tags: 0, authors: 0, partial: true });
+  });
+  it('includes older tagged history in bounded all-time charts without losing totals', () => {
+    const result = summarizeArenaSnapshot(
+      {
+        generatedAt,
+        ideas: [
+          idea('old', { indexedAt: generatedAt - 1500 * day, taggings: 4 }),
+          idea('recent', { indexedAt: generatedAt - day, taggings: 2 }),
+          idea('muted', { indexedAt: 0, taggings: 100 }),
+          idea('future', { indexedAt: generatedAt + day }),
+          idea('invalid', { indexedAt: NaN }),
+        ],
+      },
+      (id) => id === 'muted',
+      TIMEFRAME.ALL_TIME,
+    );
+    expect(result.posts).toBe(2);
+    expect(result.tags).toBe(6);
+    expect(result.daily.length).toBeLessThanOrEqual(32);
+    expect(result.daily.reduce((sum, bucket) => sum + bucket.posts, 0)).toBe(2);
+    expect(result.daily.reduce((sum, bucket) => sum + bucket.tags, 0)).toBe(6);
+    expect(result.daily[0].date).toBeLessThanOrEqual(generatedAt - 1500 * day);
+    expect(result.daily.at(-1)?.end).toBe(generatedAt);
+  });
+  it('keeps an empty all-time chart finite with zero totals', () => {
+    const result = summarizeArenaSnapshot({ generatedAt, ideas: [] }, () => false, TIMEFRAME.ALL_TIME);
+    expect(result.posts).toBe(0);
+    expect(result.daily).toHaveLength(1);
+    expect(result.daily[0].posts).toBe(0);
+    expect(Number.isFinite(result.daily[0].date)).toBe(true);
   });
   it('returns actual zero totals for a complete empty week', () => {
     const result = summarizeArenaSnapshot({ generatedAt, ideas: [] }, () => false);

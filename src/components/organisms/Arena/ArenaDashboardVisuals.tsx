@@ -90,6 +90,7 @@ function MostDiscussed({
   });
   return (
     <ArenaDashboardCardState
+      timeframe={timeframe}
       loading={results.preparingCandidates}
       error={Boolean(results.error || results.streamError)}
       empty={!results.ranked.length}

@@ -16,7 +16,12 @@ export const ARENA_DASHBOARD_POST_LIMITS = {
   images: ARENA_DASHBOARD_IMAGES_LIMIT,
 };
 export type ArenaDashboardPostRanking = keyof typeof ARENA_DASHBOARD_POST_LIMITS;
-export const ARENA_SNAPSHOT_TIMEFRAMES = [TIMEFRAME.TODAY, TIMEFRAME.THIS_WEEK, TIMEFRAME.THIS_MONTH] as const;
+export const ARENA_SNAPSHOT_TIMEFRAMES = [
+  TIMEFRAME.TODAY,
+  TIMEFRAME.THIS_WEEK,
+  TIMEFRAME.THIS_MONTH,
+  TIMEFRAME.ALL_TIME,
+] as const;
 export type ArenaSnapshotTimeframe = (typeof ARENA_SNAPSHOT_TIMEFRAMES)[number];
 export const ARENA_SNAPSHOT_VERSION = 9;
 export const ARENA_SNAPSHOT_DAYS = {
@@ -24,6 +29,14 @@ export const ARENA_SNAPSHOT_DAYS = {
   [TIMEFRAME.THIS_WEEK]: 7,
   [TIMEFRAME.THIS_MONTH]: 30,
 };
+
+export function getArenaSnapshotTimeframes(topic: string | null) {
+  return topic ? ARENA_SNAPSHOT_TIMEFRAMES : ARENA_SNAPSHOT_TIMEFRAMES.filter((value) => value !== TIMEFRAME.ALL_TIME);
+}
+
+export function getArenaSnapshotStart(timeframe: ArenaSnapshotTimeframe, now: number) {
+  return timeframe === TIMEFRAME.ALL_TIME ? 0 : now - ARENA_SNAPSHOT_DAYS[timeframe] * DAY_MS;
+}
 
 /** Public ranking metadata only. Post copy is read through local moderation. */
 export interface ArenaSnapshotIdea extends ArenaIdea {
@@ -66,20 +79,42 @@ export interface ArenaSnapshot {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** UTC buckets preserve partial edges: hours for Today, days for week/month. */
+/** UTC buckets preserve partial edges; all-time charts group history into at most 32 intervals. */
 export function summarizeArenaSnapshot(
   snapshot: ArenaSnapshot,
   isMuted: (author: string) => boolean,
   timeframe: ArenaSnapshotTimeframe = TIMEFRAME.THIS_WEEK,
 ) {
   const end = snapshot.generatedAt;
-  const start = end - ARENA_SNAPSHOT_DAYS[timeframe] * DAY_MS;
-  const bucketMs = timeframe === TIMEFRAME.TODAY ? DAY_MS / 24 : DAY_MS;
-  const firstBucket = Math.floor(start / bucketMs) * bucketMs;
+  const start = getArenaSnapshotStart(timeframe, end);
+  const chartStart =
+    timeframe === TIMEFRAME.ALL_TIME
+      ? snapshot.ideas.reduce(
+          (earliest, idea) =>
+            !isMuted(idea.author) && Number.isFinite(idea.indexedAt) && idea.indexedAt >= 0
+              ? Math.min(earliest, idea.indexedAt)
+              : earliest,
+          end,
+        )
+      : start;
+  const bucketMs =
+    timeframe === TIMEFRAME.TODAY
+      ? DAY_MS / 24
+      : timeframe === TIMEFRAME.ALL_TIME
+        ? Math.max(1, Math.ceil((end - chartStart) / DAY_MS / 30)) * DAY_MS
+        : DAY_MS;
+  const firstBucket = Math.floor(chartStart / bucketMs) * bucketMs;
   const lastBucket = Math.floor(end / bucketMs) * bucketMs;
   const daily = Array.from({ length: (lastBucket - firstBucket) / bucketMs + 1 }, (_, index) => {
     const date = firstBucket + index * bucketMs;
-    return { date, posts: 0, tags: 0, authors: new Set<string>(), partial: date < start || date + bucketMs > end };
+    return {
+      date,
+      end: Math.min(date + bucketMs, end),
+      posts: 0,
+      tags: 0,
+      authors: new Set<string>(),
+      partial: date < start || date + bucketMs > end,
+    };
   });
   const authors = new Set<string>();
   const seen = new Set<string>();

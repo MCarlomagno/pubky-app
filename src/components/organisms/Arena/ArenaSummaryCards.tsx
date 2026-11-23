@@ -18,6 +18,7 @@ import { AvatarWithFallback } from '@/organisms/AvatarWithFallback/AvatarWithFal
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { ArenaDashboardRow } from './ArenaDashboardCard';
 import { ArenaFilterMenu } from './ArenaFilterMenu';
+import { ArenaShorterTimeframe } from './ArenaShorterTimeframe';
 import { ArenaSummaryCardSkeleton } from './ArenaSummaryCards.skeleton';
 import { ARENA_TIMEFRAME_OPTIONS } from './ArenaTimeframePicker';
 
@@ -103,13 +104,22 @@ function DailyBars({
       'en-US',
       timeframe === TIMEFRAME.TODAY
         ? { hour: 'numeric', timeZone: 'UTC' }
-        : { month: 'short', day: 'numeric', timeZone: 'UTC' },
+        : {
+            month: 'short',
+            day: 'numeric',
+            ...(timeframe === TIMEFRAME.ALL_TIME ? { year: 'numeric' as const } : {}),
+            timeZone: 'UTC',
+          },
     );
   const pitch = 240 / daily.length;
-  const unit = timeframe === TIMEFRAME.TODAY ? 'hour' : 'day';
+  const unit = timeframe === TIMEFRAME.TODAY ? 'hour' : timeframe === TIMEFRAME.ALL_TIME ? 'period' : 'day';
+  const formatBucket = (day: (typeof daily)[number]) =>
+    timeframe === TIMEFRAME.ALL_TIME
+      ? `${formatDate(day.date)} – ${formatDate(Math.max(day.date, day.end - 1))}`
+      : formatDate(day.date);
   const descriptions = daily.map(
     (day) =>
-      `${formatDate(day.date)}: ${day[metric]} ${metric === 'posts' ? 'posts' : `tags on posts from this ${unit}`}${day.partial ? ` (partial ${unit})` : ''}`,
+      `${formatBucket(day)}: ${day[metric]} ${metric === 'posts' ? 'posts' : `tags on posts from this ${unit}`}${day.partial ? ` (partial ${unit})` : ''}`,
   );
   return (
     <TooltipProvider delayDuration={0}>
@@ -160,7 +170,7 @@ function DailyBars({
                       {day[metric].toLocaleString()} {metric}
                     </div>
                     <div className="text-muted-foreground">
-                      {formatDate(day.date)}
+                      {formatBucket(day)}
                       {day.partial ? ` (partial ${unit})` : ''}
                     </div>
                   </TooltipContent>
@@ -217,6 +227,7 @@ function SummaryCard({
     [TIMEFRAME.TODAY]: 'Added to posts today',
     [TIMEFRAME.THIS_WEEK]: 'Added to posts this week',
     [TIMEFRAME.THIS_MONTH]: 'Added to posts this month',
+    [TIMEFRAME.ALL_TIME]: 'Added to posts across all time',
   };
   const description =
     metric === 'posts'
@@ -279,6 +290,7 @@ function SummaryCard({
               <Button size="sm" variant="secondary" onClick={retry}>
                 Try again
               </Button>
+              {timeframe === TIMEFRAME.ALL_TIME && <ArenaShorterTimeframe />}
             </div>
           ) : (
             <ArenaSummaryCardSkeleton metric={metric} timeframe={timeframe} />

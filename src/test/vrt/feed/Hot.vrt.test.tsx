@@ -10,10 +10,15 @@ import { VRT_VIEWPORT_DESKTOP, VRT_VIEWPORT_MOBILE } from '@/test-utils/vrt.view
 import { createZustandLikeHook } from '@/test-utils/stores';
 import { Header } from '@/organisms/Header/Header';
 import { Hot } from '@/templates/Feed/Hot/Hot';
-import { page, userEvent } from 'vitest/browser';
+import { page, server, userEvent } from 'vitest/browser';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 
-const muteState = vi.hoisted(() => ({ allMuted: false, personConversation: false, empty: false }));
+const muteState = vi.hoisted(() => ({
+  allMuted: false,
+  personConversation: false,
+  threadConversation: false,
+  empty: false,
+}));
 
 // Keep the deliberately randomized card rotations reproducible in screenshots.
 let restoreRotationRandom: (() => void) | undefined;
@@ -24,6 +29,7 @@ beforeEach(async () => {
   useHotStore.setState({ reach: 'all', timeframe: TIMEFRAME.THIS_MONTH, hasUserSetReach: true });
   muteState.allMuted = false;
   muteState.personConversation = false;
+  muteState.threadConversation = false;
   muteState.empty = false;
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
   restoreRotationRandom = () => random.mockRestore();
@@ -46,6 +52,38 @@ const fixtures = vi.hoisted(async () => {
   const postsByCompositeId = new Map(postsModule.VRT_FEED_POSTS.map((post) => [post.compositeId, post]));
   const orderedCompositeIds = postsModule.VRT_FEED_POSTS.map((post) => post.compositeId);
   const compositeIdByUri = new Map(postsModule.VRT_FEED_POSTS.map((post) => [post.details.uri, post.compositeId]));
+  // Extra replies are available to the thread reader without changing Arena rankings.
+  const leadingReply = postsModule.VRT_FEED_POSTS.find((post) => post.relationships.replied)!;
+  for (const [suffix, content, offset, parentUri] of [
+    ['EARLIER', 'Earlier reply: keep the author and timestamp together.', -1000, leadingReply.relationships.replied],
+    ['LATER', 'Later reply: both layouts deserve a mobile test.', 1000, leadingReply.relationships.replied],
+    ['NESTED', 'Nested reply: agreed, especially on smaller screens.', 2000, leadingReply.details.uri],
+  ] as const) {
+    const postId = `0VRTREPLY${suffix}`;
+    const compositeId = `${leadingReply.details.author}:${postId}`;
+    const uri = `${leadingReply.details.uri.slice(0, leadingReply.details.uri.lastIndexOf('/') + 1)}${postId}`;
+    postsByCompositeId.set(compositeId, {
+      ...leadingReply,
+      compositeId,
+      postId,
+      details: {
+        ...leadingReply.details,
+        id: postId,
+        uri,
+        content,
+        indexed_at: leadingReply.details.indexed_at + offset,
+      },
+      relationships: { ...leadingReply.relationships, replied: parentUri },
+      counts: { tags: 0, unique_tags: 0, replies: 0, reposts: 0 },
+      tags: [],
+    });
+    compositeIdByUri.set(uri, compositeId);
+  }
+  const repliesByParent = new Map<string, string[]>();
+  for (const post of [...postsByCompositeId.values()].sort((a, b) => a.details.indexed_at - b.details.indexed_at)) {
+    const parentId = post.relationships.replied && compositeIdByUri.get(post.relationships.replied);
+    if (parentId) repliesByParent.set(parentId, [...(repliesByParent.get(parentId) ?? []), post.compositeId]);
+  }
   const viewerPubky = profilesModule.VRT_AUTHOR_PUBKYS.alice;
   const rawHotTags = [...hotTagsModule.VRT_HOT_TAGS];
   const hotTags = rawHotTags.map((tag) => ({ name: tag.label, count: tag.tagged_count }));
@@ -53,6 +91,7 @@ const fixtures = vi.hoisted(async () => {
     postsByCompositeId,
     orderedCompositeIds,
     compositeIdByUri,
+    repliesByParent,
     profiles: profilesModule.VRT_AUTHOR_PROFILES,
     viewerPubky,
     whoToFollow: whoToFollowModule.VRT_WHO_TO_FOLLOW,
@@ -421,9 +460,35 @@ vi.mock('@/hooks/useEntityTaggers/useEntityTaggers', async (importOriginal) => {
   return { ...actual, useEntityTaggers: () => result };
 });
 
-vi.mock('@/hooks/useThreadReplies/useThreadReplies', () => {
-  const result = { replyIds: [] as string[], isLoading: false, hasMore: false, loadMore: async () => {} };
-  return { useThreadReplies: () => result };
+vi.mock('@/hooks/useThreadReplies/useThreadReplies', async () => {
+  const f = await fixtures;
+  const expandAll = async () => {};
+  return {
+    useThreadReplies: (postId: string) => ({
+      replyIds: f.repliesByParent.get(postId) ?? [],
+      totalCount: f.repliesByParent.get(postId)?.length ?? 0,
+      hasMore: false,
+      showAll: true,
+      isExpandingAll: false,
+      expandAll,
+    }),
+  };
+});
+
+vi.mock('@/hooks/useNestedReplies/useNestedReplies', async () => {
+  const f = await fixtures;
+  const expandAll = async () => {};
+  return {
+    useNestedReplies: (postId: string) => ({
+      nestedReplyIds: f.repliesByParent.get(postId) ?? [],
+      replyCount: f.repliesByParent.get(postId)?.length ?? 0,
+      hasNestedReplies: !!f.repliesByParent.get(postId)?.length,
+      hasMoreReplies: false,
+      showAll: true,
+      isExpandingAll: false,
+      expandAll,
+    }),
+  };
 });
 
 vi.mock('@/hooks/useAuthStatus/useAuthStatus', async () => {
@@ -835,9 +900,7 @@ describe('Hot — visual regression', () => {
     await expect
       .poll(() => page.getByRole('region', { name: 'Replies', exact: true }).element().textContent)
       .toContain(reply.details.content);
-    await expect
-      .element(page.getByRole('link', { name: /^Show all \d+ replies$/ }))
-      .toHaveAttribute('href', `/post/${root.compositeId.replace(':', '/')}`);
+    await expect.element(page.getByRole('button', { name: /^Show all \d+ replies$/ })).toBeVisible();
     await matchVrtFrameScreenshot(`hot-person-conversation-${name}`);
     await userEvent.keyboard('{Escape}');
     await expect.element(openPost).toHaveFocus();
@@ -919,20 +982,48 @@ describe('Hot — visual regression', () => {
     }
   });
 
-  it('renders the leading reply and native thread link', async () => {
-    await renderForVRT(<HotWithHeader />, { viewport: VRT_VIEWPORT_DESKTOP });
+  it.each([
+    ['desktop', VRT_VIEWPORT_DESKTOP],
+    ['mobile', VRT_VIEWPORT_MOBILE],
+  ] as const)('renders all replies inside the Arena popup on %s', async (name, viewport) => {
+    muteState.threadConversation = true;
+    await renderForVRT(<HotWithHeader />, { viewport });
     await page.getByRole('button', { name: /Rank \d+, .*Hot take: a feed reads better/ }).click();
     await page.getByRole('button', { name: 'Show leading reply', exact: true }).click();
     await expect.element(page.getByRole('heading', { name: /^Leading Reply\b/ })).toBeVisible();
     await expect
       .poll(() => page.getByRole('region', { name: 'Replies', exact: true }).element().textContent)
       .toContain('@bran disagree — putting them under the author keeps reading flow uninterrupted on mobile.');
-    const f = await fixtures;
-    const reply = [...f.postsByCompositeId.values()].find((post) => post.relationships.replied);
-    const rootId = f.compositeIdByUri.get(reply!.relationships.replied!);
+    await page.getByRole('button', { name: /^Show all \d+ replies$/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect.element(dialog.getByRole('feed')).toBeVisible();
+    await expect.element(dialog.getByRole('heading', { name: /^Leading Reply\b/ })).not.toBeInTheDocument();
+    const feed = dialog.getByRole('feed').element();
+    const replies = [...feed.querySelectorAll(':scope > [role="article"]')];
+    expect(replies).toHaveLength(3);
+    expect(replies[0].textContent).toContain('Earlier reply: keep the author and timestamp together.');
+    expect(replies[1].textContent).toContain('@bran disagree');
+    expect(replies[1].textContent).toContain('Nested reply: agreed, especially on smaller screens.');
+    expect(replies[2].textContent).toContain('Later reply: both layouts deserve a mobile test.');
+    const { useRouter } = await import('next/navigation');
+    vi.mocked(useRouter().push).mockClear();
+    await page.getByText('Earlier reply: keep the author and timestamp together.', { exact: true }).click();
+    await expect.element(dialog).toBeVisible();
+    expect(useRouter().push).not.toHaveBeenCalled();
+    const bounds = dialog.element().getBoundingClientRect();
+    expect(bounds.left).toBeGreaterThanOrEqual(0);
+    expect(bounds.right).toBeLessThanOrEqual(viewport.width);
+    expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
+    for (const reply of feed.querySelectorAll('[data-cy="thread-reply"]')) {
+      expect(reply.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.right);
+    }
+    await dialog.getByRole('button', { name: 'Collapse all replies', exact: true }).click();
+    await expect.element(dialog.getByRole('button', { name: 'Expand all replies', exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Expand all replies', exact: true }).click();
     await expect
-      .element(page.getByRole('link', { name: /^Show all \d+ replies$/ }))
-      .toHaveAttribute('href', `/post/${rootId!.replace(':', '/')}`);
+      .element(dialog.getByText('Nested reply: agreed, especially on smaller screens.', { exact: true }))
+      .toBeVisible();
+    await page.screenshot({ path: `../../../../.vitest-attachments/arena-thread-${name}-${server.browser}.png` });
   });
 
   it('keeps all ten tablet contenders and their stats inside the standings', async () => {
@@ -984,7 +1075,8 @@ vi.mock('@/hooks/useArenaIdeas/useArenaIdeas', async () => {
                 preview: post.details.content,
                 kind: post.details.kind,
                 indexedAt: post.details.indexed_at,
-                tags: post.counts.tags,
+                tags:
+                  muteState.threadConversation && post.details.content.startsWith('Hot take:') ? 999 : post.counts.tags,
                 replies: post.counts.replies,
                 reposts: post.counts.reposts,
                 replyTo: post.relationships.replied

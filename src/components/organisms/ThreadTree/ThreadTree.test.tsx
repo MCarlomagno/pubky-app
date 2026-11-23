@@ -5,7 +5,10 @@ import { useThreadReplies } from '@/hooks/useThreadReplies/useThreadReplies';
 import { ThreadTree } from './ThreadTree';
 
 // The composer keeps the draft in its own state, so a remount is what loses it.
-const { quickReplyMounts } = vi.hoisted(() => ({ quickReplyMounts: { count: 0 } }));
+const { quickReplyMounts, handlePostKeyDown } = vi.hoisted(() => ({
+  quickReplyMounts: { count: 0 },
+  handlePostKeyDown: vi.fn(),
+}));
 
 vi.mock('@/hooks/useThreadReplies/useThreadReplies', () => ({
   useThreadReplies: vi.fn(),
@@ -13,6 +16,9 @@ vi.mock('@/hooks/useThreadReplies/useThreadReplies', () => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), forward: vi.fn(), prefetch: vi.fn() }),
+}));
+vi.mock('@/hooks/usePostNavigation/usePostNavigation', () => ({
+  usePostNavigation: () => ({ handlePostKeyDown }),
 }));
 
 vi.mock('@/organisms/QuickReply/QuickReply', () => {
@@ -31,8 +37,21 @@ vi.mock('@/organisms/QuickReply/QuickReply', () => {
 
 vi.mock('@/organisms/ReplyWithNested/ReplyWithNested', () => {
   return {
-    ReplyWithNested: ({ replyId, isLastReply }: { replyId: string; isLastReply: boolean }) => (
-      <div data-testid="reply-with-nested" data-reply-id={replyId} data-is-last-reply={String(isLastReply)} />
+    ReplyWithNested: ({
+      replyId,
+      isLastReply,
+      isNavigable,
+    }: {
+      replyId: string;
+      isLastReply: boolean;
+      isNavigable: boolean;
+    }) => (
+      <div
+        data-testid="reply-with-nested"
+        data-reply-id={replyId}
+        data-is-last-reply={String(isLastReply)}
+        data-navigable={String(isNavigable)}
+      />
     ),
   };
 });
@@ -58,6 +77,47 @@ describe('ThreadTree', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     quickReplyMounts.count = 0;
+  });
+
+  it('expands all replies on request, without restarting an active or completed expansion', () => {
+    const expandAll = vi.fn(async () => {});
+    const result = {
+      replyIds: ['author:reply-1'],
+      totalCount: 5,
+      hasMore: true,
+      showAll: false,
+      isExpandingAll: false,
+      expandAll,
+    };
+    vi.mocked(useThreadReplies).mockReturnValue(result);
+    const { rerender } = render(<ThreadTree postId="author:post-1" />);
+    expect(expandAll).not.toHaveBeenCalled();
+    rerender(<ThreadTree postId="author:post-1" expandReplies />);
+    expect(expandAll).toHaveBeenCalledTimes(1);
+    vi.mocked(useThreadReplies).mockReturnValue({ ...result, isExpandingAll: true });
+    rerender(<ThreadTree postId="author:post-1" expandReplies />);
+    vi.mocked(useThreadReplies).mockReturnValue({ ...result, showAll: true });
+    rerender(<ThreadTree postId="author:post-1" expandReplies />);
+    expect(expandAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps embedded reply cards in place for keyboard activation and passes that behavior to nested replies', () => {
+    vi.mocked(useThreadReplies).mockReturnValue({
+      replyIds: ['author:reply-1'],
+      totalCount: 1,
+      hasMore: false,
+      showAll: false,
+      isExpandingAll: false,
+      expandAll: vi.fn(async () => {}),
+    });
+    const { rerender } = render(<ThreadTree postId="author:post-1" isNavigable={false} />);
+    fireEvent.keyDown(screen.getByRole('article'), { key: 'Enter' });
+    expect(handlePostKeyDown).not.toHaveBeenCalled();
+    expect(screen.getByTestId('reply-with-nested')).toHaveAttribute('data-navigable', 'false');
+    rerender(<ThreadTree postId="author:post-1" />);
+    fireEvent.keyDown(screen.getByRole('article'), { key: 'Enter' });
+    expect(handlePostKeyDown).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('reply-with-nested')).toHaveAttribute('data-navigable', 'true');
   });
 
   it('renders a terminal quick reply when there are no replies', () => {

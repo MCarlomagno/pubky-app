@@ -2,6 +2,8 @@
 
 Seven transparent PNG designs are integrated into the actual Arena application.
 
+Opening Arena preloads all seven award designs at the gallery and detail sizes, using the same responsive Next.js image URLs as the displayed artwork. Low-priority image hints warm the browser cache before the Awards tab or a detail view is opened, without downloading the full-size PNG originals or blocking the current tab.
+
 **MVP decision (2026-09-17):** keep the Neon-authoritative ledger and homeserver copies for the trial. These are not double-entry accounting or independently signed credentials. User-written receipt files alone cannot create valid Arena awards. Artwork is bundled with Arena, not stored on users’ homeservers. Revisit this architecture after approval for product inclusion; see the [technical Nexus migration and graduation proposal](arena-awards-nexus-plan.md).
 
 - Arena **Awards** tab: discover the seven badges, inspect criteria, open the collection, check activity.

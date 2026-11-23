@@ -9,7 +9,8 @@ export function ArenaSummaryCardSkeleton({
   metric: 'posts' | 'tags' | 'replies';
   timeframe: ArenaSnapshotTimeframe;
 }) {
-  const buckets = timeframe === TIMEFRAME.TODAY ? 25 : ARENA_SNAPSHOT_DAYS[timeframe] + 1;
+  const buckets =
+    timeframe === TIMEFRAME.TODAY ? 25 : timeframe === TIMEFRAME.ALL_TIME ? 31 : ARENA_SNAPSHOT_DAYS[timeframe] + 1;
   const heights = [25, 65, 40, 80, 55, 95, 70, 35];
   return (
     <div role="status" aria-label="Loading activity" aria-busy="true" className="flex w-full items-center gap-4">

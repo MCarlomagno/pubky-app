@@ -28,6 +28,44 @@ function responses(...pages: unknown[]) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Arena weekly server snapshot', () => {
+  it('scans a selected tag across its full history with the existing request budgets', async () => {
+    const old = now - 730 * 24 * 60 * 60 * 1000;
+    const fetch = responses({ post_keys: ['author:old', 'author:recent'], last_post_score: old }, [
+      post('old', { indexed_at: old }),
+      post('recent'),
+    ]);
+    const result = await scanArenaSnapshot('https://nexus.example', now, TIMEFRAME.ALL_TIME, undefined, 'bitcoin');
+    expect(result.ideas.map(({ id }) => id)).toEqual(['author:old', 'author:recent']);
+    const params = new URL(fetch.mock.calls[0][0]).searchParams;
+    expect(params.get('end')).toBe('0');
+    expect(params.get('tags')).toBe('bitcoin');
+    expect(params.get('limit')).toBe('50');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects an untagged all-time scan before making any requests', async () => {
+    const fetch = responses();
+    await expect(scanArenaSnapshot('https://nexus.example', now, TIMEFRAME.ALL_TIME)).rejects.toThrow('Select a tag');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('fails an all-time scan when the refresh budget is exhausted instead of returning partial rankings', async () => {
+    const fetch = responses();
+    const clockNow = Date.now();
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValueOnce(clockNow)
+      .mockReturnValue(clockNow + 26_000);
+    try {
+      await expect(
+        scanArenaSnapshot('https://nexus.example', now, TIMEFRAME.ALL_TIME, undefined, 'bitcoin'),
+      ).rejects.toThrow('Rankings could not be refreshed');
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('attributes authored reposts from existing hydration without extra requests', async () => {
     const fetch = responses(
       { post_keys: ['author:original', 'author:repost', 'author:quote', 'author:unknown'], last_post_score: now - 10 },

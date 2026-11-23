@@ -1,16 +1,16 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { MessageCircle } from 'lucide-react';
 import { Button } from '@/atoms/Button/Button';
+import { POST_THREAD_CONNECTOR_VARIANTS } from '@/atoms/PostThreadConnector/PostThreadConnector.constants';
+import { PostThreadSpacer } from '@/atoms/PostThreadSpacer/PostThreadSpacer';
 import { Skeleton } from '@/atoms/Skeleton/Skeleton';
 import { Typography } from '@/atoms/Typography/Typography';
 import { useArenaIdeas } from '@/hooks/useArenaIdeas/useArenaIdeas';
 import { useMutedUsers } from '@/hooks/useMutedUsers/useMutedUsers';
 import { usePostCounts } from '@/hooks/usePostCounts/usePostCounts';
 import { usePostDetails } from '@/hooks/usePostDetails/usePostDetails';
-import { usePostNavigation } from '@/hooks/usePostNavigation/usePostNavigation';
 import { useStreamPagination } from '@/hooks/useStreamPagination/useStreamPagination';
 import { ARENA_PAGE_SIZE, filterArenaIdeasByTimeframe, rankArenaIdeas } from '@/libs/arena/arena';
 import { isArticleContent } from '@/libs/post/articleContent';
@@ -24,6 +24,7 @@ import { PostArticleDetail } from '@/organisms/PostArticleDetail/PostArticleDeta
 import { PostMain } from '@/organisms/PostMain/PostMain';
 import { PostMainLayoutProvider } from '@/organisms/PostMain/PostMainLayoutContext';
 import { QuickReply } from '@/organisms/QuickReply/QuickReply';
+import { ThreadTree } from '@/organisms/ThreadTree/ThreadTree';
 import { TIMEFRAME, type TimeframeType } from '@/stores/hot/hot.types';
 import styles from './Arena.module.css';
 
@@ -70,6 +71,8 @@ function ArenaConversationContent({
   postLabel = 'Original Post',
 }: ArenaConversationProps) {
   const [expandedReply, setExpandedReply] = useState<string | null>(null);
+  const [expandedThread, setExpandedThread] = useState<string | null>(null);
+  const showAllReplies = expandedThread === rootId;
   const { postDetails, isLoading } = usePostDetails(rootId);
   const { postCounts } = usePostCounts(rootId);
   const replyStream = useStreamPagination({
@@ -104,7 +107,6 @@ function ArenaConversationContent({
   const showLeadingReply = !!leadingReply && expandedReply === leadingReply.id;
   const replyError = error || ideasError;
   const rankingLoading = !replyError && (loading || loadingMore || readingIdeas || hasMore);
-  const { getPostHref } = usePostNavigation();
   const canReply = !!postDetails && !isPostDeleted(postDetails) && !rootIsMuted;
 
   return (
@@ -139,69 +141,86 @@ function ArenaConversationContent({
               )}
               {!rootIsMuted && <PostAwards postId={rootId} showHeading={false} />}
             </section>
-            <section aria-label="Replies" aria-busy={rankingLoading} className={styles.readerReplies}>
-              <div className={canReply ? styles.readerReplyBranch : undefined}>
-                {rankingLoading ? (
-                  <div role="status" aria-label="Finding most popular reply" className="ml-3">
-                    <Skeleton className="h-8 w-44 max-w-full rounded-full" />
-                    <span className="sr-only">Finding most popular reply…</span>
-                  </div>
-                ) : replyError ? (
-                  <p role="alert" className="ml-3 py-3 text-sm text-muted-foreground">
-                    Could not rank replies.{' '}
-                    <Button size="sm" variant="ghost" onClick={() => void replyStream.refresh()}>
-                      Retry replies
-                    </Button>
-                  </p>
-                ) : showLeadingReply ? (
-                  <div key={leadingReply.id} className={cn(styles.readerContent, styles.readerReplyContent)}>
-                    <Typography
-                      as="h3"
-                      size="xs"
-                      className="mb-3 ml-3 leading-4 tracking-widest whitespace-nowrap text-muted-foreground uppercase"
+            <section
+              aria-label="Replies"
+              aria-busy={!showAllReplies && rankingLoading}
+              className={styles.readerReplies}
+            >
+              {!showAllReplies && (
+                <div className={canReply ? styles.readerReplyBranch : undefined}>
+                  {rankingLoading ? (
+                    <div role="status" aria-label="Finding most popular reply" className="ml-3">
+                      <Skeleton className="h-8 w-44 max-w-full rounded-full" />
+                      <span className="sr-only">Finding most popular reply…</span>
+                    </div>
+                  ) : replyError ? (
+                    <p role="alert" className="ml-3 py-3 text-sm text-muted-foreground">
+                      Could not rank replies.{' '}
+                      <Button size="sm" variant="ghost" onClick={() => void replyStream.refresh()}>
+                        Retry replies
+                      </Button>
+                    </p>
+                  ) : showLeadingReply ? (
+                    <div key={leadingReply.id} className={cn(styles.readerContent, styles.readerReplyContent)}>
+                      <Typography
+                        as="h3"
+                        size="xs"
+                        className="mb-3 ml-3 leading-4 tracking-widest whitespace-nowrap text-muted-foreground uppercase"
+                      >
+                        Leading Reply
+                      </Typography>
+                      <PostMain
+                        postId={leadingReply.id}
+                        isReply
+                        isLastReply={!canReply}
+                        stackTagsAndActions
+                        showFullContent
+                        isNavigable={false}
+                      />
+                    </div>
+                  ) : leadingReply ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="ml-3"
+                      onClick={() => setExpandedReply(leadingReply.id)}
                     >
-                      Leading Reply
-                    </Typography>
-                    <PostMain
-                      postId={leadingReply.id}
-                      isReply
-                      isLastReply={!canReply}
-                      stackTagsAndActions
-                      showFullContent
-                      isNavigable={false}
-                    />
-                  </div>
-                ) : leadingReply ? (
-                  <Button variant="ghost" size="sm" className="ml-3" onClick={() => setExpandedReply(leadingReply.id)}>
-                    <MessageCircle aria-hidden="true" />
-                    Show leading reply
-                  </Button>
-                ) : (
-                  <p className="ml-3 py-5 text-sm font-medium text-muted-foreground">
-                    {isLoading
-                      ? 'Loading conversation…'
-                      : postWindow.timeframe === TIMEFRAME.ALL_TIME
-                        ? 'No replies yet. Start the conversation.'
-                        : 'No replies in this timeframe.'}
-                  </p>
-                )}
-                {showLeadingReply && !rankingLoading && !replyError && (
-                  <div className="mt-3 ml-3">
-                    <Button asChild variant="ghost">
-                      <Link href={getPostHref(rootId)}>
-                        Show all {postCounts ? `${postCounts.replies} ` : ''}replies
-                      </Link>
+                      <MessageCircle aria-hidden="true" />
+                      Show leading reply
                     </Button>
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <p className="ml-3 py-5 text-sm font-medium text-muted-foreground">
+                      {isLoading
+                        ? 'Loading conversation…'
+                        : postWindow.timeframe === TIMEFRAME.ALL_TIME
+                          ? 'No replies yet. Start the conversation.'
+                          : 'No replies in this timeframe.'}
+                    </p>
+                  )}
+                  {showLeadingReply && !rankingLoading && !replyError && (
+                    <div className="mt-3 ml-3">
+                      <Button variant="ghost" onClick={() => setExpandedThread(rootId)}>
+                        Show all {postCounts ? `${postCounts.replies} ` : ''}replies
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {showAllReplies && canReply && <PostThreadSpacer />}
               {canReply && (
                 <QuickReply
+                  key={`composer-${rootId}`}
                   parentPostId={rootId}
                   placeholder="Join the battle"
                   showConnector
+                  connectorVariant={
+                    showAllReplies ? POST_THREAD_CONNECTOR_VARIANTS.REGULAR : POST_THREAD_CONNECTOR_VARIANTS.LAST
+                  }
                   onReplySubmitted={(id) => void replyStream.prependPosts(id)}
                 />
+              )}
+              {showAllReplies && (
+                <ThreadTree key={rootId} postId={rootId} showQuickReply={false} expandReplies isNavigable={false} />
               )}
             </section>
           </div>

@@ -11,6 +11,8 @@ import { GRID_FEED_COLUMNS_CLASS } from '@/config/feed';
 import type { ArenaHistoryState } from '@/hooks/useArenaHistory/useArenaHistory.types';
 import { getArenaUrl } from '@/libs/arena/url';
 import { cn } from '@/libs/utils/utils';
+import { TIMEFRAME, type TimeframeType } from '@/stores/hot/hot.types';
+import { ArenaShorterTimeframe } from './ArenaShorterTimeframe';
 
 export function ArenaDashboardRow({ className, ...props }: ComponentProps<'div'>) {
   return (
@@ -120,7 +122,9 @@ export function ArenaDashboardCardState({
   children,
   loadingFallback,
   emptyState,
+  timeframe,
 }: {
+  timeframe?: TimeframeType;
   loadingFallback: ReactNode;
   emptyState: ReactNode;
   loading: boolean;
@@ -137,6 +141,7 @@ export function ArenaDashboardCardState({
         <Button variant="outline" size="sm" onClick={retry}>
           Try again
         </Button>
+        {timeframe === TIMEFRAME.ALL_TIME && <ArenaShorterTimeframe />}
       </div>
     );
   if (empty) return emptyState;
@@ -144,6 +149,7 @@ export function ArenaDashboardCardState({
     <>
       {children}
       {error && <p className="mt-3 text-xs text-muted-foreground">Showing the previous rankings.</p>}
+      {error && timeframe === TIMEFRAME.ALL_TIME && <ArenaShorterTimeframe />}
     </>
   );
 }

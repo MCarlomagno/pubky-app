@@ -13,7 +13,7 @@ import { type AwardReceipt, badgeById, type BadgeId } from '@/libs/awards/awards
 import { isAwardVisible } from '@/libs/awards/visibility';
 import type { Pubky } from '@/models/models.types';
 import { ArenaBackdrop } from '../Arena/ArenaBackdrop';
-import { AwardArt } from './AwardArt';
+import { AWARD_ART_SIZES, AwardArt } from './AwardArt';
 import { AwardProgress } from './AwardProgress';
 import styles from './Awards.module.css';
 import { AwardStatusRows, type AwardStatusState } from './AwardStatusRows';
@@ -151,7 +151,7 @@ export function AwardDetails({
           <div className={styles.detailArtShadow}>
             <AwardArt
               badge={badge}
-              size={330}
+              size={AWARD_ART_SIZES.detail}
               className={`${styles.detailArt} size-66 sm:size-78`}
               unearned={unearned}
               hidden={statusSummary.status === 'hidden'}

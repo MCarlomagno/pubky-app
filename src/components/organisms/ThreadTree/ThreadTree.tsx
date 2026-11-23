@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import { Container } from '@/atoms/Container/Container';
 import { POST_THREAD_CONNECTOR_VARIANTS } from '@/atoms/PostThreadConnector/PostThreadConnector.constants';
 import { PostThreadSpacer } from '@/atoms/PostThreadSpacer/PostThreadSpacer';
@@ -15,6 +16,10 @@ interface ThreadTreeProps {
   postId: string;
   /** Whether to show the QuickReply input before the replies */
   showQuickReply?: boolean;
+  /** Expand the complete top-level reply stream when opened from a conversation preview. */
+  expandReplies?: boolean;
+  /** Embedded readers keep reply cards in their current surface. */
+  isNavigable?: boolean;
 }
 
 /**
@@ -31,8 +36,16 @@ interface ThreadTreeProps {
  * rollback when the homeserver write fails — flips the reply list, which used to
  * remount the composer and discard what the user had typed.
  */
-export function ThreadTree({ postId, showQuickReply = true }: ThreadTreeProps) {
-  const { replyIds, hasMore, totalCount, isExpandingAll, expandAll } = useThreadReplies(postId);
+export function ThreadTree({
+  postId,
+  showQuickReply = true,
+  expandReplies = false,
+  isNavigable = true,
+}: ThreadTreeProps) {
+  const { replyIds, hasMore, totalCount, showAll, isExpandingAll, expandAll } = useThreadReplies(postId);
+  useEffect(() => {
+    if (expandReplies && !showAll && !isExpandingAll) void expandAll();
+  }, [expandReplies, showAll, isExpandingAll, expandAll]);
   const { handlePostKeyDown } = usePostNavigation();
   const { setCardRef, onListKeyDown } = usePostListKeyboard({
     // Include ShowMoreReplies (data-post-list-card="true") in j/k navigation.
@@ -81,10 +94,10 @@ export function ThreadTree({ postId, showQuickReply = true }: ThreadTreeProps) {
             aria-posinset={index + 1}
             aria-setsize={ariaSetSize}
             tabIndex={0}
-            onKeyDown={(e) => handlePostKeyDown(replyId, e)}
+            onKeyDown={isNavigable ? (e) => handlePostKeyDown(replyId, e) : undefined}
             className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <ReplyWithNested replyId={replyId} isLastReply={isLastReply} />
+            <ReplyWithNested replyId={replyId} isLastReply={isLastReply} isNavigable={isNavigable} />
           </Container>
         );
       })}

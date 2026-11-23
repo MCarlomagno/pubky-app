@@ -20,6 +20,8 @@ interface ReplyWithNestedProps {
   depth?: number;
   /** Maximum nesting depth allowed */
   maxDepth?: number;
+  /** Embedded readers keep reply cards in their current surface. */
+  isNavigable?: boolean;
   /** 0-based position among nested siblings (only meaningful at depth > 0). Used for aria-posinset. */
   nestedIndex?: number;
   /** Total nested-sibling count, including not-yet-loaded replies when known. Used for aria-setsize. */
@@ -41,6 +43,7 @@ export function ReplyWithNested({
   isLastReply = false,
   depth = 0,
   maxDepth = DEFAULT_MAX_DEPTH,
+  isNavigable = true,
   nestedIndex,
   nestedSetSize,
 }: ReplyWithNestedProps) {
@@ -80,10 +83,10 @@ export function ReplyWithNested({
           aria-posinset={depth > 0 && nestedIndex !== undefined ? nestedIndex + 1 : undefined}
           aria-setsize={depth > 0 ? nestedSetSize : undefined}
           tabIndex={depth > 0 ? 0 : undefined}
-          onKeyDown={depth > 0 ? (e) => handlePostKeyDown(replyId, e) : undefined}
+          onKeyDown={isNavigable && depth > 0 ? (e) => handlePostKeyDown(replyId, e) : undefined}
           className={depth > 0 ? 'rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring' : undefined}
         >
-          <PostMain postId={replyId} isReply={true} isLastReply={isLastReply} />
+          <PostMain postId={replyId} isReply={true} isLastReply={isLastReply} isNavigable={isNavigable} />
         </Container>
         {/* Toggle on the connector line, just above the rounded corner */}
         {canShowToggle && (
@@ -117,6 +120,7 @@ export function ReplyWithNested({
                       isLastReply={isLastNested}
                       depth={depth + 1}
                       maxDepth={maxDepth}
+                      isNavigable={isNavigable}
                       nestedIndex={index}
                       nestedSetSize={effectiveReplyCount}
                     />
