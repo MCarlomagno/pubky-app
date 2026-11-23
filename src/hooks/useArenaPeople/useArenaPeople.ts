@@ -37,13 +37,14 @@ export function useArenaPeople({
     includeRelationships,
   });
   const { isMuted } = useMutedUsers();
-  const moderationId = getModerationId();
+  // Keep the production bot out of rankings even when moderation is unset or uses another account.
+  const excludedPopularIds = new Set([getModerationId(), 'euarj183st16psbzusb44usk8i1k5foubnw7zt3n3j8h9zxg6hro']);
   const { matchingIds, loading: loadingTags, error: tagError, retry: retryTags } = useArenaProfileTag(topic);
   const users = rankArenaPeople(
     stream.users.filter(
       (user) =>
         !isMuted(user.id) &&
-        (metric !== 'popular' || user.id !== moderationId) &&
+        (metric !== 'popular' || !excludedPopularIds.has(user.id)) &&
         (topic === null || matchingIds?.has(user.id)),
     ),
     metric,

@@ -13,9 +13,10 @@ const mocks = vi.hoisted(() => ({
   stream: vi.fn<(params: UseUserStreamParams) => UseUserStreamResult>(),
   search: vi.fn(),
   muted: vi.fn<(id: string) => boolean>(),
+  moderationId: vi.fn<() => string | undefined>(),
 }));
 vi.mock('@/hooks/useUserStream/useUserStream', () => ({ useUserStream: mocks.stream }));
-vi.mock('@/config/moderation', () => ({ getModerationId: () => 'moderation-bot' }));
+vi.mock('@/config/moderation', () => ({ getModerationId: mocks.moderationId }));
 vi.mock('@/hooks/useMutedUsers/useMutedUsers', () => ({ useMutedUsers: () => ({ isMuted: mocks.muted }) }));
 vi.mock('@/controllers/search/search', () => ({ SearchController: { fetchUsersByTags: mocks.search } }));
 const person = (id: string, followers = 1): UserStreamUser => ({
@@ -28,6 +29,7 @@ const person = (id: string, followers = 1): UserStreamUser => ({
   counts: { posts: 3, tags: 4, followers, following: 0 },
 });
 const defaults = { timeframe: TIMEFRAME.TODAY, reach: REACH.ALL, topic: null, metric: 'active' } as const;
+const productionModerationId = 'euarj183st16psbzusb44usk8i1k5foubnw7zt3n3j8h9zxg6hro';
 let stream: UseUserStreamResult;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -44,19 +46,38 @@ beforeEach(() => {
   mocks.stream.mockImplementation(() => stream);
   mocks.search.mockResolvedValue([]);
   mocks.muted.mockReturnValue(false);
+  mocks.moderationId.mockReturnValue('moderation-bot');
 });
 
 describe('useArenaPeople', () => {
-  it.each([REACH.ALL, REACH.NETWORK])(
-    'excludes the configured moderation bot from follower rankings for %s',
+  it.each([REACH.ALL, REACH.FRIENDS, REACH.FOLLOWING, REACH.NETWORK])(
+    'excludes the production and configured moderation bots from follower rankings for %s',
     (reach) => {
-      stream.users = [person('moderation-bot', 100), person('runner-up', 90), person('third', 80)];
+      stream.users = [
+        person(productionModerationId, 200),
+        person('moderation-bot', 100),
+        person('runner-up', 90),
+        person('third', 80),
+      ];
       const { result } = renderHook(() => useArenaPeople({ ...defaults, metric: 'popular', reach }));
       expect(result.current.users.map(({ id }) => id)).toEqual(['runner-up', 'third']);
     },
   );
-  it('fills the most-followed list after excluding the bot', async () => {
-    stream.users = [person('moderation-bot', 100), ...Array.from({ length: 9 }, (_, i) => person(`user${i}`, 20 - i))];
+  it('excludes the production bot from profile-tag results when moderation is not configured', async () => {
+    mocks.moderationId.mockReturnValue(undefined);
+    stream.users = [person(productionModerationId, 200), person('runner-up', 90)];
+    mocks.search.mockResolvedValue([
+      { user_id: productionModerationId, score: 2 },
+      { user_id: 'runner-up', score: 1 },
+    ]);
+    const { result } = renderHook(() =>
+      useArenaPeople({ ...defaults, metric: 'popular', reach: REACH.FRIENDS, topic: 'pubky' }),
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.users.map(({ id }) => id)).toEqual(['runner-up']);
+  });
+  it.each(['moderation-bot', productionModerationId])('fills the most-followed list after excluding %s', async (id) => {
+    stream.users = [person(id, 100), ...Array.from({ length: 9 }, (_, i) => person(`user${i}`, 20 - i))];
     stream.hasMore = true;
     const { result, rerender } = renderHook(() => useArenaPeople({ ...defaults, metric: 'popular' }));
     await waitFor(() => expect(stream.loadMore).toHaveBeenCalledOnce());
