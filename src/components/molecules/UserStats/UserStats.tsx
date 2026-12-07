@@ -1,3 +1,4 @@
+import { useFormatter, useTranslations } from 'next-intl';
 import { Container } from '@/atoms/Container/Container';
 import { Typography } from '@/atoms/Typography/Typography';
 import type { UserStatsProps } from './UserStats.types';
@@ -8,6 +9,8 @@ import type { UserStatsProps } from './UserStats.types';
  * Labelled TAGS / POSTS counts shared by user list items and suggestion cards.
  */
 export function UserStats({ tags, posts, followers }: UserStatsProps) {
+  const ui = useTranslations('UserStats');
+  const format = useFormatter();
   return (
     <Container data-slot="user-stats" overrideDefaults className="flex shrink-0 items-center gap-3">
       {followers !== undefined ? (
@@ -16,10 +19,10 @@ export function UserStats({ tags, posts, followers }: UserStatsProps) {
             data-slot="user-stat-label"
             className="text-xs font-medium tracking-[1.2px] text-muted-foreground uppercase"
           >
-            Followers
+            {ui('followers')}
           </Typography>
           <Typography size="sm" className="font-bold">
-            {followers.toLocaleString()}
+            {format.number(followers)}
           </Typography>
         </Container>
       ) : (
@@ -29,7 +32,7 @@ export function UserStats({ tags, posts, followers }: UserStatsProps) {
               data-slot="user-stat-label"
               className="text-xs font-medium tracking-[1.2px] text-muted-foreground uppercase"
             >
-              Tags
+              {ui('tags')}
             </Typography>
             <Typography data-cy="profile-follower-item-tags-count" size="sm" className="font-bold">
               {tags}
@@ -40,7 +43,7 @@ export function UserStats({ tags, posts, followers }: UserStatsProps) {
               data-slot="user-stat-label"
               className="text-xs font-medium tracking-[1.2px] text-muted-foreground uppercase"
             >
-              Posts
+              {ui('posts')}
             </Typography>
             <Typography data-cy="profile-follower-item-posts-count" size="sm" className="font-bold">
               {posts}

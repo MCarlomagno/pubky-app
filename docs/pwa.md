@@ -36,10 +36,12 @@ How the installed-app layer works, what the service worker is allowed to do, and
 
 ## Update flow
 
-Arena disables this prompt flow by calling `useServiceWorkerUpdate(false)` in `PwaManager`.
+Arena disables prompts with `useServiceWorkerUpdate(true, { showPrompts: false })` in `PwaManager`.
 It shows neither "Update available" nor "Update installed" notifications and does not request activation or reload.
-Registration stays enabled; a waiting worker activates normally after all tabs controlled by the previous worker close.
-The flow below describes the shared hook when enabled.
+Registration and the social v1 announcement handshake stay enabled. During the cut-over, the worker activates immediately
+and leaves announced Arena tabs in place; older tabs without the handshake reload as described in the rollout note.
+After PR-E2 restores the normal waiting policy, updates activate when all old tabs close.
+The flow below describes the shared hook with prompts enabled.
 
 1. `@serwist/next` injects `window.serwist` into the client bundle but does not register it (`register: false`). `ServiceWorkerRegistrationProvider` wraps the whole tree and calls `window.serwist.register()` in its own effect; a rejected registration is logged with `Logger.warn`, never thrown (#2556).
 2. `useServiceWorkerUpdate` (mounted by `PwaManager`) works off the browser's registration, not the Serwist window client: it waits for `navigator.serviceWorker.ready`, listens for `updatefound` and `controllerchange` (and, while the social v1 cut-over holds, for the worker's `message` reply to its announce, see _Rollout note_), and re-reads `registration.waiting` whenever the tab becomes visible. (The Serwist client stops reporting updates found more than a minute after registration and freezes its `isUpdate` flag at register time, so it cannot drive a long-lived tab.)

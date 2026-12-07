@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { STREAM_LOAD_MAX_RAW_SCAN } from '@/config/feed';
 import { NEXUS_POSTS_PER_PAGE } from '@/config/nexus';
 import { NOT_FOUND_CACHED_STREAM } from '@/controllers/stream/posts/post.constants';
@@ -74,6 +75,7 @@ export function useStreamPagination({
   preserveCachedStream = false,
   onError,
 }: UseStreamPaginationOptions): UseStreamPaginationResult {
+  const ui = useTranslations('useStreamPagination');
   const [postIds, setPostIds] = useState<string[]>([]);
   const [lastPostId, setLastPostId] = useState<string | undefined>(undefined);
   const [streamTail, setStreamTail] = useState<number>(NOT_FOUND_CACHED_STREAM);
@@ -254,7 +256,7 @@ export function useStreamPagination({
         // A stale failure belongs to a discarded request: surfacing it (error banner,
         // hasMore=false, onError) would poison the fresh stream's state.
         if (isStale()) return;
-        const errorMessage = isAppError(err) ? err.message : 'An unknown error occurred.';
+        const errorMessage = isAppError(err) ? err.message : ui('anUnknownErrorOccurred');
         setError(errorMessage);
         setHasMore(false);
         onError?.(err);
@@ -276,6 +278,7 @@ export function useStreamPagination({
       setLoadingState,
       preserveCachedStream,
       onError,
+      ui,
     ],
   );
 

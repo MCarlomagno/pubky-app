@@ -1,6 +1,7 @@
 'use client';
 
 import { Info } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import type { MouseEvent } from 'react';
 import { Button } from '@/atoms/Button/Button';
 import { Container } from '@/atoms/Container/Container';
@@ -19,15 +20,15 @@ const stopCardPropagation = (event: MouseEvent) => event.stopPropagation();
  * not involved. The `icon` variant is for a tight toolbar: only the icon shows, and the line moves into
  * what it opens.
  */
-export function LocksRegionNotice({ cause = 'region', variant = 'line', className }: LocksRegionNoticeProps) {
-  const message =
-    cause === 'unknown'
-      ? "We can't tell where you are, so paid unlocks are paused."
-      : "Paid unlocks aren't available in your region yet.";
-  const info =
-    cause === 'unknown'
-      ? "Paid unlocks depend on where you are, and we couldn't read your location. Free posts, content you already unlocked and everything else in Pubky work as usual."
-      : 'Free posts, content you already unlocked and everything else in Pubky work as usual.';
+export function LocksRegionNotice({
+  cause = 'region',
+  variant = 'line',
+  align = 'start',
+  className,
+}: LocksRegionNoticeProps) {
+  const ui = useTranslations('LocksRegionNotice');
+  const message = cause === 'unknown' ? ui('unknown') : ui('region');
+  const info = cause === 'unknown' ? ui('unknownInfo') : ui('regionInfo');
   const isIcon = variant === 'icon';
 
   return (
@@ -50,13 +51,19 @@ export function LocksRegionNotice({ cause = 'region', variant = 'line', classNam
             variant="ghost"
             size="icon"
             className="size-6 text-muted-foreground"
-            aria-label={isIcon ? message : 'About this limit'}
+            aria-label={isIcon ? message : ui('aboutThisLimit')}
             data-testid="locks-region-notice-info"
           >
             <Info aria-hidden />
           </Button>
         </PopoverTrigger>
-        <PopoverContent side="top" align="start" sideOffset={6} className="flex flex-col gap-2 p-3">
+        <PopoverContent
+          side="top"
+          align={align}
+          sideOffset={6}
+          collisionPadding={16}
+          className="mx-0 flex flex-col gap-2 p-3"
+        >
           {isIcon && (
             <Typography overrideDefaults className="text-sm font-medium text-popover-foreground">
               {message}

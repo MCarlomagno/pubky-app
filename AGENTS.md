@@ -29,7 +29,9 @@ Services → Pipes (pure transforms; the Nexus services apply the `*.fromNexus` 
 
 Hard constraints (review-enforced, not compiler-enforced; `docs/architecture.md`):
 
-- Controllers NEVER call Services directly and never do IO; they go through Application.
+- Controllers NEVER call Services directly and never do IO; they go through Application. One exception: a per-browser
+  localStorage record that must survive logout, through a never-throwing `src/libs/<domain>/` helper (#3140, #3206;
+  `docs/architecture.md`).
 - Coordinators NEVER call Application; they go through Controllers.
 - Application NEVER accesses Stores and never calls Controllers; only Controllers manage stores.
 - Services NEVER access Stores, except session reads in `HomeserverService` / `LocksService` via `getState()`
@@ -71,13 +73,15 @@ Controller naming encodes IO: `fetch*` network only, `get*` local only, `getMany
 - Composite post ids `author:postId` via `buildCompositeId` / `parseCompositeId`; `buildCompositeIdFromPubkyUri` reads
   one from either spelling of a post reference or a version path. `docs/data-patterns.md`
 - Data model: `pubky-social-specs` builds, decodes and encodes every homeserver object; the app PUTs `built.body`
-  through `putBlob`, never a hand-spelled path or `JSON.stringify` body, and never imports `pubky-social-specs/client`
-  outside `src/test-utils`. Posts are versioned (an edit writes the next version from the decoded head, spread so
-  `$unknown` survives); media is content addressed and shared (`files/{hash}.{ext}`, never deleted on an edit);
-  bookmarks, mutes and feeds are private and locally owned (no Nexus bookmark field is read); kinds cross to
-  `note`/`article` only in `toLocalPostKind` / `toStoredPostKind`; post URIs match both spellings
-  (`postReferenceSpellings`) and are written in the v1 one; the compliance gate's `PERMANENT` list is the only home of
-  a 0.x spelling (a new match is ported, never listed). `docs/data-patterns.md`, `docs/migrations/social-v1.md`, ADR-0027/0028
+  through `putBlob`, never a hand-spelled path or `JSON.stringify` body, never user text or a file name in a path
+  segment (names the app builds are `A-Za-z0-9-_.~` only; the SDK escapes anything else; the one exception is the
+  reader's Locks copy, which reuses the creator's names), and never imports `pubky-social-specs/client` outside
+  `src/test-utils`. Posts are versioned (an edit writes the next version from the decoded head, spread so `$unknown`
+  survives); media is content addressed and shared (`files/{hash}.{ext}`, never deleted on an edit); bookmarks, mutes
+  and feeds are private and locally owned (no Nexus bookmark field is read); kinds cross to `note`/`article` only in
+  `toLocalPostKind` / `toStoredPostKind`; post URIs match both spellings (`postReferenceSpellings`) and are written in
+  the v1 one; the compliance gate's `PERMANENT` list is the only home of a 0.x spelling (a new match is ported, never
+  listed). `docs/data-patterns.md`, `docs/migrations/social-v1.md`, ADR-0027/0028
 - Article bodies embed every media kind as `![alt](attachment:{n})`; the kind comes from file metadata, never the
   markdown; the cover is the envelope `cover_image` and stays image-only; every reader goes through
   `resolveArticleCover` (rules A, A′ for a migrated article, B for a 0.x one). `docs/data-patterns.md`, ADR-0023
@@ -94,15 +98,14 @@ Controller naming encodes IO: `fetch*` network only, `get*` local only, `getMany
   organisms → templates; z-index only `-z-10, z-10, z-30, z-40, z-50, z-60`. `docs/components.md`, `docs/z-index.md`
 - No `useCallback` / `useMemo` / `React.memo`: the React Compiler handles it. Add one only with profiler evidence.
 - Icons: stock from `lucide-react`, custom from `@/icons`, URL helpers from `@/libs/utils/urlToIcon`. `docs/components.md`
-- Toasts: `toast()` from `@/molecules/Toaster/toast` with `variant`; internals are ESLint-blocked; copy is static, never
-  interpolate user-entered text. `docs/components.md`
+- Toasts: `toast()` from `@/molecules/Toaster/toast` with `variant`; internals are ESLint-blocked. Use static product copy. A successful
+  public Pubky copy shows the copied key in the description. Never interpolate user-entered text. `docs/components.md`
 - Forms: react-hook-form + zod inside a `use{Action}Form` hook returning `{ form, submit }`; schema in a sibling `*.types.ts`;
   form components never call `commit*` controllers directly; Zod v4 (`z.url()`). `docs/components.md`
 - Dexie schema: one `DB_VERSION` (4 since the social v1 port); a mismatch recreates the database. Bumping it or
   changing an index map is a reviewed decision, never a side effect, and ships with a CI-task PR for the Docker build
   arg. `docs/data-patterns.md`, ADR-0019
-- Copy: inline US-English literals at the call site. i18n (`next-intl`, `messages/`, `useTranslations`) was removed in #2313
-  and must not come back in any form, including a lookalike message registry.
+- When a feature adds or changes user-facing copy, follow [the translation workflow](docs/localization.md#translating-a-feature) in the same PR. Read the calling screen, update the English source and all five next-intl catalogs, and check the rendered wording. Preserve user-authored content.
 - `src/config/*` limits are product-wide policy: never tune one for a local fix, and never reduce visible behaviour
   (counts, actions, states, routes) to fix a bug.
 - Generated files are hands-off: `public/sw.js`, `src/libs/lucide/lucideIcons.{aliases,nodes,tags}.ts`, `package-lock.json`.

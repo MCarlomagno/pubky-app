@@ -21,6 +21,7 @@ vi.mock('@/atoms/Button/Button', () => {
       size,
       style,
       'aria-label': aria,
+      'data-cy': dataCy,
       'aria-pressed': ariaPressed,
     }: {
       children: React.ReactNode;
@@ -31,6 +32,7 @@ vi.mock('@/atoms/Button/Button', () => {
       size?: string;
       style?: React.CSSProperties;
       'aria-label'?: string;
+      'data-cy'?: string;
       'aria-pressed'?: boolean;
     }) => (
       <button
@@ -40,6 +42,7 @@ vi.mock('@/atoms/Button/Button', () => {
         data-variant={variant}
         data-size={size}
         style={style}
+        data-cy={dataCy}
         aria-label={aria}
         aria-pressed={ariaPressed}
       >
@@ -92,8 +95,8 @@ vi.mock('@/atoms/Typography/Typography', () => {
 
 // The notice has its own tests; here only whether the bar shows it, and with what, matters.
 vi.mock('@/molecules/LocksRegionNotice/LocksRegionNotice', () => ({
-  LocksRegionNotice: ({ cause, variant }: { cause?: string; variant?: string }) => (
-    <span data-testid="locks-region-notice" data-cause={cause} data-variant={variant} />
+  LocksRegionNotice: ({ cause, variant, align }: { cause?: string; variant?: string; align?: string }) => (
+    <span data-testid="locks-region-notice" data-cause={cause} data-variant={variant} data-align={align} />
   ),
 }));
 
@@ -105,6 +108,18 @@ describe('PostInputActionBar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUseIsMobile.mockReturnValue(false);
+  });
+
+  it('keeps the submit selector when the label or posting state changes', () => {
+    const { rerender } = render(
+      <PostInputActionBar hideArticleButton submitMode="reply" postButtonLabel="Responder" />,
+    );
+    expect(screen.getByRole('button', { name: 'Responder' })).toHaveAttribute('data-cy', 'post-input-action-bar-reply');
+    rerender(<PostInputActionBar hideArticleButton submitMode="reply" isSubmitting />);
+    expect(screen.getByRole('button', { name: 'Posting...' })).toHaveAttribute(
+      'data-cy',
+      'post-input-action-bar-reply',
+    );
   });
 
   it('renders all action buttons with aria labels', () => {
@@ -321,6 +336,7 @@ describe('PostInputActionBar', () => {
       expect(lockSwitch).toBeDisabled();
       expect(screen.getByTestId('locks-region-notice')).toHaveAttribute('data-cause', cause);
       expect(screen.getByTestId('locks-region-notice')).toHaveAttribute('data-variant', 'icon');
+      expect(screen.getByTestId('locks-region-notice')).toHaveAttribute('data-align', 'end');
       expect(screen.queryByRole('button', { name: LOCK_HELP_HEADING })).not.toBeInTheDocument();
       fireEvent.click(lockSwitch);
       expect(onCheckedChange).not.toHaveBeenCalled();

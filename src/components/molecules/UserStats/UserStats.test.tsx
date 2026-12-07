@@ -7,8 +7,8 @@ describe('UserStats', () => {
   it('renders labelled tag and post counts', () => {
     render(<UserStats tags={761} posts={158} />);
 
-    expect(screen.getByText('Tags')).toBeInTheDocument();
-    expect(screen.getByText('Posts')).toBeInTheDocument();
+    expect(screen.getByText('TAGS')).toBeInTheDocument();
+    expect(screen.getByText('POSTS')).toBeInTheDocument();
     expect(screen.getByText('761')).toBeInTheDocument();
     expect(screen.getByText('158')).toBeInTheDocument();
   });

@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { CONTENT, type ContentType } from '@/stores/home/home.types';
 import { FilterRadioGroup } from '../FilterRadioGroup/FilterRadioGroup';
 import { BaseFilterProps } from '../Filters.types';
@@ -15,13 +16,15 @@ export function FilterContent({
   disabled,
   disabledTabs = [],
 }: FilterContentProps) {
+  const ui = useTranslations('FilterContent');
   const items = CONTENT_FILTER_OPTIONS.map((item) => ({
     ...item,
+    label: ui(item.label.toLowerCase()),
     disabled: disabled || disabledTabs.includes(item.key) ? true : undefined,
   }));
   return (
     <FilterRadioGroup
-      title={'Content'}
+      title={ui('content')}
       items={items}
       selectedValue={selectedTab}
       defaultValue={defaultSelectedTab}

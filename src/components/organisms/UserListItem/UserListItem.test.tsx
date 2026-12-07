@@ -104,9 +104,9 @@ describe('UserListItem - followButtonVariant', () => {
     render(<UserListItem user={mockUser} variant="full" showTags={false} onFollowClick={onFollowClick} />);
     expect(screen.queryByTestId('tags-list')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Test User/ })).toHaveAttribute('href', '/profile/test-user-pubky-123456');
-    expect(screen.getByText('Tags')).toBeInTheDocument();
+    expect(screen.getByText('TAGS')).toBeInTheDocument();
     expect(screen.getByText('5')).toBeInTheDocument();
-    expect(screen.getByText('Posts')).toBeInTheDocument();
+    expect(screen.getByText('POSTS')).toBeInTheDocument();
     expect(screen.getByText('10')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Follow Test User' }));
     expect(onFollowClick).toHaveBeenCalledWith(mockUser.id, false);
@@ -196,8 +196,8 @@ describe('UserListItem - card variant', () => {
 
     expect(screen.getByText('Test User')).toBeInTheDocument();
     // TAGS/POSTS stats with values
-    expect(screen.getByText('Tags')).toBeInTheDocument();
-    expect(screen.getByText('Posts')).toBeInTheDocument();
+    expect(screen.getByText('TAGS')).toBeInTheDocument();
+    expect(screen.getByText('POSTS')).toBeInTheDocument();
     expect(screen.getByText('5')).toBeInTheDocument();
     expect(screen.getByText('10')).toBeInTheDocument();
     expect(screen.getByTestId('tags-list')).toBeInTheDocument();

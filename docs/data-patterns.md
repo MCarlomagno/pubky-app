@@ -270,16 +270,28 @@ Article bodies (`kind: long`) embed images, videos, audio and PDFs with one mark
 ## Homeserver Trees and App Files
 
 The app reads and writes five trees of the signed-in account on its homeserver. Objects of the social data model
-(`pubky-social-specs`) are built, decoded and encoded by the package; the two files the app owns outside that model
-are plain JSON under the app's private namespace (`src/config/app-files.ts`).
+(`pubky-social-specs`) are built, decoded and encoded by the package; the files the app owns outside that model
+are plain JSON or media under the app's private namespace (`src/config/app-files.ts`).
 
-| Tree                    | Holds                                                                                  | After the migration gate                                                                         |
-| ----------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `/pub/social/v1/`       | `profile.json`, posts, follows, tags, files                                            | the public tree; `listPrefix(pubky, 'public')`                                                   |
-| `/priv/social/v1/`      | bookmarks, mutes, feeds, private post versions, the migration flag `_migrated.json`    | the private tree; `listPrefix(pubky, 'private')`                                                 |
-| `/priv/social/` (rest)  | the Locks reader directories `unlocked/` and `purchases/` (`docs/locks.md`)            | not social objects; covered by the same `/priv/social/:rw` grant                                 |
-| `/priv/app.pubky/v1/`   | `settings.json` and the notification read cursor `last_read.json` (`APP_PRIVATE_PATH`) | app-private files, read by this app only                                                         |
-| `/pub/pubky.app/` (0.x) | what a 0.x client wrote; the migrator copies the social objects, not the app files     | read only as a fallback (`listPrefix(pubky, 'legacy')`); never written; deleted with the account |
+| Tree                    | Holds                                                                               | After the migration gate                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `/pub/social/v1/`       | `profile.json`, posts, follows, tags, files                                         | the public tree; `listPrefix(pubky, 'public')`                                                   |
+| `/priv/social/v1/`      | bookmarks, mutes, feeds, private post versions, the migration flag `_migrated.json` | the private tree; `listPrefix(pubky, 'private')`                                                 |
+| `/priv/social/` (rest)  | the Locks reader directories of builds before #3206, `unlocked/` and `purchases/`   | not social objects; read until copied (`docs/locks.md`), under the `/priv/social/:rw` grant      |
+| `/priv/app.pubky/v1/`   | `settings.json`, the read cursor `last_read.json`, the Locks reader files `locks/`  | app-private files, read by this app only                                                         |
+| `/pub/pubky.app/` (0.x) | what a 0.x client wrote; the migrator copies the social objects, not the app files  | read only as a fallback (`listPrefix(pubky, 'legacy')`); never written; deleted with the account |
+
+**Names.** Every name the app builds under these trees is made of unreserved characters only (`A-Za-z0-9-_.~`):
+the ids `pubky-social-specs` builds (Crockford base32 ids, z-base-32 keys, a bookmark's base64url target or `~` and
+a hash, an extension from the media type table), fixed file names, and for a lock this app publishes the Lock
+Server's id and the UUIDs of its guarded files. `@synonymdev/pubky` sends such a path as written. Since 0.18.0 it
+percent-encodes every other byte once; a session call of 0.16.2 and 0.17.1 sent some of those bytes unescaped and
+escaped the rest twice, so a file an older build wrote under such a name can be stored under its escaped name and is
+then not found at the plain one. Never put user text, a file name or a raw media type in a path segment, and treat a
+listed entry as the name itself: nothing is decoded. `spec.contract.test.ts` pins the alphabet of the built paths
+and `homeserver.storage.contract.test.ts` what the SDK sends for them. The one place an unchecked name from someone
+else is written is the reader's Locks directories, which reuse the lock id and the attachment names of the
+creator's post (`GuardedContentParser`): a lock published by another client could carry other characters there.
 
 **Profile.** `ProfileController.commitCreate` builds the profile with `UserNormalizer.to` (`buildUser`) and PUTs
 `built.body` with `putBlob`. An edit (`ProfileApplication.commitUpdate` / `commitUpdateStatus`) is a fenced
@@ -334,7 +346,7 @@ upload that fails leaves a profile naming a file that is not there yet; the avat
 
 **Account delete and export** (`ProfileApplication.commitDelete` / `downloadData`) walk all five trees:
 `listPrefix(pubky, 'legacy')`, `listPrefix(pubky, 'public')`, the whole `/priv/social/` (the v1 tree, the flag and
-the Locks reader directories) and `/priv/app.pubky/v1/`. The export names every file by its path under the account.
+the Locks reader directories of builds before #3206) and `/priv/app.pubky/v1/`. The export names every file by its path under the account.
 The deletion removes every other file first, deepest first, then the profiles in the order `deletionPaths({ kind:
 'user' })` gives: the 0.x `profile.json`, then the v1 one. `/pub/app.locks/` and `/priv/app.locks/content/` are
 Lock Server contracts under a read-only grant and are left alone.
@@ -388,7 +400,7 @@ Version history: 3 → 4 on 2026-10-30 for the social v1 port (`docs/migrations/
 
 `franky.recovery.ts` reconnects once after an eligible structured IndexedDB `UnknownError` or `AbortError` on an already-open connection (ADR-0030). A Dexie abort's available `inner` cause is classified instead of its outer name, excluding quota, constraint and schema failures. An abort with no available cause retains the bounded fallback; absence of a Sentry inner field does not establish why a transaction aborted. `ModelBase` uses recovery only for reads; `LocalTagCacheService` uses it around a complete local-only transaction after its failure has rolled back every write. The replay rereads rows and rechecks revision/session guards. Never wrap an individual write, an existing caller-owned transaction, or a callback with network/store side effects. Other failures propagate through the existing `Err.database` boundary; a failed reopen retains the operation error with the open failure as its cause.
 
-Actual Dexie `BulkError` and `ModifyError` aggregates are eligible only when they contain at least one failure and every nested failure is connection-eligible. Mixed non-connection failures, empty aggregates and cyclic causes propagate without reconnecting. This covers a connection loss while a `bulkPut` request is pending, but still requires the whole local-only transaction to roll back before replay. Stream reads and custom model readers that bypass `ModelBase` remain outside the current recovery scope.
+Actual Dexie `BulkError` and `ModifyError` aggregates are eligible only when they contain at least one failure and every nested failure is connection-eligible. Mixed non-connection failures, empty aggregates and cyclic causes propagate without reconnecting. This covers a connection loss while a `bulkPut` request is pending, but still requires the whole local-only transaction to roll back before replay. `BaseStreamModel.findById` also uses bounded recovery for its single stream-row read. Other custom readers that bypass `ModelBase` remain outside the current recovery scope.
 
 Concurrent failures on the same native connection share a reconnect. Every close not issued synchronously by recovery invalidates pending work, including explicit close, delete, version change, browser termination and failed reopening. Account cache cleanup also invalidates pending work and suspends new recovery until all overlapping clears finish; a later open cannot revive stale work. Recovery schedules exactly one `Dexie.asap` task inside a Dexie promise before closing, so admitted caller transactions can create their native transaction first. Inside that task it rechecks lifecycle ownership, then closes and initiates reopening synchronously. ADR-0030 permits this single task boundary (`setImmediate` or `setTimeout(0)` in the pinned Dexie version), not a retry timer loop, backoff or network request. Each caller's Dexie promise scope retains its `liveQuery` observations, covered by concurrent subscription regression tests. Recovery does not replace a reopened connection while a replay on it is unfinished, so a fresh failure there propagates without recovery. Only a recoverable connection error during replay blocks further reconnects from that reopened connection until an unrelated close or account cleanup resets recovery state. Quota, constraint and programming errors during replay leave that fence unchanged; otherwise eligible connection failures can recover once all pending replays settle. Recovery does not delete data, create a missing database or change the schema. Initial opening keeps its separate bounded initialization retry.
 

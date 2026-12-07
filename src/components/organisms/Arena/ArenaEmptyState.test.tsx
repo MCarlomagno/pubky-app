@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { ARENA_SNAPSHOT_TIMEFRAMES } from '@/libs/arena/dashboard';
+import { getArenaSnapshotTimeframes } from '@/libs/arena/dashboard';
 import { REACH } from '@/stores/home/home.types';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { ArenaEmptyState } from './ArenaEmptyState';
@@ -27,7 +27,7 @@ it.each([TIMEFRAME.THIS_MONTH, TIMEFRAME.ALL_TIME])('omits unavailable actions f
     <ArenaEmptyState
       message="No people found for these filters."
       filters={{ reach: REACH.ALL, timeframe, topic: null }}
-      availableTimeframes={ARENA_SNAPSHOT_TIMEFRAMES}
+      availableTimeframes={getArenaSnapshotTimeframes(null)}
       onChange={vi.fn()}
     />,
   );

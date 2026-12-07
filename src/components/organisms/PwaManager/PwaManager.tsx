@@ -18,8 +18,8 @@ import { useServiceWorkerUpdate } from '@/hooks/useServiceWorkerUpdate/useServic
  * See `docs/pwa.md`.
  */
 export function PwaManager() {
-  // Arena updates activate when all tabs close, without update/reload prompts.
-  useServiceWorkerUpdate(false);
+  // Keep the social v1 handshake so future updates leave migrated Arena tabs in place, without reload prompts.
+  useServiceWorkerUpdate(true, { showPrompts: false });
   useNetworkStatusToasts();
   useAppBadge();
   useInstallPromptLifecycle();

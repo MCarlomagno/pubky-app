@@ -5,9 +5,16 @@ import { REACH_FILTER_META } from '@/molecules/Filters/FilterReach/FilterReach';
 import { REACH } from '@/stores/home/home.types';
 import { ArenaReachPicker } from './ArenaReachPicker';
 
+const labels = {
+  [REACH.ALL]: 'All',
+  [REACH.NETWORK]: 'My network',
+  [REACH.FOLLOWING]: 'Following',
+  [REACH.FRIENDS]: 'Friends',
+};
 const options = [REACH.ALL, REACH.NETWORK, REACH.FOLLOWING, REACH.FRIENDS].map((value) => ({
   value,
-  ...REACH_FILTER_META[value],
+  icon: REACH_FILTER_META[value].icon,
+  label: labels[value],
 }));
 
 describe('ArenaReachPicker', () => {
@@ -34,7 +41,7 @@ describe('ArenaReachPicker', () => {
       render(<ArenaReachPicker value={REACH.ALL} options={options} onChange={onChange} />);
       const trigger = screen.getByRole('button', { name: 'Reach: All' });
       await user.click(trigger);
-      await user.click(screen.getByRole('radio', { name: REACH_FILTER_META[reach].label }));
+      await user.click(screen.getByRole('radio', { name: labels[reach] }));
       expect(onChange).toHaveBeenCalledExactlyOnceWith(reach);
       expect(screen.queryByRole('radiogroup', { name: 'Reach' })).not.toBeInTheDocument();
       expect(trigger).toHaveFocus();

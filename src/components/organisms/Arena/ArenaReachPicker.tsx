@@ -2,6 +2,7 @@
 
 import { type ComponentType, useState } from 'react';
 import { ChevronDown, Radio } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/atoms/Button/Button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/atoms/Popover/Popover';
 import { SidebarButton } from '@/atoms/SidebarButton/SidebarButton';
@@ -83,6 +84,7 @@ function ReachRings({
   options,
   onSelect,
 }: Omit<ArenaReachPickerProps, 'onChange'> & { onSelect: (value: ReachType) => void }) {
+  const ui = useTranslations('FilterReach');
   const [hovered, setHovered] = useState<ReachType>();
   const [focused, setFocused] = useState<ReachType>();
   const rings = REACH_RINGS.filter((ring) => options.some((option) => option.value === ring.value));
@@ -121,7 +123,7 @@ function ReachRings({
           overrideDefaults
           type="button"
           role="radio"
-          aria-label={ring.value === REACH.ALL ? 'Everyone' : REACH_FILTER_META[ring.value].label}
+          aria-label={ring.value === REACH.ALL ? 'Everyone' : ui(REACH_FILTER_META[ring.value].labelKey)}
           aria-checked={value === ring.value}
           tabIndex={value === ring.value ? 0 : -1}
           className={cn(
@@ -145,7 +147,7 @@ function ReachRings({
           previewing ? 'text-foreground' : 'text-brand',
         )}
       >
-        {visibleValue === REACH.ALL ? 'Everyone' : REACH_FILTER_META[visibleValue].label}
+        {visibleValue === REACH.ALL ? 'Everyone' : ui(REACH_FILTER_META[visibleValue].labelKey)}
       </Typography>
     </div>
   );

@@ -226,9 +226,9 @@ describe('ArenaDashboard', () => {
     });
     const { rerender } = render(<ArenaDashboard />);
     const card = within(screen.getByRole('region', { name: 'Active people' }));
-    expect(card.getByText('Posts')).toBeInTheDocument();
+    expect(card.getByText('POSTS')).toBeInTheDocument();
     expect(card.getByText('23')).toBeInTheDocument();
-    expect(card.getByText('Tags')).toBeInTheDocument();
+    expect(card.getByText('TAGS')).toBeInTheDocument();
     expect(card.getByText('45')).toBeInTheDocument();
     expect(card.getByRole('link', { name: /River/ })).toHaveAttribute('href', '/profile/person');
     fireEvent.click(card.getByRole('button', { name: 'Unfollow River' }));

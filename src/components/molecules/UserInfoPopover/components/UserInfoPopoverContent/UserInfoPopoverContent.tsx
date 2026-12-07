@@ -1,6 +1,7 @@
 'use client';
 
 import { Pencil } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { Button } from '@/atoms/Button/Button';
 import { Container } from '@/atoms/Container/Container';
@@ -40,6 +41,7 @@ export function UserInfoPopoverContent({
   formattedPublicKey,
   afterStats,
 }: UserInfoPopoverContentProps) {
+  const ui = useTranslations('UserInfoPopoverContent');
   const {
     isCurrentUser,
     isLoading: isDataLoading,
@@ -93,10 +95,10 @@ export function UserInfoPopoverContent({
       />
       {afterStats}
       {isCurrentUser ? (
-        <Button variant="secondary" size="sm" onClick={onEditClick} aria-label={'Edit profile'}>
+        <Button variant="secondary" size="sm" onClick={onEditClick} aria-label={ui('editProfile')}>
           <Pencil className="size-4" />
           <Typography className="text-xs leading-4 font-bold" overrideDefaults>
-            {'Edit profile'}
+            {ui('editProfile')}
           </Typography>
         </Button>
       ) : (
