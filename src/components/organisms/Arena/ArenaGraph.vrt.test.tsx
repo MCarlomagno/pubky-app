@@ -11,6 +11,37 @@ import type { SocialGraphHandle } from '@/organisms/SocialGraph/SocialGraph.type
 import type { GraphPosition } from '@/libs/graph/graph.types';
 import type { UsePostDetailsResult } from '@/hooks/usePostDetails/usePostDetails.types';
 import { parseCompositeId } from '@/models/models.utils';
+import { buildUri } from 'pubky-social-specs';
+
+// Canonical owners from pubky-social-specs/testing and canonical post IDs: a reply
+// must pass the same URI validation in this browser fixture as in production.
+const graphIds = vi.hoisted(() => {
+  const alice = '5kjj6uydjfsg1ojd83urbsos7omkosi5pmpa13hqec4ye5okhody';
+  const bob = 'ajqyiyd8gkzct4ncoqzg48tye7k5mtba7aogkh8wpuct7tjk7gny';
+  const carol = '3emxro3id6h55wz7agg9j64x4wx9oxschoo1o63uhjxskac6od3y';
+  return {
+    alice,
+    bob,
+    carol,
+    one: `${alice}:0035QZPT4QG00`,
+    two: `${bob}:0035QZPT4QG02`,
+    three: `${alice}:0035QZPT4QG04`,
+    names: { [alice]: 'alice', [bob]: 'bob', [carol]: 'carol' } as Record<string, string>,
+    // fakeOwner(4) through fakeOwner(13), kept as values for browser mock hoisting.
+    writers: [
+      '6xek5rdncwb9uk1eih4w3qjzgt5ekqd5sbxr3shw4dd4ii9eofyy',
+      '9qpfkw3ojyke3r837wmpkznawa6ctowxzjxodwnum3y7nh4h7y5y',
+      'hpkcb84wgxmn4qcskdxxtgdqbi97kzyc841q5t3jqgsczsdhhs4y',
+      '7cxdozygd5yioy38nm6sn9ebuh43tjzag114bu8q9himy9getuby',
+      '1dfhdxgg6w76hc3p5wmsfcg4jcyds7jkwhjz4nnmmy69qmtoewxy',
+      'unyu19hw5ysjsnchuh4xsipi5ff8pd66iwjdyyhc447a3nwrftwy',
+      'ob843c9owxzdie8urm6pprcdqerssrk7f8w7af8s9fmjceprr8iy',
+      'tyniehfnt5hw9g1ncdxw678chbb1p47jrxwjn83tq9eq5beojnqy',
+      's8boze9i6tbozazzb3u9qpwwyrifz5e6q6m9mxhseirnrc5gjrzy',
+      'zgr9gaf85fk87sngjtng7w951pobcf9kxsmmtpnt3x8fuf61rbcy',
+    ],
+  };
+});
 
 const realNow = Date.now;
 const profileFixture = vi.hoisted(() => ({ followers: 90 }));
@@ -69,22 +100,22 @@ vi.mock('@/hooks/useArenaGraphMetadata/useArenaGraphMetadata', () => ({
     retry: vi.fn(),
     metadata: {
       authors: new Map([
-        ['alice', { name: 'Alice', image: null }],
-        ['bob', { name: 'Bob', image: null }],
+        [graphIds.alice, { name: 'Alice', image: null }],
+        [graphIds.bob, { name: 'Bob', image: null }],
       ]),
       postTags: new Map([
-        ['alice:one', ['pubky', 'design']],
-        ['bob:two', ['pubky', 'design']],
-        ['alice:three', ['pubky']],
+        [graphIds.one, ['pubky', 'design']],
+        [graphIds.two, ['pubky', 'design']],
+        [graphIds.three, ['pubky']],
         ...Array.from({ length: 10 }, (_, index): [string, string[]] => [
-          `writer${index}:post`,
+          `${graphIds.writers[index]}:0035QZPT4QG00`,
           index < 3 ? ['pubky', `topic${index}`] : [`topic${index}`, 'extra' + index],
         ]),
       ]),
       reposts: new Map(),
       profileTags: new Map([
-        ['alice', ['design']],
-        ['bob', ['design']],
+        [graphIds.alice, ['design']],
+        [graphIds.bob, ['design']],
       ]),
     },
   }),
@@ -92,15 +123,15 @@ vi.mock('@/hooks/useArenaGraphMetadata/useArenaGraphMetadata', () => ({
 vi.mock('@/hooks/useBulkUserAvatars/useBulkUserAvatars', () => ({
   useBulkUserAvatars: () => ({
     usersMap: new Map([
-      ['alice', { id: 'alice', name: 'Alice' }],
-      ['bob', { id: 'bob', name: 'Bob' }],
+      [graphIds.alice, { id: graphIds.alice, name: 'Alice' }],
+      [graphIds.bob, { id: graphIds.bob, name: 'Bob' }],
     ]),
   }),
 }));
 const preview = vi.hoisted(() => ({ enabled: false }));
 vi.mock('./useArenaPostImages', () => ({
   useArenaPostImages: () =>
-    preview.enabled ? new Map([['alice:three', { src: '/images/landing-webbroken1.webp' }]]) : new Map(),
+    preview.enabled ? new Map([[graphIds.three, { src: '/images/landing-webbroken1.webp' }]]) : new Map(),
 }));
 vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
   usePostDetails: (postId: string | null | undefined): UsePostDetailsResult => {
@@ -109,7 +140,7 @@ vi.mock('@/hooks/usePostDetails/usePostDetails', () => ({
     return {
       postDetails: {
         id: postId,
-        uri: `pubky://${pubky}/pub/pubky.app/posts/${id}`,
+        uri: buildUri(pubky, 'post', id),
         content: 'A shared view of ideas',
         kind: 'short',
         indexed_at: 1000,
@@ -157,8 +188,8 @@ vi.mock('@/hooks/useUserInfoPopoverActions/useUserInfoPopoverActions', () => ({
 const ideas = rankArenaIdeas(
   [
     {
-      id: 'alice:one',
-      author: 'alice',
+      id: graphIds.one,
+      author: graphIds.alice,
       preview: 'A shared view of ideas',
       kind: 'short',
       indexedAt: 1000,
@@ -168,19 +199,19 @@ const ideas = rankArenaIdeas(
       replyTo: null,
     },
     {
-      id: 'bob:two',
-      author: 'bob',
+      id: graphIds.two,
+      author: graphIds.bob,
       preview: 'Connections in context',
       kind: 'long',
       indexedAt: 2000,
       tags: 8,
       replies: 2,
       reposts: 1,
-      replyTo: 'alice:one',
+      replyTo: graphIds.one,
     },
     {
-      id: 'alice:three',
-      author: 'alice',
+      id: graphIds.three,
+      author: graphIds.alice,
       preview: 'A different perspective',
       kind: 'image',
       indexedAt: 3000,
@@ -202,39 +233,54 @@ describe('Arena graph', () => {
           ref={ref}
           nodeDepth
           positions={fixturePositions([
-            ['user:alice', -160, 0],
-            ['user:bob', 160, 0],
-            ['user:carol', 0, -180],
+            [`user:${graphIds.alice}`, -160, 0],
+            [`user:${graphIds.bob}`, 160, 0],
+            [`user:${graphIds.carol}`, 0, -180],
             ['tag:design', 0, 180],
           ])}
           nodes={[
-            ...['alice', 'bob', 'carol'].map((id) => ({
+            ...[graphIds.alice, graphIds.bob, graphIds.carol].map((id) => ({
               kind: 'user' as const,
               id: `user:${id}`,
               pubky: id,
-              name: `${id} Example`,
+              name: `${graphIds.names[id] ?? id} Example`,
               image: null,
             })),
             { kind: 'tag', id: 'tag:design', label: 'design', count: 2 },
           ]}
           edges={[
-            { source: 'user:alice', target: 'user:bob', type: 'FRIEND' },
-            { source: 'tag:design', target: 'user:alice', type: 'TAGGED' },
-            { source: 'tag:design', target: 'user:carol', type: 'TAGGED' },
+            { source: `user:${graphIds.alice}`, target: `user:${graphIds.bob}`, type: 'FRIEND' },
+            { source: 'tag:design', target: `user:${graphIds.alice}`, type: 'TAGGED' },
+            { source: 'tag:design', target: `user:${graphIds.carol}`, type: 'TAGGED' },
           ]}
           annotations={
             new Map(
-              ['alice', 'bob', 'carol'].map((id, index) => [
+              [graphIds.alice, graphIds.bob, graphIds.carol].map((id, index) => [
                 `user:${id}`,
-                { rank: index + 1, title: `${id} Example`, metric: `${90 - index * 20} followers` },
+                {
+                  rank: index + 1,
+                  title: `${graphIds.names[id] ?? id} Example`,
+                  metric: `${90 - index * 20} followers`,
+                },
               ]),
             )
           }
           focusId={null}
           selectedId={null}
           relationships={new Map()}
-          opacityTiers={new Map(['user:alice', 'user:bob', 'user:carol', 'tag:design'].map((id) => [id, 'center']))}
-          sizeTiers={new Map(['user:alice', 'user:bob', 'user:carol'].map((id) => [id, 'center']))}
+          opacityTiers={
+            new Map(
+              [`user:${graphIds.alice}`, `user:${graphIds.bob}`, `user:${graphIds.carol}`, 'tag:design'].map((id) => [
+                id,
+                'center',
+              ]),
+            )
+          }
+          sizeTiers={
+            new Map(
+              [`user:${graphIds.alice}`, `user:${graphIds.bob}`, `user:${graphIds.carol}`].map((id) => [id, 'center']),
+            )
+          }
           spotlight={null}
           pathIds={null}
           communities={null}
@@ -264,7 +310,7 @@ describe('Arena graph', () => {
       )
       .toBe(true);
     const linePixels = () => {
-      const point = ref.current!.screenMidpointOf('user:alice', 'user:bob')!;
+      const point = ref.current!.screenMidpointOf(`user:${graphIds.alice}`, `user:${graphIds.bob}`)!;
       const rect = canvas.getBoundingClientRect();
       const x = Math.round((point.x * canvas.width) / rect.width);
       const y = Math.round((point.y * canvas.height) / rect.height);
@@ -283,8 +329,10 @@ describe('Arena graph', () => {
         ? 'chromium'
         : 'webkit';
     await page.screenshot({ path: `../../../../.vitest-attachments/arena-friendships-${width}-${browser}.png` });
-    await userEvent.hover(page.elementLocator(canvas), { position: ref.current!.screenPositionOf('user:alice')! });
-    await expect.poll(() => ref.current?.hoveredId()).toBe('user:alice');
+    await userEvent.hover(page.elementLocator(canvas), {
+      position: ref.current!.screenPositionOf(`user:${graphIds.alice}`)!,
+    });
+    await expect.poll(() => ref.current?.hoveredId()).toBe(`user:${graphIds.alice}`);
     await expect.poll(() => linePixels().reduce((sum, alpha) => sum + alpha, 0)).toBeGreaterThan(restingSum * 1.5);
     await page.screenshot({ path: `../../../../.vitest-attachments/arena-friendships-hover-${width}-${browser}.png` });
     await userEvent.hover(page.elementLocator(canvas), { position: { x: 5, y: 5 } });
@@ -321,8 +369,8 @@ describe('Arena graph', () => {
       ];
       const contenders = rankArenaIdeas(
         titles.map((preview, index) => ({
-          id: `writer${index}:post`,
-          author: `writer${index}`,
+          id: `${graphIds.writers[index]}:0035QZPT4QG00`,
+          author: graphIds.writers[index],
           preview,
           kind: 'short',
           indexedAt: 1000,
@@ -397,7 +445,7 @@ describe('Arena graph', () => {
         tagged_count: metric === 'gems' ? 2 : 14 - index,
         ...(metric === 'gems' ? { score: 18 - index * 4 } : {}),
         taggers_count: 1,
-        taggers_id: ['alice'],
+        taggers_id: [graphIds.alice],
       }));
       await renderForVRT(
         <div className="p-6">
@@ -408,7 +456,7 @@ describe('Arena graph', () => {
               ['tag:pubky', -210, -120],
               ['tag:self-custody', 190, -120],
               ['tag:ai', 0, 140],
-              ['user:alice', 0, 0],
+              [`user:${graphIds.alice}`, 0, 0],
             ])}
             topic={null}
             onSelect={vi.fn()}
@@ -460,7 +508,7 @@ describe('Arena graph', () => {
       const clicked = vi.fn();
       const positions = fixturePositions([
         ['tag:pubky', -180, 0],
-        ['user:alice', 180, 0],
+        [`user:${graphIds.alice}`, 180, 0],
         ['tag:other', 0, -160],
       ]);
       await renderForVRT(
@@ -468,14 +516,16 @@ describe('Arena graph', () => {
           <SocialGraph
             ref={ref}
             nodeDepth={nodeDepth}
-            annotations={new Map([['user:alice', { rank: 6, title: 'Alice Example', metric: '100 followers' }]])}
+            annotations={
+              new Map([[`user:${graphIds.alice}`, { rank: 6, title: 'Alice Example', metric: '100 followers' }]])
+            }
             positions={positions}
             nodes={[
               { kind: 'tag', id: 'tag:pubky', label: 'pubky', count: 12 },
-              { kind: 'user', id: 'user:alice', pubky: 'alice', name: 'Alice', image: null },
+              { kind: 'user', id: `user:${graphIds.alice}`, pubky: graphIds.alice, name: 'Alice', image: null },
               { kind: 'tag', id: 'tag:other', label: 'Other topic', count: 3 },
             ]}
-            edges={[{ source: 'tag:pubky', target: 'user:alice', type: 'TAGGED', label: 'pubky' }]}
+            edges={[{ source: 'tag:pubky', target: `user:${graphIds.alice}`, type: 'TAGGED', label: 'pubky' }]}
             focusId={null}
             selectedId={null}
             relationships={new Map()}
@@ -537,13 +587,13 @@ describe('Arena graph', () => {
         .toBe('tag:pubky');
       if (nodeDepth) {
         await expect.poll(() => sampleAlpha('tag:other')).toBeLessThan(originalAlpha * 0.75);
-        await expect.poll(() => sampleAlpha('user:alice')).toBeGreaterThan(240);
+        await expect.poll(() => sampleAlpha(`user:${graphIds.alice}`)).toBeGreaterThan(240);
         await userEvent.hover(canvas, { position: { x: 10, y: 10 } });
         await expect.poll(() => sampleAlpha('tag:other')).toBeGreaterThanOrEqual(originalAlpha - 2);
         // Hover growth and dimming must leave no old text, chip or avatar pixels.
         await expect.poll(() => document.querySelector('canvas')!.toDataURL() === restingFrame).toBe(true);
-        await userEvent.hover(canvas, { position: ref.current!.screenPositionOf('user:alice')! });
-        await expect.poll(() => ref.current?.hoveredId()).toBe('user:alice');
+        await userEvent.hover(canvas, { position: ref.current!.screenPositionOf(`user:${graphIds.alice}`)! });
+        await expect.poll(() => ref.current?.hoveredId()).toBe(`user:${graphIds.alice}`);
         await expect.poll(() => sampleAlpha('tag:other')).toBeLessThan(originalAlpha * 0.75);
         await userEvent.hover(canvas, { position: { x: 10, y: 10 } });
         await expect.poll(() => document.querySelector('canvas')!.toDataURL() === restingFrame).toBe(true);
@@ -579,17 +629,17 @@ describe('Arena graph', () => {
         <ArenaPostGraph
           ideas={ideas}
           positions={fixturePositions([
-            ['post:alice:one', -230, 0],
-            ['post:bob:two', 230, 40],
-            ['post:alice:three', -60, 170],
-            ['user:alice', -200, -160],
-            ['user:bob', 230, -170],
+            [`post:${graphIds.one}`, -230, 0],
+            [`post:${graphIds.two}`, 230, 40],
+            [`post:${graphIds.three}`, -60, 170],
+            [`user:${graphIds.alice}`, -200, -160],
+            [`user:${graphIds.bob}`, 230, -170],
             ['tag:pubky', 0, -90],
             ['tag:design', 30, 50],
           ])}
           metric="popular"
           topic="pubky"
-          selectedId="alice:one"
+          selectedId={graphIds.one}
           onSelect={vi.fn()}
           onTopic={vi.fn()}
         />
@@ -613,9 +663,9 @@ describe('Arena graph', () => {
     { metric: 'gems' as const, width: 390 },
   ])('renders $metric people with contextual tags and counts at $width', async ({ metric, width }) => {
     profileFixture.followers = metric === 'gems' ? 9 : 90;
-    const users = ['alice', 'bob', 'carol'].map((id, index) => ({
+    const users = [graphIds.alice, graphIds.bob, graphIds.carol].map((id, index) => ({
       id,
-      name: id,
+      name: graphIds.names[id] ?? id,
       bio: '',
       image: null,
       avatarUrl: null,
@@ -628,14 +678,14 @@ describe('Arena graph', () => {
         <ArenaPeopleGraph
           users={users}
           positions={fixturePositions([
-            ['user:alice', 230, 20],
-            ['user:bob', -230, 20],
-            ['user:carol', -40, -170],
+            [`user:${graphIds.alice}`, 230, 20],
+            [`user:${graphIds.bob}`, -230, 20],
+            [`user:${graphIds.carol}`, -40, -170],
             ['tag:design', 0, 20],
           ])}
           metric={metric}
           topic={null}
-          selectedId="alice"
+          selectedId={graphIds.alice}
           onSelect={vi.fn()}
           onTopic={vi.fn()}
         />
@@ -667,11 +717,11 @@ it('shows image entries as 16:9 thumbnails in Top 10 and opens their details', a
         <ArenaPostGraph
           ideas={ideas}
           positions={fixturePositions([
-            ['post:alice:one', -230, 0],
-            ['post:bob:two', 230, 40],
-            ['post:alice:three', -60, 170],
-            ['user:alice', -200, -160],
-            ['user:bob', 230, -170],
+            [`post:${graphIds.one}`, -230, 0],
+            [`post:${graphIds.two}`, 230, 40],
+            [`post:${graphIds.three}`, -60, 170],
+            [`user:${graphIds.alice}`, -200, -160],
+            [`user:${graphIds.bob}`, 230, -170],
             ['tag:pubky', 0, -90],
             ['tag:design', 30, 50],
           ])}

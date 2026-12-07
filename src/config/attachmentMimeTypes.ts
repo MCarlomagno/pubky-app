@@ -1,34 +1,12 @@
-/**
- * The pubky-app-specs 0.8 MIME table, kept SDK-free for the guest landing bundle.
- * posts.test.ts checks parity with getValidMimeTypes() whenever the package changes.
- */
-export const POST_SUPPORTED_ATTACHMENT_MIME_TYPES: string[] = [
-  'application/javascript',
-  'application/json',
-  'application/octet-stream',
-  'application/pdf',
-  'application/x-www-form-urlencoded',
-  'application/xml',
-  'application/zip',
-  'audio/mpeg',
-  'audio/wav',
-  'image/gif',
-  'image/jpeg',
-  'image/png',
-  'image/svg+xml',
-  'image/webp',
-  'multipart/form-data',
-  'text/css',
-  'text/html',
-  'text/plain',
-  'text/xml',
-  'video/mp4',
-  'video/mpeg',
-];
+import { validMimeTypes } from 'pubky-social-specs';
 
-export const ARTICLE_SUPPORTED_ATTACHMENT_MIME_TYPES = POST_SUPPORTED_ATTACHMENT_MIME_TYPES.filter((mime) =>
-  mime.startsWith('image/'),
-);
+/**
+ * Supported MIME types for file attachments: the pubky-social-specs table minus `text/csv`, which the
+ * spec allows but the app defers (follow-up in `docs/migrations/social-v1.md`), so the list is the 0.x one.
+ */
+export const POST_SUPPORTED_ATTACHMENT_MIME_TYPES: string[] = validMimeTypes.filter((mime) => mime !== 'text/csv');
+
+export const ARTICLE_SUPPORTED_ATTACHMENT_MIME_TYPES: string[] = validMimeTypes.filter((t) => t.startsWith('image/'));
 
 /** File input accept attribute string for supported attachment types */
 export const POST_ATTACHMENT_ACCEPT_STRING = POST_SUPPORTED_ATTACHMENT_MIME_TYPES.join(',');

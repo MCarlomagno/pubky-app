@@ -1,6 +1,6 @@
 import { unstable_cache } from 'next/cache';
 import { z } from 'zod';
-import { getNexusUrl, NEXUS_STREAM_MAX_LIMIT } from '@/config/nexus';
+import { getNexusUrl, NEXUS_API_VERSION, NEXUS_STREAM_MAX_LIMIT } from '@/config/nexus';
 import {
   ARENA_SNAPSHOT_VERSION,
   type ArenaSnapshot,
@@ -14,6 +14,7 @@ import { Err } from '@/libs/error/error.factories';
 import { httpResponseToError, safeFetch } from '@/libs/error/error.http';
 import { ErrorService } from '@/libs/error/error.types';
 import { buildCompositeId, parseCompositeId } from '@/models/models.utils';
+import { toLocalPostKindFromNexus } from '@/pipes/post/post.kind';
 import { readResponseBody } from '@/services/nextjs/nextjs.utils';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
 import { resolveArenaPostTaggers } from './taggers';
@@ -143,7 +144,7 @@ export async function scanArenaSnapshot(
                 start: String(cursor),
                 end: String(start),
               });
-              const page = keyPage.safeParse(await request(`v0/stream/posts/keys?${params}`));
+              const page = keyPage.safeParse(await request(`${NEXUS_API_VERSION}/stream/posts/keys?${params}`));
               if (!page.success) {
                 idea.repliers = null;
                 break;
@@ -182,12 +183,12 @@ export async function scanArenaSnapshot(
     });
     if (scope) params.set('observer_id', scope.observerId);
     if (topic) params.set('tags', topic);
-    const parsedKeys = keyPage.safeParse(await request(`v0/stream/posts/keys?${params}`));
+    const parsedKeys = keyPage.safeParse(await request(`${NEXUS_API_VERSION}/stream/posts/keys?${params}`));
     if (!parsedKeys.success) throw incomplete();
     const keys = parsedKeys.data;
     if (keys.post_keys.length === 0) return completeSnapshot();
     const parsedPosts = postPage.safeParse(
-      await request('v0/stream/posts/by_ids', {
+      await request(`${NEXUS_API_VERSION}/stream/posts/by_ids`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ post_ids: keys.post_keys, include_attachment_metadata: false }),
@@ -207,7 +208,7 @@ export async function scanArenaSnapshot(
       ideas.set(id, {
         id,
         author: details.author,
-        kind: details.kind,
+        kind: toLocalPostKindFromNexus(details.kind),
         lock: details.lock ?? null,
         indexedAt: details.indexed_at,
         tags: counts.unique_tags,

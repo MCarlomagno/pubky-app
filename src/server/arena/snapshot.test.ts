@@ -66,6 +66,19 @@ describe('Arena weekly server snapshot', () => {
     }
   });
 
+  it('reads the current Nexus API and normalizes stored post kinds for Arena', async () => {
+    const fetch = responses({ post_keys: ['author:note', 'author:article'], last_post_score: now - 10 }, [
+      post('note', { kind: 'note' }),
+      post('article', { kind: 'article' }),
+    ]);
+    const result = await scanArenaSnapshot('https://nexus.example', now);
+    expect(result.ideas.map(({ kind }) => kind)).toEqual(['short', 'long']);
+    expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      '/v1/stream/posts/keys',
+      '/v1/stream/posts/by_ids',
+    ]);
+  });
+
   it('attributes authored reposts from existing hydration without extra requests', async () => {
     const fetch = responses(
       { post_keys: ['author:original', 'author:repost', 'author:quote', 'author:unknown'], last_post_score: now - 10 },
