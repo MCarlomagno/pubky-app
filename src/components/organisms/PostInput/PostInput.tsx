@@ -91,13 +91,16 @@ export function PostInput({
   expanded = false,
   onContentChange,
   onArticleModeChange,
+  hideFullscreenToggle = false,
   onLockModeChange,
+  onSubmittingChange,
   editContent,
   editIsArticle,
   editAttachments,
   editLock,
   autoFocusTextarea = false,
   initialContent,
+  initialTag,
   initialAttachments,
   layoutOverride,
 }: PostInputProps) {
@@ -391,7 +394,7 @@ export function PostInput({
         } catch {
           // Malformed composite id — no reference can resolve to an author-owned file
         }
-        // What each `attachment:{n}` names depends on the stored shape (ADR-0023, ADR-0027)
+        // Each `attachment:{n}` names the attachment at that slot, as stored (ADR-0023, ADR-0027)
         const { slots } = resolveArticleCover({ content: editSeed.content ?? '', attachments: editSeed.attachments });
         const deserialized = deserializeArticleBody({
           body: parsed.body,
@@ -427,6 +430,7 @@ export function PostInput({
 
   // Pre-fill content from share target or other external sources
   useEffect(() => {
+    if (initialTag && variant === POST_INPUT_VARIANT.POST) setTags([initialTag]);
     if (initialContent && !isEdit) {
       setContent(initialContent);
     }
@@ -451,6 +455,10 @@ export function PostInput({
   useEffect(() => {
     onLockModeChange?.(isLockEnabled);
   }, [isLockEnabled, onLockModeChange]);
+
+  useEffect(() => {
+    onSubmittingChange?.(isSubmitting || isPublishingLock);
+  }, [isSubmitting, isPublishingLock, onSubmittingChange]);
 
   // Phones have a Title tab of their own; wider viewports keep the title with the body.
   const articleTab = useArticleComposerTab({ isArticle, isMobile, coverCount: attachments.length });
@@ -835,7 +843,7 @@ export function PostInput({
                           ) : undefined
                         }
                         fullscreen={
-                          isArticle && isFullscreenSupported
+                          isArticle && isFullscreenSupported && !hideFullscreenToggle
                             ? { isFullscreen, onToggle: () => void toggleFullscreen() }
                             : undefined
                         }

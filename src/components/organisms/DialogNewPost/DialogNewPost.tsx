@@ -6,12 +6,15 @@ import { Container } from '@/atoms/Container/Container';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/atoms/Dialog/Dialog';
 import { useConfirmableDialog } from '@/hooks/useConfirmableDialog/useConfirmableDialog';
 import { DialogConfirmDiscard } from '@/molecules/DialogConfirmDiscard/DialogConfirmDiscard';
+import { DialogFullscreenToggle } from '@/molecules/DialogFullscreenToggle/DialogFullscreenToggle';
 import { POST_INPUT_VARIANT } from '@/organisms/PostInput/PostInput.constants';
 import { PostInput } from '../PostInput/PostInput';
 
 interface DialogNewPostProps {
   open: boolean;
   onOpenChangeAction: (open: boolean) => void;
+  /** Optional suggestion in the regular tag row. */
+  initialTag?: string;
   /**
    * Optional side effect run after a post is created, before the dialog closes.
    * Receives the new post's composite id. Used by the FAB to save the post to a
@@ -20,10 +23,11 @@ interface DialogNewPostProps {
   onPostCreated?: (createdPostId: string) => void | Promise<void>;
 }
 
-export function DialogNewPost({ open, onOpenChangeAction, onPostCreated }: DialogNewPostProps) {
+export function DialogNewPost({ open, onOpenChangeAction, onPostCreated, initialTag }: DialogNewPostProps) {
   const ui = useTranslations('DialogNewPost');
   const [isArticle, setIsArticle] = useState(false);
   const [isLockEnabled, setIsLockEnabled] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   // A locked post is never an article, so the lock title wins.
   let title = ui('newPost');
   if (isLockEnabled) {
@@ -47,7 +51,7 @@ export function DialogNewPost({ open, onOpenChangeAction, onPostCreated }: Dialo
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       {/* Articles get a wider dialog so the editor toolbar fits on one row on large displays */}
-      <DialogContent avoidKeyboard className={isArticle ? 'w-4xl' : 'w-3xl'} hiddenTitle={title}>
+      <DialogContent avoidKeyboard className={isArticle ? 'w-4xl' : 'w-3xl'}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">{ui('titleDialog', { title: String(title) })}</DialogDescription>
@@ -59,12 +63,24 @@ export function DialogNewPost({ open, onOpenChangeAction, onPostCreated }: Dialo
             variant={POST_INPUT_VARIANT.POST}
             onSuccess={handlePostSuccess}
             expanded={true}
-            onContentChange={handleContentChange}
+            initialTag={initialTag}
+            autoFocusTextarea={Boolean(initialTag)}
+            onContentChange={(content, tags, ...rest) =>
+              handleContentChange(
+                content,
+                initialTag && tags.length === 1 && tags[0] === initialTag ? [] : tags,
+                ...rest,
+              )
+            }
             onArticleModeChange={setIsArticle}
+            hideFullscreenToggle
             onLockModeChange={setIsLockEnabled}
+            onSubmittingChange={setIsSubmitting}
             layoutOverride="inline"
           />
         </Container>
+        {/* After the composer so it never takes the dialog's initial focus */}
+        <DialogFullscreenToggle enabled={isArticle} disabled={isSubmitting} />
         {/* Nested inside parent dialog to avoid mobile touch event issues with sibling portals */}
         <DialogConfirmDiscard
           open={showConfirmDialog}

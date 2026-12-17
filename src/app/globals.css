@@ -75,6 +75,8 @@ body:has([data-slot='shop-route']) {
   --color-card: var(--card);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-pubky-homeserver: var(--pubky-homeserver);
+  --color-pubky-backup: var(--pubky-backup);
   --color-glass: var(--glass);
   --color-glass-hover: var(--glass-hover);
   --color-glass-strong: var(--glass-strong);
@@ -171,6 +173,8 @@ body:has([data-slot='shop-route']) {
   --sidebar-border: oklch(0.311 0.007 285.98);
   --sidebar-ring: oklch(0.472 0.007 274.863);
   --brand: oklch(0.928 0.23 123.978);
+  --pubky-homeserver: #00d4ff;
+  --pubky-backup: #b000ff;
   /** Text and icons on solid brand fills. */
   --brand-foreground: var(--primary-foreground);
   /**
@@ -258,6 +262,16 @@ body:has([data-slot='shop-route']) {
    * - Applied: Settings ContentLayout mobile top padding
    */
   --settings-mobile-chrome-height: calc(var(--header-height-settings) + var(--mobile-tab-bar-height));
+
+  /**
+   * Mobile feed bars height (compact header + feed tab strip + the strip's fade)
+   * - Matches --header-height-settings + FeedNavigation tab `min-h-12` +
+   *   `.mobile-menu-gradient-fade` `h-6` (144px); JS twin LAYOUT_DIMENSIONS.MOBILE_FEED_BARS_HEIGHT
+   * - Applied: MobileHeader and FeedNavigation slide up by this same distance on
+   *   scroll down, so they move as one unit and the fade leaves the screen too
+   * - Responsive: Mobile only (below lg)
+   */
+  --mobile-feed-bars-height: calc(var(--header-height-settings) + var(--spacing) * 12 + var(--spacing) * 6);
 
   /**
    * Main content header offset

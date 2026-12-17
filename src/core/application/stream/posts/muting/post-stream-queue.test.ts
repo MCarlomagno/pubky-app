@@ -43,6 +43,20 @@ describe('PostStreamQueue', () => {
     expect((await queue.collect(streamId, { ...params, includeMuted: true })).posts).toEqual(['a:one']);
   });
 
+  it('returns posts displaced by own posts only to the same mute mode', async () => {
+    queue.prepend(streamId, ['regular'], BASE_TIMESTAMP);
+    queue.prepend(streamId, ['arena'], BASE_TIMESTAMP, true);
+    const params = {
+      limit: 1,
+      cursor: BASE_TIMESTAMP,
+      filter: (ids: string[]) => ids,
+      fetch: vi.fn(),
+    };
+    expect((await queue.collect(streamId, { ...params, includeMuted: true })).posts).toEqual(['arena']);
+    expect((await queue.collect(streamId, params)).posts).toEqual(['regular']);
+    expect(params.fetch).not.toHaveBeenCalled();
+  });
+
   describe('Basic operations', () => {
     it('should save and retrieve queue entries', () => {
       queue['save'](streamId, ['post1', 'post2'], BASE_TIMESTAMP);
@@ -59,6 +73,40 @@ describe('PostStreamQueue', () => {
 
       expect(queue.get(streamId)).toBeUndefined();
     });
+
+    it.each(['buffer', 'backend'] as const)(
+      'keeps the replacement queue when a %s read finishes after reset',
+      async (source) => {
+        const filtering = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        if (source === 'buffer') queue.prepend(streamId, ['old'], BASE_TIMESTAMP);
+        const oldPage = queue.withPage(streamId, (isCurrent) =>
+          queue.collect(streamId, {
+            cursor: BASE_TIMESTAMP,
+            limit: 1,
+            isCurrent,
+            filter: async (posts) => {
+              filtering.resolve();
+              await resume.promise;
+              return posts;
+            },
+            fetch: async () => ({
+              nextPageIds: ['old', 'overflow'],
+              cacheMissPostIds: [],
+              nextCursor: 1,
+              reachedEnd: true,
+            }),
+          }),
+        );
+        await filtering.promise;
+        queue.remove(streamId);
+        queue.prepend(streamId, ['new'], 42);
+        resume.resolve();
+
+        expect((await oldPage).posts).toEqual([]);
+        expect(queue.get(streamId)).toEqual({ posts: ['new'], cursor: 42 });
+      },
+    );
 
     it('should clear all entries', () => {
       queue['save'](streamId, ['post1'], BASE_TIMESTAMP);

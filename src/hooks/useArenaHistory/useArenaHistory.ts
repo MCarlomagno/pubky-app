@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent } from 'react';
 import { APP_ROUTES } from '@/app/routes';
 import { normalizeArenaFilters } from '@/libs/arena/filters';
 import { ARENA_PEOPLE } from '@/libs/arena/people';
+import { getArenaTab } from '@/libs/arena/url';
 import type { ReachType } from '@/stores/home/home.types';
 import { CONTENT, REACH } from '@/stores/home/home.types';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
@@ -59,8 +60,9 @@ export function useArenaHistory(
 ) {
   const restoreLocation = useEffectEvent(() => {
     if (window.location.pathname !== APP_ROUTES.ARENA) return;
-    const tab = new URLSearchParams(window.location.search).get('tab');
-    if (tab === 'dashboard' || tab === 'awards') return;
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.has('tab') ? getArenaTab(params) : null;
+    if (tab && tab !== 'arena' && tab !== 'graph') return;
     const next: ArenaHistoryState | null = window.history.state?.arenaState ?? readUrl(state);
     if (next) {
       const normalized = normalizeArenaFilters({

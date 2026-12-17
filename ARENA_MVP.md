@@ -12,6 +12,15 @@ Below 640px, Arena always uses the single-column grid and hides the view selecto
 
 The implementation reuses the existing Pubky shell, filters, `PostTag`, `PostMain`, `QuickReply`, stores, Nexus services, and post streams. It adds no package or backend dependency. “How ranking works” discloses the topic scope, candidate loading, scoring, reply behavior, and cached-count limits in the interface.
 
+## Monthly challenges in v0.5
+
+The Leaderboard invitation and Challenges tab (`/arena?tab=challenges`) read the same [public content file](src/libs/arena/prizes.ts). Edit that file in GitHub and ship the update through the usual release process. The initial freedom of expression example has no funded prize.
+
+1. **Prepare the round.** Set `monthlyPrize` to `null` to show just the archive. A challenge with `brief: null` uses sample content without a preview label. Clear it before a public release. Its composer still publishes ordinary public posts. The preview links to real posts while the archive is empty. The winner selections and amounts are illustrative. For a funded round, confirm the sponsor and approved rules first. Enter the tag without `#`, the whole number of bitcoin base units (50000 displays as ₿50,000) and the opening and closing times in UTC. The heading uses the opening month. Fill in the brief, including eligibility, judges, criteria and a rules link covering the deadline, contact channel, payout timing and any verification.
+2. **Review the topic.** The app opens the regular composer with a removable theme tag. There is no separate entry record. Review eligible public posts made during the round, including posts made outside Arena. Other people can add tags. Confirm dates, authorship and eligibility manually. The topic feed is a discovery tool and can include older posts. Save the shortlist privately before the month rolls over.
+3. **Contact the author.** Use a private channel they list or reply from the official profile asking them to get in touch via the published channel. Replies are public. Confirm account control, eligibility, acceptance and permission to publish the result privately. Arrange payment directly with the sponsor. Arena sends no private notification and handles no funds.
+4. **Publish the result.** Only add winners who consent to being featured. Prepend the month (`YYYY-MM`), tag, amount, display name, post title, composite post ID (`author:postId`) and a short reason to `pastWinners`. Set `winner.imageAlt` to describe an approved photo or article cover. Arena loads the image from the original post. Keep private results, personal contact data, payment addresses and verification records out of Git. Replace or clear the current round in the same update.
+
 ## Local state
 
 - Branch: `vibe/arena-mvp`

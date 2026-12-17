@@ -2,7 +2,8 @@
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { LayoutDashboard, Orbit, Trophy, Waypoints } from 'lucide-react';
+import { Gift, LayoutDashboard, Orbit, Trophy, Waypoints } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Badge } from '@/atoms/Badge/Badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/atoms/Tabs/Tabs';
 import { useAwardNotificationCount } from '@/hooks/useAwards/useAwards';
@@ -18,15 +19,20 @@ import styles from '@/organisms/Arena/Arena.module.css';
 import { ArenaDashboard } from '@/organisms/Arena/ArenaDashboard';
 import { ArenaDashboardTagPicker } from '@/organisms/Arena/ArenaDashboardTagPicker';
 import { ArenaMobileFilters } from '@/organisms/Arena/ArenaMobileFilters';
+import { ArenaPrizeBanner, ArenaPrizes } from '@/organisms/Arena/ArenaPrizes';
 import { ARENA_REACH_MENU_OPTIONS, ArenaReachPicker } from '@/organisms/Arena/ArenaReachPicker';
 import { ArenaResetButton } from '@/organisms/Arena/ArenaResetButton';
 import type { ArenaPostCoverage } from '@/organisms/Arena/ArenaSummaryCards';
 import { ArenaTimeframePicker } from '@/organisms/Arena/ArenaTimeframePicker';
 import { AwardsPage } from '@/organisms/Awards/AwardsPage';
 import { ContentLayout } from '@/organisms/ContentLayout/ContentLayout';
+import { selectDisplayUserPubky } from '@/stores/auth/auth.selectors';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { REACH } from '@/stores/home/home.types';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
+
+const tabClassName =
+  'min-w-max flex-auto flex-col gap-1 px-1.5 py-2 focus-visible:ring-0 sm:flex-none sm:flex-row sm:gap-2 sm:px-4 sm:py-3.5';
 
 export function Hot() {
   return (
@@ -37,9 +43,15 @@ export function Hot() {
 }
 
 function HotContent() {
+  const challenges = useTranslations('ArenaPrizes');
   const searchParams = useSearchParams();
   const router = useRouter();
   const tab = getArenaTab(searchParams);
+  useEffect(() => {
+    if (searchParams.get('tab') === 'prizes') {
+      router.replace(getArenaTabUrl('challenges', searchParams), { scroll: false });
+    }
+  }, [router, searchParams]);
   const showControls = tab === 'arena' || tab === 'graph';
   const hasMobileFilters = tab === 'dashboard' || showControls;
   const requestedTopic = canonicalizeTagLabel(searchParams.get('tag') ?? '');
@@ -47,7 +59,7 @@ function HotContent() {
   const leaderboardTimeframes = getArenaSnapshotTimeframes(leaderboardTopic);
   const leaderboardTimeframe =
     leaderboardTimeframes.find((value) => value === searchParams.get('timeframe')) ?? TIMEFRAME.THIS_MONTH;
-  const currentUserPubky = useAuthStore((state) => state.currentUserPubky);
+  const currentUserPubky = useAuthStore(selectDisplayUserPubky);
   const { requireAuth } = useRequireAuth();
   const leaderboardReach = currentUserPubky
     ? (ARENA_REACH_OPTIONS.find(({ value }) => value === searchParams.get('reach'))?.value ?? REACH.FRIENDS)
@@ -168,37 +180,47 @@ function HotContent() {
         >
           <div
             data-arena-navigation
-            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 sm:flex-nowrap"
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 xl:flex-nowrap"
           >
             <TabsList
               ref={tabsRef}
               aria-label="Arena views"
-              className="w-max max-w-full shrink-0 overflow-x-auto motion-safe:scroll-smooth"
+              className="w-full max-w-full shrink-0 overflow-x-auto motion-safe:scroll-smooth sm:w-max"
             >
-              <TabsTrigger value="dashboard" className="flex-none px-4 focus-visible:ring-0">
+              <TabsTrigger value="dashboard" className={tabClassName}>
                 <LayoutDashboard aria-hidden="true" />
                 Leaderboard
               </TabsTrigger>
-              <TabsTrigger value="arena" className="flex-none px-4 focus-visible:ring-0">
+              <TabsTrigger value="arena" className={tabClassName}>
                 <Orbit aria-hidden="true" />
                 Arena
               </TabsTrigger>
-              <TabsTrigger value="graph" className="flex-none px-4 focus-visible:ring-0">
+              <TabsTrigger value="graph" className={tabClassName}>
                 <Waypoints aria-hidden="true" />
                 Graph
               </TabsTrigger>
-              <TabsTrigger value="awards" className="flex-none px-4 focus-visible:ring-0">
-                <Trophy aria-hidden="true" />
-                Awards
-                {newAwards > 0 && (
-                  <Badge
-                    variant="secondary"
-                    aria-label={`${newAwards} new awards`}
-                    className="rounded-full bg-brand text-brand-foreground"
-                  >
-                    {newAwards > 99 ? '99+' : newAwards}
-                  </Badge>
-                )}
+              <TabsTrigger value="awards" className={tabClassName} title={showControls ? 'Awards' : undefined}>
+                <span className="relative flex items-center gap-2 sm:contents">
+                  <Trophy aria-hidden="true" />
+                  {newAwards > 0 && (
+                    <Badge
+                      variant="secondary"
+                      aria-label={`${newAwards} new awards`}
+                      className="rounded-full bg-brand text-brand-foreground max-sm:absolute max-sm:-top-1 max-sm:left-4 max-sm:px-1 max-sm:text-xs sm:order-last"
+                    >
+                      {newAwards > 99 ? '99+' : newAwards}
+                    </Badge>
+                  )}
+                </span>
+                <span className={showControls ? 'sr-only' : undefined}>Awards</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="challenges"
+                className={tabClassName}
+                title={showControls ? challenges('tab') : undefined}
+              >
+                <Gift aria-hidden="true" />
+                <span className={showControls ? 'sr-only' : undefined}>{challenges('tab')}</span>
               </TabsTrigger>
             </TabsList>
             {tab === 'dashboard' && !isPhone && leaderboardFilters}
@@ -209,6 +231,7 @@ function HotContent() {
             />
           </div>
           <TabsContent value="dashboard" inert={isPhone && mobileFiltersOpen}>
+            <ArenaPrizeBanner href={getArenaTabUrl('challenges', searchParams)} />
             <ArenaDashboard
               key={JSON.stringify([currentUserPubky, leaderboardReach, leaderboardTimeframe, leaderboardTopic])}
               timeframe={leaderboardTimeframe}
@@ -231,6 +254,9 @@ function HotContent() {
           </TabsContent>
           <TabsContent value="awards" className="pt-6">
             <AwardsPage controlsTarget={isMobile ? undefined : controlsTarget} />
+          </TabsContent>
+          <TabsContent value="challenges">
+            <ArenaPrizes />
           </TabsContent>
         </Tabs>
       </ContentLayout>

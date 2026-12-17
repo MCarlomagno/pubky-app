@@ -69,7 +69,8 @@ Controller naming encodes IO: `fetch*` network only, `get*` local only, `getMany
   test enforced); the social v1 migrator port (`migrateToSocialV1`) owns its own transport retries and is the one
   documented second retry policy (ADR-0026). A write built from a read of the same data passes the
   `HomeserverService.createWriteFence()` fence inside `retryHomeserverWriteAfterReread(fence, …)`: it makes one attempt,
-  every retry runs the read again, and no later pass outlives the session. `docs/error-handling.md`
+  every retry runs the read again, and no later pass outlives the session. This fenced loop also retries an unanswered
+  homeserver SDK request classified as a connection failure. `docs/error-handling.md`
 - Composite post ids `author:postId` via `buildCompositeId` / `parseCompositeId`; `buildCompositeIdFromPubkyUri` reads
   one from either spelling of a post reference or a version path. `docs/data-patterns.md`
 - Data model: `pubky-social-specs` builds, decodes and encodes every homeserver object; the app PUTs `built.body`
@@ -84,7 +85,7 @@ Controller naming encodes IO: `fetch*` network only, `get*` local only, `getMany
   listed). `docs/data-patterns.md`, `docs/migrations/social-v1.md`, ADR-0027/0028
 - Article bodies embed every media kind as `![alt](attachment:{n})`; the kind comes from file metadata, never the
   markdown; the cover is the envelope `cover_image` and stays image-only; every reader goes through
-  `resolveArticleCover` (rules A, A′ for a migrated article, B for a 0.x one). `docs/data-patterns.md`, ADR-0023
+  `resolveArticleCover` (rule A for an envelope cover, B for a 0.x article). `docs/data-patterns.md`, ADR-0023
 - Migration gate: every restore and sign-in passes `SocialMigrationController.ensureMigrated` before the session
   enters the auth store (`restoreStatus` `social-migration`, `AuthStatus.NEEDS_SOCIAL_MIGRATION`, route `/migration`);
   a new route, coordinator or provider respects that status, and no code path needs an epoch check because every

@@ -65,10 +65,10 @@ describe('Arena history', () => {
     expect(restore).not.toHaveBeenCalled();
   });
 
-  it('does not rewrite Leaderboard or Awards when navigating back out of exploration', () => {
+  it('does not rewrite other tabs when navigating back out of exploration', () => {
     const restore = vi.fn();
     renderHook(() => useArenaHistory(initial, restore, (state) => state.reach));
-    for (const tab of ['dashboard', 'awards']) {
+    for (const tab of ['dashboard', 'awards', 'challenges', 'prizes']) {
       window.history.replaceState({ arenaState: initial }, '', `/arena?tab=${tab}`);
       act(() => window.dispatchEvent(new PopStateEvent('popstate')));
       expect(window.location.search).toBe(`?tab=${tab}`);

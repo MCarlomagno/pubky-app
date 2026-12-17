@@ -15,6 +15,7 @@ import { useAuthStore } from '@/stores/auth/auth.store';
 import { REACH } from '@/stores/home/home.types';
 import { useHotStore } from '@/stores/hot/hot.store';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
+import { mockSession } from '@/test-utils/pubky';
 import { Arena } from './Arena';
 
 const render = (ui: ReactNode, options?: RenderOptions) => rtlRender(ui, { wrapper: TooltipProvider, ...options });
@@ -137,7 +138,7 @@ describe('Arena filters and topic standings', () => {
       getUsersWithAvatars: (ids) => ids.map((id) => ({ id, name: id })),
       isLoading: false,
     });
-    useAuthStore.setState({ currentUserPubky: null });
+    useAuthStore.setState({ currentUserPubky: null, session: null, sessionReference: null, restoreStatus: 'idle' });
     useHotStore.setState({ reach: REACH.ALL, timeframe: TIMEFRAME.THIS_MONTH, hasUserSetReach: false });
     mocks.hotTags.mockReturnValue({
       tags: [{ name: 'pubky', count: 10 }],
@@ -181,6 +182,23 @@ describe('Arena filters and topic standings', () => {
       error: null,
     });
   }
+
+  it.each(['idle', 'reauth-required', 'temporary-error'] as const)(
+    'uses Everyone despite a saved Friends filter when the account is unavailable after %s',
+    (restoreStatus) => {
+      useAuthStore.setState({ currentUserPubky: 'viewer', session: null, sessionReference: null, restoreStatus });
+      window.history.replaceState(null, '', '/arena?view=arena&reach=friends');
+      useHotStore.setState({ reach: REACH.FRIENDS, hasUserSetReach: true });
+      const { rerender } = render(<Arena selectedView="arena" />);
+      expect(screen.getByRole('button', { name: 'Reach: Everyone' })).toBeVisible();
+      expect(mocks.stream).toHaveBeenLastCalledWith(expect.objectContaining({ streamId: 'timeline:all:all' }));
+
+      rerender(<Arena selectedView="graph" />);
+      expect(screen.getByRole('button', { name: 'Reach: Everyone' })).toBeVisible();
+      expect(mocks.stream).toHaveBeenLastCalledWith(expect.objectContaining({ streamId: 'timeline:all:all' }));
+      expect(useAuthStore.getState().currentUserPubky).toBe('viewer');
+    },
+  );
 
   it.each(['arena', 'graph'] as const)('defaults %s to All tags even when trending tags change', (view) => {
     window.history.replaceState(null, '', `/arena?tab=${view}`);
@@ -807,7 +825,7 @@ describe('Arena filters and topic standings', () => {
   });
 
   it('continues loading image candidates across nonmatching pages until the timeframe boundary', async () => {
-    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
     useHotStore.setState({ reach: REACH.FRIENDS, hasUserSetReach: true });
     setMutedPost({ id: 'friend:text', author: 'friend', preview: 'Text post' });
     const textPost = mocks.ideas().ideas[0];
@@ -1037,7 +1055,7 @@ describe('Arena filters and topic standings', () => {
 
   it('retains All across content, timeframe, reach changes, and Reset', async () => {
     const user = userEvent.setup();
-    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
     useHotStore.setState({ reach: REACH.ALL, hasUserSetReach: true });
     render(<Arena />);
     chooseAll();
@@ -1076,7 +1094,7 @@ describe('Arena filters and topic standings', () => {
     async (isMobile) => {
       window.history.replaceState(null, '', '/arena?tag=pubky');
       mocks.isMobile.mockReturnValue(isMobile);
-      useAuthStore.setState({ currentUserPubky: 'viewer' });
+      useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
       useHotStore.setState({ reach: REACH.ALL, hasUserSetReach: true });
       mocks.hotTags.mockImplementation(() => {
         const label = useHotStore.getState().reach === REACH.FRIENDS ? 'ai' : 'pubky';
@@ -1102,7 +1120,7 @@ describe('Arena filters and topic standings', () => {
   );
 
   it('defaults signed-in Arena to Friends without waiting for profile stats', () => {
-    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
     useHotStore.setState({ reach: REACH.NETWORK, hasUserSetReach: false });
     mocks.profileStats.mockReturnValue({ stats: { followers: 0, following: 0 }, isLoading: true });
 
@@ -1120,7 +1138,7 @@ describe('Arena filters and topic standings', () => {
   });
 
   it('resets signed-in Arena to Friends after selecting Network', async () => {
-    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
     useHotStore.setState({ reach: REACH.NETWORK, hasUserSetReach: true });
     const user = userEvent.setup();
     render(<Arena />);
@@ -1131,7 +1149,7 @@ describe('Arena filters and topic standings', () => {
   });
 
   it('honors an explicit Network link for signed-in viewers', () => {
-    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
     const previousUrl = window.location.href;
     const previousState = window.history.state;
     window.history.replaceState({}, '', '/arena?reach=network&tag=pubky');
@@ -1147,7 +1165,7 @@ describe('Arena filters and topic standings', () => {
   it('offers everyone when the selected reach has no topics', async () => {
     window.history.replaceState(null, '', '/arena?content=arena-tags');
     const user = userEvent.setup();
-    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
     useHotStore.setState({ reach: REACH.NETWORK, hasUserSetReach: true });
     mocks.hotTags.mockReturnValue({ tags: [], rawTags: [], isLoading: false, error: null, refetch: vi.fn() });
 
@@ -1159,7 +1177,7 @@ describe('Arena filters and topic standings', () => {
   });
 
   it.each(['arena', 'graph'])('recovers empty %s results one filter at a time', (view) => {
-    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
     window.history.replaceState(
       null,
       '',
@@ -1191,7 +1209,7 @@ describe('Arena filters and topic standings', () => {
   });
 
   it('keeps an explicitly selected network reach for a small network', () => {
-    useAuthStore.setState({ currentUserPubky: 'viewer' });
+    useAuthStore.setState({ currentUserPubky: 'viewer', session: mockSession(), restoreStatus: 'ready' });
     useHotStore.setState({ reach: REACH.NETWORK, hasUserSetReach: true });
     mocks.profileStats.mockReturnValue({ stats: { followers: 1, following: 1 }, isLoading: false });
 

@@ -31,6 +31,12 @@ beforeEach(() => {
   snapshot.mockReturnValue({ data: { generatedAt: now, ideas: [] }, loading: false, error: false, retry: vi.fn() });
 });
 
+it('uses a 24-hour clock for the hourly leaderboard bars', () => {
+  render(<ArenaSummaryCards isMuted={() => false} timeframe={TIMEFRAME.TODAY} reach="all" />);
+  const bars = within(screen.getByRole('group', { name: 'Posts by hour' })).getAllByRole('img');
+  expect(bars[0]).toHaveAttribute('aria-label', expect.stringMatching(/^([01]\d|2[0-3]):00:/));
+});
+
 it('labels all-time chart intervals with years and keeps the number of bars bounded', () => {
   snapshot.mockReturnValue({
     data: {

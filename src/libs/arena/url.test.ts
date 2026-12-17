@@ -11,6 +11,8 @@ describe('Arena tab links', () => {
     ['tag=', 'arena'],
     ['tab=dashboard&view=list', 'dashboard'],
     ['tab=awards&view=arena', 'awards'],
+    ['tab=challenges&tag=bitcoin&view=graph', 'challenges'],
+    ['tab=prizes&tag=bitcoin&view=graph', 'challenges'],
     ['tab=arena', 'arena'],
     ['tab=unknown', 'dashboard'],
   ])('resolves %s to %s', (query, expected) => {

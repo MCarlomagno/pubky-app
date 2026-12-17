@@ -92,7 +92,7 @@ const LogoImage = ({ width, height, className }: { width: number; height: number
         height={height}
       />
       <span className="pointer-events-none absolute top-full right-0 text-[11px] leading-none font-medium text-brand/32">
-        v0.4
+        v0.5
       </span>
     </span>
   );

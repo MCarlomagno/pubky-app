@@ -43,6 +43,7 @@ import { cn, formatPublicKey, generateRandomColor } from '@/libs/utils/utils';
 import { AvatarGroup } from '@/molecules/AvatarGroup/AvatarGroup';
 import { CONTENT_FILTER_OPTIONS } from '@/molecules/Filters/FilterContent/FilterContent.constants';
 import { PostTag } from '@/molecules/PostTag/PostTag';
+import { selectDisplayUserPubky } from '@/stores/auth/auth.selectors';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { CONTENT, type ContentType, REACH, type ReachType } from '@/stores/home/home.types';
 import { useHotStore } from '@/stores/hot/hot.store';
@@ -154,7 +155,7 @@ export function Arena({
   onMobileFiltersOpenChange?: (open: boolean) => void;
 } = {}) {
   const { reach, setReach, applyDefaultReach, timeframe, setTimeframe, hasUserSetReach } = useHotStore();
-  const currentUserPubky = useAuthStore((state) => state.currentUserPubky);
+  const currentUserPubky = useAuthStore(selectDisplayUserPubky);
   const effectiveReach = currentUserPubky ? (hasUserSetReach ? reach : REACH.FRIENDS) : REACH.ALL;
   const { requireAuth } = useRequireAuth();
   const isPhone = useIsMobile({ breakpoint: 'sm' });

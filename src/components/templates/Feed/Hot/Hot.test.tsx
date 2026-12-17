@@ -1,15 +1,34 @@
 import { createPortal } from 'react-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import * as intl from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArenaDashboard } from '@/organisms/Arena/ArenaDashboard';
 import { ArenaSummaryCards } from '@/organisms/Arena/ArenaSummaryCards';
 import { useAuthStore } from '@/stores/auth/auth.store';
 import { TIMEFRAME } from '@/stores/hot/hot.types';
+import { mockSession } from '@/test-utils/pubky';
 import { resetViewport, setMobileViewport } from '@/test-utils/viewport';
 import { Hot } from './Hot';
 
-const navigation = vi.hoisted(() => ({ search: 'view=arena', push: vi.fn() }));
+vi.mock('@/libs/arena/prizes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/libs/arena/prizes')>()),
+  monthlyPrize: {
+    tag: 'freedom',
+    startsAt: '2026-12-01T00:00:00Z',
+    endsAt: '2026-12-31T18:00:00Z',
+    amount: 50000,
+    brief: null,
+  },
+  pastWinners: [],
+  sampleWinners: [],
+}));
+
+vi.mock('@/organisms/DialogNewPost/DialogNewPost', () => ({
+  DialogNewPost: ({ initialTag }: { initialTag?: string }) => <div role="dialog">{initialTag}</div>,
+}));
+
+const navigation = vi.hoisted(() => ({ search: 'view=arena', push: vi.fn(), replace: vi.fn() }));
 vi.mock('@/hooks/useRequireAuth/useRequireAuth', () => ({
   useRequireAuth: () => ({
     requireAuth: (action: () => void) => {
@@ -18,7 +37,7 @@ vi.mock('@/hooks/useRequireAuth/useRequireAuth', () => ({
   }),
 }));
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: navigation.push }),
+  useRouter: () => ({ push: navigation.push, replace: navigation.replace }),
   usePathname: () => '/arena',
   useSearchParams: () => new URLSearchParams(navigation.search),
 }));
@@ -92,17 +111,22 @@ vi.mock('@/organisms/ContentLayout/ContentLayout', () => ({
   ),
 }));
 
+beforeEach(() => {
+  vi.spyOn(intl, 'useNow').mockReturnValue(new Date('2026-12-16T12:00:00Z'));
+});
+
 describe('Hot', () => {
   beforeEach(() => {
-    useAuthStore.setState({ currentUserPubky: null });
+    useAuthStore.setState({ currentUserPubky: null, session: null, sessionReference: null, restoreStatus: 'idle' });
     navigation.search = 'view=arena';
     navigation.push.mockReset();
+    navigation.replace.mockReset();
   });
   afterEach(resetViewport);
   it.each(['Tags', 'Reposts'])(
     'keeps %s selected across filter remounts and resets it to Replies',
     async (coverage) => {
-      useAuthStore.setState({ currentUserPubky: 'a'.repeat(52) });
+      useAuthStore.setState({ currentUserPubky: 'a'.repeat(52), session: mockSession(), restoreStatus: 'ready' });
       navigation.search = 'tab=dashboard';
       const user = userEvent.setup();
       const { rerender } = render(<Hot />);
@@ -150,10 +174,65 @@ describe('Hot', () => {
       screen.getByRole('tab', { name: 'Arena' }),
       screen.getByRole('tab', { name: 'Graph' }),
       screen.getByRole('tab', { name: /Awards/ }),
+      screen.getByRole('tab', { name: 'Challenges' }),
     ]);
     expect(screen.getByLabelText('2 new awards')).toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveAttribute('data-left-sidebar', 'false');
     expect(screen.getByRole('main')).toHaveAttribute('data-right-sidebar', 'false');
+  });
+
+  it.each(['arena', 'graph'])('keeps Awards and Challenges accessible as icons on %s', (tab) => {
+    navigation.search = `tab=${tab}`;
+    render(<Hot />);
+    for (const label of ['Awards', 'Challenges']) {
+      const trigger = screen.getByRole('tab', { name: new RegExp(label) });
+      expect(trigger).toHaveAttribute('title', label);
+      expect(screen.getByText(label)).toHaveClass('sr-only');
+    }
+    expect(screen.getByLabelText('2 new awards')).toBeInTheDocument();
+  });
+
+  it.each(['dashboard', 'awards', 'challenges'])('shows both tab labels on %s', (tab) => {
+    navigation.search = `tab=${tab}`;
+    render(<Hot />);
+    expect(screen.getByText('Awards')).not.toHaveClass('sr-only');
+    expect(screen.getByText('Challenges')).not.toHaveClass('sr-only');
+  });
+
+  it('links from the leaderboard to Challenges and preserves the browsing filters', () => {
+    navigation.search = 'tab=dashboard&tag=music';
+    render(<Hot />);
+    const url = '/arena?tag=music&tab=challenges';
+    expect(screen.getByRole('link', { name: /December challenge/ })).toHaveAttribute('href', url);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Challenges' }), { button: 0, ctrlKey: false });
+    expect(navigation.push).toHaveBeenCalledWith(url);
+  });
+
+  it('replaces a legacy Prizes URL with Challenges while keeping the filters', () => {
+    navigation.search = 'tab=prizes&tag=music';
+    render(<Hot />);
+    expect(screen.getByRole('tab', { name: 'Challenges' })).toHaveAttribute('aria-selected', 'true');
+    expect(navigation.replace).toHaveBeenCalledWith('/arena?tag=music&tab=challenges', { scroll: false });
+    expect(navigation.push).not.toHaveBeenCalled();
+  });
+
+  it('opens the normal composer for the challenge topic independently of the current filter', () => {
+    navigation.search = 'tab=challenges&tag=music';
+    useAuthStore.setState({ currentUserPubky: 'a'.repeat(52), session: mockSession(), restoreStatus: 'ready' });
+    render(<Hot />);
+    expect(screen.getByRole('tab', { name: 'Challenges' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('heading', { name: 'December challenge' })).toBeInTheDocument();
+    expect(screen.queryByText('Six Arena cards')).not.toBeInTheDocument();
+    expect(screen.queryByText(/200 words/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Example prize/)).not.toBeInTheDocument();
+    const topic = screen.getByRole('link', { name: 'freedom' });
+    expect(topic).toHaveAttribute('href', expect.stringContaining('tag=freedom'));
+    expect(screen.getByRole('link', { name: 'Explore contributions' })).toHaveAttribute(
+      'href',
+      topic.getAttribute('href'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Contribute' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('freedom');
   });
 
   it('opens ranking settings from the mobile header', () => {
@@ -271,7 +350,11 @@ describe('Hot', () => {
   });
 
   it.each([false, true])('resets Leaderboard to the account defaults (signed in: %s)', (signedIn) => {
-    useAuthStore.setState({ currentUserPubky: signedIn ? 'a'.repeat(52) : null });
+    useAuthStore.setState({
+      currentUserPubky: signedIn ? 'a'.repeat(52) : null,
+      session: signedIn ? mockSession() : null,
+      restoreStatus: signedIn ? 'ready' : 'idle',
+    });
     navigation.search = 'tab=dashboard&timeframe=this_week&reach=all&tag=bitcoin';
     const { rerender } = render(<Hot />);
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
@@ -285,7 +368,7 @@ describe('Hot', () => {
 });
 
 it('updates Leaderboard reach and restores it with the selected period', async () => {
-  useAuthStore.setState({ currentUserPubky: 'a'.repeat(52) });
+  useAuthStore.setState({ currentUserPubky: 'a'.repeat(52), session: mockSession(), restoreStatus: 'ready' });
   navigation.search = 'tab=dashboard&timeframe=this_week&reach=all';
   const user = userEvent.setup();
   const { rerender } = render(<Hot />);
@@ -297,7 +380,7 @@ it('updates Leaderboard reach and restores it with the selected period', async (
   rerender(<Hot />);
   expect(screen.getByText('Six Arena cards')).toHaveAttribute('data-reach', 'friends');
   expect(screen.getByRole('button', { name: 'Reach: Friends' })).toHaveTextContent('Friends');
-  useAuthStore.setState({ currentUserPubky: null });
+  useAuthStore.setState({ currentUserPubky: null, session: null, sessionReference: null, restoreStatus: 'idle' });
 });
 
 it('uses the shared tag picker and restores the selected tag through the URL', async () => {
@@ -322,7 +405,7 @@ it('uses the shared tag picker and restores the selected tag through the URL', a
 
 it('defaults to Friends when signed in, Everyone for guests, and honors an explicit reach', () => {
   navigation.search = 'tab=dashboard';
-  useAuthStore.setState({ currentUserPubky: 'a'.repeat(52) });
+  useAuthStore.setState({ currentUserPubky: 'a'.repeat(52), session: mockSession(), restoreStatus: 'ready' });
   const { rerender, unmount } = render(<Hot />);
   expect(screen.getByRole('button', { name: 'Reach: Friends' })).toBeVisible();
   expect(screen.getByText('Six Arena cards')).toHaveAttribute('data-reach', 'friends');
@@ -331,9 +414,26 @@ it('defaults to Friends when signed in, Everyone for guests, and honors an expli
   expect(screen.getByRole('button', { name: 'Reach: Everyone' })).toBeVisible();
   expect(screen.getByText('Six Arena cards')).toHaveAttribute('data-reach', 'all');
   unmount();
-  useAuthStore.setState({ currentUserPubky: null });
+  useAuthStore.setState({ currentUserPubky: null, session: null, sessionReference: null, restoreStatus: 'idle' });
   navigation.search = 'tab=dashboard';
   render(<Hot />);
   expect(screen.getByRole('button', { name: 'Reach: Everyone' })).toBeVisible();
   expect(screen.getByText('Six Arena cards')).toHaveAttribute('data-reach', 'all');
 });
+
+it.each(['idle', 'reauth-required', 'temporary-error'] as const)(
+  'uses Everyone with a saved pubky and no usable account after %s',
+  (restoreStatus) => {
+    const savedPubky = 'a'.repeat(52);
+    useAuthStore.setState({ currentUserPubky: savedPubky, session: null, sessionReference: null, restoreStatus });
+    navigation.search = 'tab=dashboard';
+    const { rerender } = render(<Hot />);
+    expect(screen.getByRole('button', { name: 'Reach: Everyone' })).toBeVisible();
+    expect(screen.getByText('Six Arena cards')).toHaveAttribute('data-reach', 'all');
+
+    navigation.search = 'tab=dashboard&reach=friends';
+    rerender(<Hot />);
+    expect(screen.getByText('Six Arena cards')).toHaveAttribute('data-reach', 'all');
+    expect(useAuthStore.getState().currentUserPubky).toBe(savedPubky);
+  },
+);

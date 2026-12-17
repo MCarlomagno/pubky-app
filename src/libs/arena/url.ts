@@ -3,11 +3,12 @@ import type { ArenaHistoryState } from '@/hooks/useArenaHistory/useArenaHistory.
 
 const ARENA_QUERY_PARAMS = ['view', 'ranking', 'content', 'reach', 'timeframe', 'tag'] as const;
 
-export type ArenaTab = 'dashboard' | 'arena' | 'graph' | 'awards';
+export type ArenaTab = 'dashboard' | 'arena' | 'graph' | 'awards' | 'challenges';
 
 export function getArenaTab(params: Pick<URLSearchParams, 'get' | 'has'>): ArenaTab {
   const tab = params.get('tab');
-  if (tab === 'dashboard' || tab === 'arena' || tab === 'graph' || tab === 'awards') return tab;
+  if (tab === 'prizes') return 'challenges';
+  if (tab === 'dashboard' || tab === 'arena' || tab === 'graph' || tab === 'awards' || tab === 'challenges') return tab;
   if (params.get('view') === 'graph') return 'graph';
   return hasArenaFilters(params) ? 'arena' : 'dashboard';
 }

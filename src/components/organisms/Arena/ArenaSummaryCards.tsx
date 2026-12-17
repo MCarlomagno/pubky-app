@@ -103,7 +103,7 @@ function DailyBars({
     new Date(date).toLocaleString(
       'en-US',
       timeframe === TIMEFRAME.TODAY
-        ? { hour: 'numeric', timeZone: 'UTC' }
+        ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }
         : {
             month: 'short',
             day: 'numeric',

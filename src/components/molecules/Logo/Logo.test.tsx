@@ -54,7 +54,7 @@ describe('Logo', () => {
 
     expect(image).toHaveAttribute('src', '/pubky-arena-logo.svg');
     expect(image).toHaveClass('light:brightness-0');
-    expect(screen.getByText('v0.4')).toBeInTheDocument();
+    expect(screen.getByText('v0.5')).toBeInTheDocument();
   });
 
   it('scrolls to top when clicking logo on /home', () => {

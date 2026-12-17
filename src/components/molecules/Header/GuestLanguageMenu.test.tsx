@@ -23,9 +23,11 @@ it.each([false, true])('changes the guest language in place (footer: %s)', async
 
   const trigger = screen.getByRole('button', { name: portuguese.Language.title });
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-  expect(screen.getByRole('menuitemradio', { name: 'Português (Portugal)' })).toBeChecked();
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Português (Brasil)' }));
-  expect(fetch).toHaveBeenCalledWith('/api/language', expect.objectContaining({ body: JSON.stringify('pt-BR') }));
+  const active = screen.getByRole('menuitemradio', { name: 'Português (Portugal)', checked: true });
+  await waitFor(() => expect(active).toHaveFocus());
+  expect(screen.queryByRole('menuitemradio', { name: 'Português (Brasil)' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Español' }));
+  expect(fetch).toHaveBeenCalledWith('/api/language', expect.objectContaining({ body: JSON.stringify('es') }));
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });

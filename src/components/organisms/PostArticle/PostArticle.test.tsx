@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { buildFile } from 'pubky-social-specs';
 import { fakeOwner } from 'pubky-social-specs/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileVariant } from '@/services/nexus/file/file.types';
@@ -254,14 +255,16 @@ describe('PostArticle', () => {
   });
 
   describe('Hook Integration', () => {
-    it('keeps the Cards cover above the excerpt with its supplied dimensions and contain sizing', () => {
+    it('keeps the Cards cover above the excerpt, full bleed, cropped to 16:9 whatever its own ratio', () => {
       mockUsePostArticle.mockReturnValue({
         ...mockHookReturnWithImage,
         coverImage: { ...mockHookReturnWithImage.coverImage, width: 600, height: 900 },
       });
       render(<PostArticle {...defaultProps} presentation="cards" />);
       const image = screen.getByTestId('cover-image');
-      expect(image).toHaveClass('order-first', 'object-contain', 'max-h-160');
+      expect(image).toHaveClass('order-first', '-mx-6', 'max-w-none', 'aspect-video', 'object-cover', 'object-center');
+      expect(image).not.toHaveClass('object-contain');
+      expect(image).not.toHaveClass('max-h-160');
       expect(image).toHaveAttribute('width', '600');
       expect(image).toHaveAttribute('height', '900');
     });
@@ -390,9 +393,10 @@ describe('PostArticle', () => {
     });
   });
 
-  it('preserves migrated article slots when expanding the full article', () => {
+  it('indexes inline attachments directly after migration moves the cover into the envelope', () => {
     const author = fakeOwner(1);
-    const inlineUri = `pubky://${author}/pub/social/v1/files/${'0'.repeat(26)}.png`;
+    const firstUri = buildFile(author, { bytes: new Uint8Array([0]), type: 'image/png' }).url;
+    const inlineUri = buildFile(author, { bytes: new Uint8Array([1]), type: 'image/png' }).url;
     const body = '![Inline image](attachment:1)';
     const content = JSON.stringify({ title: 'Migrated article', body, cover_image: 'https://example.com/cover.png' });
     mockUsePostArticle.mockReturnValue({ ...mockHookReturnWithImage, body });
@@ -401,7 +405,7 @@ describe('PostArticle', () => {
       <PostArticle
         {...defaultProps}
         content={content}
-        attachments={[inlineUri]}
+        attachments={[firstUri, inlineUri]}
         postId={`${author}:0035QZPT4QG00`}
         variant="full"
       />,
@@ -409,7 +413,7 @@ describe('PostArticle', () => {
 
     expect(mockUseAttachmentsMetadata).toHaveBeenLastCalledWith({ fileUris: [inlineUri] });
     expect(JSON.parse(screen.getByTestId('post-text').getAttribute('data-article-media')!)).toMatchObject({
-      attachments: ['', inlineUri],
+      attachments: [firstUri, inlineUri],
       authorId: author,
     });
   });
